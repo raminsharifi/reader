@@ -3,16 +3,23 @@
 #include "theme.h"
 
 #include <QComboBox>
+#include <QDataStream>
+#include <QDialog>
 #include <QFile>
 #include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
 #include <QtTest>
 
 namespace {
@@ -42,6 +49,22 @@ QJsonObject library(const QString &path)
         return {};
     return QJsonDocument::fromJson(file.readAll()).object();
 }
+
+QByteArray silentWav()
+{
+    QByteArray wav;
+    QDataStream stream(&wav, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    const QByteArray samples(4800, '\0');
+    stream.writeRawData("RIFF", 4);
+    stream << quint32(36 + samples.size());
+    stream.writeRawData("WAVEfmt ", 8);
+    stream << quint32(16) << quint16(1) << quint16(1) << quint32(24000) << quint32(48000) << quint16(2) << quint16(16);
+    stream.writeRawData("data", 4);
+    stream << quint32(samples.size());
+    stream.writeRawData(samples.constData(), samples.size());
+    return wav;
+}
 }
 
 class ReaderTests final : public QObject {
@@ -51,6 +74,7 @@ private slots:
     void clickReadsSentenceAndDragSelects();
     void opensPdfRendersAndPersistsPosition();
     void runsOfflineOcrOnScannedPdf();
+    void speechSettingsRouteNarrationToServer();
 };
 
 void ReaderTests::clickReadsSentenceAndDragSelects()
@@ -179,6 +203,81 @@ void ReaderTests::runsOfflineOcrOnScannedPdf()
         QSKIP("No local OCR engine is installed.");
     button->click();
     QTRY_VERIFY_WITH_TIMEOUT(reader->toPlainText().contains("scanner recovered this sentence"), 60000);
+    window.close();
+    qunsetenv("PHONON_LIBRARY_PATH");
+}
+
+void ReaderTests::speechSettingsRouteNarrationToServer()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    const auto backend = QString("http://127.0.0.1:%1").arg(server.serverPort());
+    QList<QJsonObject> modelRequests;
+    QList<QJsonObject> speechRequests;
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        auto *socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        connect(socket, &QTcpSocket::readyRead, socket, [&, socket, packet = QByteArray{}]() mutable {
+            packet += socket->readAll();
+            const qsizetype headerEnd = packet.indexOf("\r\n\r\n");
+            if (headerEnd < 0)
+                return;
+            const qsizetype bodyStart = headerEnd + 4;
+            const QRegularExpression lengthPattern("content-length: (\\d+)", QRegularExpression::CaseInsensitiveOption);
+            const qsizetype length = lengthPattern.match(QString::fromLatin1(packet.left(headerEnd))).captured(1).toInt();
+            if (packet.size() < bodyStart + length)
+                return;
+            const auto request = QJsonDocument::fromJson(packet.mid(bodyStart, length)).object();
+            const bool load = packet.startsWith("POST /api/speech/model ");
+            QByteArray response;
+            if (load) {
+                modelRequests.append(request);
+                response = R"({"repo":"owner/model","engine":"transformers","device":"cuda","revision":"fixture","voices":["default"]})";
+            } else {
+                speechRequests.append(request);
+                response = silentWav();
+            }
+            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: "
+                          + QByteArray(load ? "application/json" : "audio/wav")
+                          + "\r\nContent-Length: " + QByteArray::number(response.size()) + "\r\n\r\n" + response);
+            socket->disconnectFromHost();
+        });
+    });
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto libraryPath = directory.filePath("library.json");
+    qputenv("PHONON_LIBRARY_PATH", libraryPath.toUtf8());
+    QFile preferences(libraryPath);
+    QVERIFY(preferences.open(QIODevice::WriteOnly));
+    preferences.write(R"({"preferences":{"volume":0,"auto_advance_sections":false}})");
+    preferences.close();
+    const auto path = directory.filePath("Speech Settings.pdf");
+    writePdf(path);
+    MainWindow window(path);
+    window.show();
+    auto *reader = window.findChild<ReaderView *>();
+    auto *modelButton = window.findChild<QPushButton *>("SpeechModelButton");
+    QVERIFY(reader && modelButton);
+    QTRY_VERIFY_WITH_TIMEOUT(reader->toPlainText().contains("Second sentence."), 5000);
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = window.findChild<QDialog *>("SpeechSettingsDialog");
+        if (!dialog)
+            return;
+        dialog->findChild<QLineEdit *>("SpeechBackendUrl")->setText(backend);
+        dialog->findChild<QLineEdit *>("SpeechModelRepo")->setText("owner/model");
+        dialog->accept();
+    });
+    modelButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(modelButton->toolTip().contains("CUDA"), 5000);
+    QCOMPARE(modelRequests.size(), 1);
+    QCOMPARE(modelRequests[0].value("repo").toString(), QString("owner/model"));
+    QCOMPARE(library(libraryPath).value("preferences").toObject().value("speech_backend").toString(), backend);
+
+    QTest::mouseClick(reader->viewport(), Qt::LeftButton, {}, textPoint(*reader, "Second"));
+    QTRY_VERIFY_WITH_TIMEOUT(!speechRequests.isEmpty(), 5000);
+    QCOMPARE(speechRequests[0].value("repo").toString(), QString("owner/model"));
+    QCOMPARE(speechRequests[0].value("text").toString(), QString("Second sentence."));
     window.close();
     qunsetenv("PHONON_LIBRARY_PATH");
 }

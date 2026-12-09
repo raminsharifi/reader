@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -31,6 +32,9 @@ class Settings(BaseSettings):
     phonon_quant: str = "q8"
     phonon_voice: str = "Easton"
     phonon_sample_rate: int = 24000
+
+    reader_tts_model: str = "gradium/phonon-31m-en"
+    reader_tts_device: Literal["auto", "cpu", "cuda"] = "auto"
 
     host: str = "127.0.0.1"
     port: int = 8765

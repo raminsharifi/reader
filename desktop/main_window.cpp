@@ -9,9 +9,12 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -19,6 +22,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
@@ -472,6 +476,11 @@ QWidget *MainWindow::buildTransport()
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     row->addWidget(status_, 1);
 
+    modelButton_ = button(tr("Model…"));
+    modelButton_->setObjectName("SpeechModelButton");
+    row->addWidget(modelButton_);
+    connect(modelButton_, &QPushButton::clicked, this, &MainWindow::chooseSpeechBackend);
+
     row->addWidget(label(tr("Voice"), "muted"));
     voices_ = new QComboBox;
     voices_->addItem("Easton", "Easton");
@@ -487,12 +496,12 @@ QWidget *MainWindow::buildTransport()
         const QString voice = voices_->currentData().toString();
         customVoice_->setVisible(voice == "custom");
         if (voice != "custom")
-            setPreference("voice", voice);
+            setPreference(voicePreference(), voice);
     });
     connect(customVoice_, &QLineEdit::editingFinished, this, [this] {
         const auto voice = customVoice_->text().trimmed();
         if (!voice.isEmpty())
-            setPreference("voice", voice);
+            setPreference(voicePreference(), voice);
     });
 
     row->addWidget(label(tr("Speed"), "muted"));
@@ -547,6 +556,7 @@ void MainWindow::buildMenus()
     add(file, tr("Close Window"), QKeySequence::Close, [this] { close(); });
     add(playback, tr("Play or Pause"), {}, [this] { playPause(); });
     add(playback, tr("Stop"), QKeySequence("Escape"), [this] { stop(); });
+    add(playback, tr("Speech Model and Backend…"), {}, [this] { chooseSpeechBackend(); });
     add(playback, tr("Previous Sentence"), QKeySequence("Ctrl+["), [this] { shiftSentence(-1); });
     add(playback, tr("Next Sentence"), QKeySequence("Ctrl+]"), [this] { shiftSentence(1); });
     add(playback, tr("Previous Chapter or Page"), QKeySequence("Alt+Left"), [this] { shiftSection(-1); });
@@ -585,23 +595,15 @@ void MainWindow::initialize(const QString &initialPath)
         workerReady_ = true;
         ocrAvailable_ = !reply.value("ocr_engines").toArray().isEmpty();
         ocrStatus_->setVisible(ocrAvailable_);
-        const bool weights = reply.value("weights_ready").toBool();
-        ttsStatus_->setText(weights ? tr("Offline ready") : tr("Model not cached"));
-        ttsStatus_->setToolTip(weights ? tr("Local Phonon model found") : tr("Run ./setup.sh to cache the Phonon model"));
-        restyle(ttsStatus_, "badge", weights ? "ok" : "warn");
+        defaultWeightsReady_ = reply.value("weights_ready").toBool();
+        selectedModelCached_ = reply.value("selected_model_cached").toBool();
+        refreshSpeechControls();
         {
             QSignalBlocker themeBlock(themes_);
             QSignalBlocker modeBlock(pdfModes_);
-            QSignalBlocker voiceBlock(voices_);
             const auto &theme = Theme::get(prefs_.value("theme").toString());
             themes_->setCurrentIndex(themes_->findData(theme.id));
             pdfModes_->setCurrentIndex(qMax(0, pdfModes_->findData(prefs_.value("pdf_view_mode").toString())));
-            const auto voice = prefs_.value("voice").toString("Easton");
-            const int voiceIndex = voices_->findData(voice);
-            voices_->setCurrentIndex(voiceIndex < 0 ? 2 : voiceIndex);
-            customVoice_->setVisible(voiceIndex < 0);
-            if (voiceIndex < 0)
-                customVoice_->setText(voice);
         }
         const int speed = qRound(prefs_.value("speed").toDouble(1.0) * 100);
         const int volume = qRound(prefs_.value("volume").toDouble(1.0) * 100);
@@ -634,10 +636,108 @@ void MainWindow::setPreference(const QString &name, const QJsonValue &value)
     if (workerReady_) {
         worker_.request("preferences", {{name, value}});
         const auto state = playback_.state();
-        if ((name == "speed" || name == "voice")
+        if ((name == "speed" || name == voicePreference())
             && (state == Playback::State::Playing || state == Playback::State::Buffering))
             playActive();
     }
+}
+
+QString MainWindow::voicePreference() const
+{
+    return prefs_.value("speech_model").toObject().isEmpty() ? "voice" : "speech_model_voice";
+}
+
+void MainWindow::refreshSpeechControls()
+{
+    const auto backend = prefs_.value("speech_backend").toString();
+    const auto model = prefs_.value("speech_model").toObject();
+    const auto repo = model.value("repo").toString();
+    const bool cached = model.isEmpty() ? defaultWeightsReady_ : selectedModelCached_;
+    const auto tooltip = repo.isEmpty() ? tr("Bundled Phonon model")
+        : tr("%1 · %2").arg(repo, model.value("device").toString().toUpper());
+    ttsStatus_->setText(backend.isEmpty() ? (cached ? tr("Offline ready") : tr("Model not cached")) : tr("Speech server"));
+    ttsStatus_->setToolTip(backend.isEmpty() ? tooltip : tooltip + '\n' + backend);
+    restyle(ttsStatus_, "badge", backend.isEmpty() && !cached ? "warn" : "ok");
+    modelButton_->setToolTip(tr("Change speech model or backend\n%1").arg(tooltip));
+
+    QSignalBlocker voiceBlock(voices_);
+    voices_->clear();
+    if (model.isEmpty())
+        voices_->addItem("Easton", "Easton");
+    voices_->addItem(tr("Default"), "default");
+    for (const auto &voice : model.value("voices").toArray()) {
+        const auto name = voice.toString();
+        if (!name.isEmpty() && voices_->findData(name) < 0)
+            voices_->addItem(name, name);
+    }
+    const bool customSupported = model.isEmpty() || model.value("engine").toString() == "phonon";
+    if (customSupported)
+        voices_->addItem(tr("Custom…"), "custom");
+    const auto voice = prefs_.value(voicePreference()).toString(model.isEmpty() ? "Easton" : "default");
+    const bool customSelected = customSupported && voices_->findData(voice) < 0;
+    voices_->setCurrentIndex(qMax(0, voices_->findData(customSelected ? "custom" : voice)));
+    voices_->setEnabled(voices_->count() > 1);
+    customVoice_->setVisible(customSelected);
+    if (customSelected)
+        customVoice_->setText(voice);
+}
+
+void MainWindow::chooseSpeechBackend()
+{
+    if (!workerReady_ || preparingModel_)
+        return;
+    QDialog dialog(this);
+    dialog.setObjectName("SpeechSettingsDialog");
+    dialog.setWindowTitle(tr("Speech Model and Backend"));
+    auto *layout = new QFormLayout(&dialog);
+    auto *backend = new QLineEdit(prefs_.value("speech_backend").toString());
+    backend->setObjectName("SpeechBackendUrl");
+    backend->setPlaceholderText("https://reader.example.ts.net");
+    auto *repo = new QLineEdit(prefs_.value("speech_model").toObject().value("repo").toString());
+    repo->setObjectName("SpeechModelRepo");
+    repo->setPlaceholderText("owner/model");
+    layout->addRow(tr("Backend URL"), backend);
+    layout->addRow(tr("Hugging Face model"), repo);
+    auto *hint = label(tr("Leave the server blank for local speech. A server receives the text you play or export. "
+                          "Leave the model blank to use the default."), "muted");
+    hint->setWordWrap(true);
+    layout->addRow(hint);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+    dialog.setMinimumWidth(460);
+    repo->setFocus();
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    preparingModel_ = true;
+    refreshControls();
+    message(tr("Preparing speech model…"));
+    worker_.request("configure_speech", {{"backend", backend->text()}, {"repo", repo->text()}},
+                    [this](const QJsonObject &reply, const QString &error) {
+        preparingModel_ = false;
+        refreshControls();
+        if (!error.isEmpty()) {
+            message(error);
+            QMessageBox::warning(this, tr("Could Not Load Speech Model"), error);
+            return;
+        }
+        const auto settings = reply.value("preferences").toObject();
+        for (auto setting = settings.begin(); setting != settings.end(); ++setting)
+            prefs_.insert(setting.key(), setting.value());
+        defaultWeightsReady_ = reply.value("weights_ready").toBool(defaultWeightsReady_);
+        selectedModelCached_ = true;
+        refreshSpeechControls();
+        const auto model = settings.value("speech_model").toObject();
+        message(model.isEmpty() ? tr("Using the default local model")
+                                : tr("Using %1 on %2").arg(model.value("repo").toString(), model.value("device").toString().toUpper()));
+        const auto state = playback_.state();
+        if (state == Playback::State::Playing || state == Playback::State::Buffering)
+            playActive();
+        else if (state == Playback::State::Paused)
+            playback_.stop();
+    });
 }
 
 void MainWindow::applyTheme()
@@ -658,6 +758,8 @@ void MainWindow::refreshControls()
     const bool loaded = ready && !sections_.isEmpty();
     openButton_->setEnabled(ready);
     welcomeOpen_->setEnabled(ready);
+    modelButton_->setEnabled(workerReady_ && !preparingModel_);
+    modelButton_->setText(preparingModel_ ? tr("Loading…") : tr("Model…"));
     play_->setEnabled(loaded);
     ocr_->setEnabled(loaded && ocrAvailable_ && !recognizing_);
     export_->setEnabled(loaded && exportId_ == 0 && !chunks(sectionIndex_).isEmpty());
@@ -1056,8 +1158,10 @@ QJsonObject MainWindow::speechRequest(const QString &text) const
 {
     auto language = document_.value("language").toString("en").toLower();
     language.replace('_', '-');
-    return {{"text", text}, {"voice", prefs_.value("voice").toString("Easton")},
-            {"lang", language.section('-', 0, 0)}, {"speed", prefs_.value("speed").toDouble(1.0)}};
+    const auto voiceKey = voicePreference();
+    return {{"text", text}, {"voice", prefs_.value(voiceKey).toString(voiceKey == "voice" ? "Easton" : "default")},
+            {"lang", language.section('-', 0, 0)}, {"speed", prefs_.value("speed").toDouble(1.0)},
+            {"backend", prefs_.value("speech_backend").toString()}, {"model", prefs_.value("speech_model").toObject()}};
 }
 
 void MainWindow::stop()

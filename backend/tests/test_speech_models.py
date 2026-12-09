@@ -1,0 +1,111 @@
+"""Coverage for Hugging Face selection and the private speech API."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import httpx
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app import speech_models, speech_server
+from app.speech_models import SpeechModel, SpeechModelError, normalize_repo
+from app.tts_engine import encode_pcm_to_wav
+from desktop_reader import speech
+from desktop_reader.library_store import LibraryStore
+from desktop_reader.worker import DocumentService, export_wav
+
+
+@pytest.mark.parametrize("value", [
+    " owner/model ", "hf://owner/model",
+    "https://huggingface.co/owner/model?library=transformers",
+])
+def test_normalizes_huggingface_model_id(value):
+    assert normalize_repo(value) == "owner/model"
+
+
+@pytest.mark.parametrize("value", ["owner/model/extra", "../model", "http://elsewhere/owner/model", "owner/model@rev"])
+def test_rejects_non_model_identifiers(value):
+    with pytest.raises(ValueError, match="model ID"):
+        normalize_repo(value)
+
+
+def test_invalid_candidate_keeps_saved_speech_settings(tmp_path, monkeypatch):
+    library = LibraryStore(tmp_path / "library.json")
+    original = {"speech_backend": "", "speech_model": {"repo": "owner/old"}, "speech_model_voice": "default"}
+    library.update_preferences(**original)
+    service = DocumentService(library)
+
+    def fail(_repo):
+        raise SpeechModelError("Incompatible model")
+
+    monkeypatch.setattr(speech, "prepare_model", fail)
+    with pytest.raises(SpeechModelError, match="Incompatible model"):
+        service.execute("configure_speech", {"backend": "", "repo": "owner/new"})
+    assert {key: library.get_preferences()[key] for key in original} == original
+    assert service.execute("configure_speech", {})["preferences"]["speech_model"] == {}
+
+
+def test_remote_model_and_narration_use_server(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "model.q8.gguf").touch()
+    prepared = SpeechModel("owner/model", "phonon", str(tmp_path), "cuda", "revision")
+    model_loads = []
+    prompts = []
+    monkeypatch.setattr(speech_server, "_models", {})
+    monkeypatch.setattr(speech_server, "get_settings", lambda: SimpleNamespace(
+        reader_tts_device="cuda", reader_tts_model="owner/model", apply_offline_env=lambda: None,
+    ))
+
+    def prepare(repo):
+        model_loads.append(repo)
+        return prepared
+
+    def synthesize(text, voice, lang, speed, model):
+        prompts.append((text, voice, lang, speed, model))
+        return encode_pcm_to_wav(np.zeros(2400, dtype=np.float32))
+
+    monkeypatch.setattr(speech_server, "prepare_model", prepare)
+    monkeypatch.setattr(speech_server, "synthesize_model", synthesize)
+    speech_server._wave.cache_clear()
+    with TestClient(speech_server.app) as client:
+        def forward(url, *, json, **_kwargs):
+            return client.post(url.removeprefix("https://reader.example.ts.net"), json=json)
+
+        monkeypatch.setattr(speech.httpx, "post", forward)
+        configured = speech.configure_speech("https://reader.example.ts.net/", "")
+        assert configured["speech_model"]["device"] == "cuda"
+        assert "path" not in configured["speech_model"]
+        target = speech.SpeechTarget.from_request({
+            "backend": configured["speech_backend"], "model": configured["speech_model"],
+        })
+        assert target.synthesize("Read from the server.", "default", "en", 1.25).startswith(b"RIFF")
+        assert model_loads == ["owner/model"]
+        assert prompts == [("Read from the server.", "default", "en", 1.25, prepared)]
+        export = tmp_path / "server-export.wav"
+        export_wav({"backend": configured["speech_backend"], "model": configured["speech_model"],
+                    "texts": ["First export sentence.", "Second export sentence."],
+                    "path": str(export), "voice": "default", "lang": "en", "speed": 1.0}, lambda *_: None)
+        assert export.read_bytes().startswith(b"RIFF")
+        assert [prompt[0] for prompt in prompts[1:]] == ["First export sentence.", "Second export sentence."]
+        assert model_loads == ["owner/model"]
+        assert client.get("/api/speech/status").json()["loaded_models"][0]["device"] == "cuda"
+    speech_server._wave.cache_clear()
+
+
+def test_remote_failure_does_not_fall_back_to_local(monkeypatch):
+    def unreachable(*_args, **_kwargs):
+        raise httpx.ConnectError("Disconnected")
+
+    monkeypatch.setattr(speech.httpx, "post", unreachable)
+    target = speech.SpeechTarget("http://localhost:8765", "owner/model")
+    with pytest.raises(SpeechModelError, match="Could not reach the speech backend"):
+        target.synthesize("Read this.", "default", "en", 1.0)
+
+
+def test_cuda_requirement_refuses_cpu_fallback(monkeypatch):
+    monkeypatch.setattr(speech_models, "get_settings", lambda: SimpleNamespace(reader_tts_device="cuda"))
+    with pytest.raises(SpeechModelError, match="CUDA is required"):
+        speech_models._device(False, engine="PyTorch")
+    assert speech_models._device(True, engine="PyTorch") == "cuda"

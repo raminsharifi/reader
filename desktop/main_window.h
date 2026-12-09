@@ -45,6 +45,9 @@ private:
 
     void initialize(const QString &initialPath);
     void setPreference(const QString &name, const QJsonValue &value);
+    void chooseSpeechBackend();
+    void refreshSpeechControls();
+    QString voicePreference() const;
     void applyTheme();
     void refreshControls();
     void message(const QString &text);
@@ -103,6 +106,9 @@ private:
     int exportId_ = 0;
     bool opening_ = false;
     bool recognizing_ = false;
+    bool preparingModel_ = false;
+    bool defaultWeightsReady_ = false;
+    bool selectedModelCached_ = false;
     bool workerReady_ = false;
     bool ocrAvailable_ = false;
     bool fitWidth_ = false;
@@ -134,6 +140,7 @@ private:
     QPushButton *openButton_ = nullptr;
     QPushButton *welcomeOpen_ = nullptr;
     QPushButton *play_ = nullptr;
+    QPushButton *modelButton_ = nullptr;
     QPushButton *ocr_ = nullptr;
     QPushButton *export_ = nullptr;
     QCheckBox *autoAdvance_ = nullptr;

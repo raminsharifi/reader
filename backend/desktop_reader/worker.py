@@ -19,10 +19,11 @@ import numpy as np
 
 from app.firecrawl_ocr import detect_ocr_engines
 from app.text_chunker import chunk_text_for_speech
-from app.tts_engine import SAMPLE_RATE, has_local_weights, synthesize_wav
+from app.tts_engine import SAMPLE_RATE, has_local_weights
 from desktop_reader.library_store import LibraryStore
 from desktop_reader.models import DocumentFormat, DocumentSection, ParsedDocument
 from desktop_reader.parsers import open_document
+from desktop_reader.speech import SpeechTarget, configure_speech
 
 
 def encode(data: bytes | None) -> str:
@@ -42,8 +43,8 @@ def section_payload(section: DocumentSection) -> dict:
 
 
 @lru_cache(maxsize=32)
-def narration(text: str, voice: str, lang: str, speed: float) -> bytes:
-    return synthesize_wav(text, voice, lang, speed)
+def narration(text: str, voice: str, lang: str, speed: float, target: SpeechTarget = SpeechTarget()) -> bytes:
+    return target.synthesize(text, voice, lang, speed)
 
 
 def export_wav(args: dict, progress) -> dict:
@@ -51,6 +52,7 @@ def export_wav(args: dict, progress) -> dict:
     texts = args["texts"]
     if not texts:
         raise ValueError("There is no text to export.")
+    speech_target = SpeechTarget.from_request(args)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -59,7 +61,7 @@ def export_wav(args: dict, progress) -> dict:
             with wave.open(temp, "wb") as output:
                 output.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
                 for index, text in enumerate(texts):
-                    audio = narration(text, args["voice"], args["lang"], args["speed"])
+                    audio = narration(text, args["voice"], args["lang"], args["speed"], speech_target)
                     with wave.open(io.BytesIO(audio), "rb") as source:
                         frames = source.readframes(source.getnframes())
                         rate = source.getframerate()
@@ -94,12 +96,20 @@ class DocumentService:
 
     def execute(self, op: str, args: dict) -> dict:
         if op == "init":
+            preferences = self.library.get_preferences()
+            selection = SpeechTarget.from_request({"backend": preferences.get("speech_backend", ""),
+                                                   "model": preferences.get("speech_model", {})})
             return {
-                "preferences": self.library.get_preferences(),
+                "preferences": preferences,
                 "recent": self.recent(),
                 "ocr_engines": detect_ocr_engines(),
                 "weights_ready": has_local_weights(),
+                "selected_model_cached": selection.local_model.available() if selection.local_model else False,
             }
+        if op == "configure_speech":
+            configured = configure_speech(args.get("backend", ""), args.get("repo", ""))
+            self.library.update_preferences(**configured)
+            return {"preferences": configured, "weights_ready": has_local_weights()}
         if op == "chunk_selection":
             return {"texts": [chunk["text"] for chunk in chunk_text_for_speech(args["text"], pack_sentences=False)]}
         if op == "preferences":
@@ -193,7 +203,7 @@ def main() -> None:
             op, args = request["op"], request.get("args", {})
             if op == "synthesize":
                 result = {"wav": encode(narration(
-                    args["text"], args["voice"], args["lang"], args["speed"],
+                    args["text"], args["voice"], args["lang"], args["speed"], SpeechTarget.from_request(args),
                 ))}
             elif op == "export":
                 result = export_wav(
@@ -209,8 +219,9 @@ def main() -> None:
         ThreadPoolExecutor(max_workers=1) as documents,
         ThreadPoolExecutor(max_workers=1) as speech,
         ThreadPoolExecutor(max_workers=1) as exports,
+        ThreadPoolExecutor(max_workers=1) as model_setup,
     ):
-        lanes = {"synthesize": speech, "export": exports}
+        lanes = {"synthesize": speech, "export": exports, "configure_speech": model_setup}
         for line in sys.stdin:
             request = json.loads(line)
             lanes.get(request["op"], documents).submit(execute, request)

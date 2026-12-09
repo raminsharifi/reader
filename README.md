@@ -62,6 +62,31 @@ cd backend
 uv run document-reader /path/to/book.epub
 ```
 
+## Hugging Face speech models
+
+Open **Model…** in the desktop reader and paste a Hugging Face model ID such as `gradium/phonon-31m-en` or `facebook/mms-tts-eng`. Leave **Backend URL** blank to run locally. The first use can download the model and, for Transformers models, the optional speech runtime. The reader tests the model before switching and remembers the selection for offline use. Clear both fields to restore the default local model.
+
+The picker supports Phonon checkpoints and standard Transformers text-to-speech checkpoints with safetensors that can synthesize using their default settings. Model repositories that require custom code or additional inputs such as a speaker recording may fail the test. If a repository is gated, accept its terms on Hugging Face and authenticate on the machine that runs the model.
+
+## Run speech on a GPU server over Tailscale
+
+Run the speech backend on the server and keep the desktop reader on your Mac. The desktop sends the selected text to the server for playback or WAV export. Documents, previews, OCR, and bookmarks are handled by the desktop reader.
+
+1. On the Linux server, confirm that `nvidia-smi` sees the RTX 5070. Install a current NVIDIA driver compatible with the CUDA 13 PyTorch wheels and install `uv`. Clone this repository and check out the branch with server support. [PyTorch CUDA guidance](https://pytorch.org/blog/pytorch-2-12-release-blog/)
+2. Start the backend from the repository. The launcher requires CUDA and uses `facebook/mms-tts-eng` by default. Set `READER_TTS_MODEL` to change the default before launching.
+
+   ```bash
+   ./start-speech-server.sh
+   ```
+
+3. On the server, connect to your tailnet and share the loopback port using Tailscale Serve. Copy the HTTPS URL that the command prints. Restrict access to your devices or intended users with your tailnet's access rules. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+   ```bash
+   tailscale serve --bg http://127.0.0.1:8765
+   ```
+
+4. On your Mac, launch `./run_gui.sh`, click **Model…**, and paste that URL into **Backend URL**. Paste a Hugging Face model ID or leave the model empty to use the server default. After the first load, the **Speech server** badge shows the model and device in its tooltip. You can also check `/api/speech/status` at the same backend URL.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |

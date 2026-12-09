@@ -137,7 +137,8 @@ def resolve_model_source(settings: Settings | None = None) -> str:
 class PhononTTSEngine:
     """Thread-safe lazy singleton manager for Gradium Phonon TTS instances."""
 
-    def __init__(self) -> None:
+    def __init__(self, device: str | None = None) -> None:
+        self._device = device
         self._init_lock = threading.Lock()
         self._instances: dict[tuple[str, str, str], Any] = {}
         self._stream_locks: dict[tuple[str, str, str], threading.Lock] = {}
@@ -194,7 +195,8 @@ class PhononTTSEngine:
 
             ptts_mod = _import_ptts()
             try:
-                instance = ptts_mod.TTS(model, lang=lang, quant=quant)
+                device_args = {"device": self._device} if self._device else {}
+                instance = ptts_mod.TTS(model, lang=lang, quant=quant, **device_args)
             except Exception as exc:  # noqa: BLE001
                 if offline and not has_local_weights():
                     raise TTSUnavailableError(
