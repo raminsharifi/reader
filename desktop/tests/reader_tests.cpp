@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QProgressDialog>
@@ -264,7 +265,7 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
                 ++modelLists;
                 response = managed
                     ? R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"}]})"
-                    : R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"},{"id":"owner/model","task":"tts","mode":"offline"}]})";
+                    : R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"},{"id":"owner/model","task":"tts","mode":"offline"},{"id":"owner/a-very-long-multilingual-speech-model-name-with-several-words-that-needs-a-second-line-to-display-the-full-name","task":"tts","mode":"offline"}]})";
             } else if (requestLine.startsWith("GET /v1/ui/models/package-sizes ")) {
                 if (managed) {
                     response = R"({"data":[{"id":"kitten_tts_2_mini_f32","load_target":{"family":"kitten_tts"},"installed":false},{"id":"pocket_tts_english_q8_0","load_target":{"family":"pocket_tts"},"installed":true},{"id":"whisper","load_target":{"family":"asr"},"installed":false}]})";
@@ -325,9 +326,9 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
         dialog->findChild<QLineEdit *>("SpeechBackendUrl")->setText(backend);
         auto *repo = dialog->findChild<QLineEdit *>("SpeechModelRepo");
         if (native) {
-            auto *models = qobject_cast<QComboBox *>(repo->parentWidget());
+            auto *models = dialog->findChild<QListWidget *>("SpeechModelList");
             dialog->findChild<QPushButton *>("SpeechModelBrowse")->click();
-            bool listed = QTest::qWaitFor([&] { return models && models->count() == (managed ? 2 : 1); }, 4000);
+            bool listed = QTest::qWaitFor([&] { return models && models->count() == 2; }, 4000);
             if (!listed) {
                 dialog->reject();
                 QFAIL("The speech model list did not load.");
@@ -336,18 +337,21 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
                 dialog->reject();
                 QFAIL("Browsing the catalog started a download.");
             }
-            models->hidePopup();
-            const auto index = models->findData(modelId);
-            if (index < 0) {
+            auto *item = models->item(0);
+            if (item->data(Qt::UserRole).toString() != modelId) {
                 dialog->reject();
                 QFAIL("The requested model package was missing.");
             }
-            models->setCurrentIndex(index);
-            emit models->activated(index);
+            if (!managed && models->visualItemRect(models->item(1)).height() <= models->visualItemRect(item).height()) {
+                dialog->reject();
+                QFAIL("The long model name did not wrap to another line.");
+            }
+            QTest::mouseClick(models->viewport(), Qt::LeftButton, {}, models->visualItemRect(item).center());
         } else {
             repo->setText("owner/model");
         }
-        dialog->accept();
+        if (!native)
+            dialog->accept();
     });
     modelButton->click();
     if (managed) {

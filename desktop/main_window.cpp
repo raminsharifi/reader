@@ -33,12 +33,29 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+class ModelNameDelegate final : public QStyledItemDelegate {
+public:
+    explicit ModelNameDelegate(QListWidget *list) : QStyledItemDelegate(list), list_(list) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        auto wrapped = option;
+        wrapped.rect = list_->viewport()->rect();
+        return QStyledItemDelegate::sizeHint(wrapped, index);
+    }
+
+private:
+    QListWidget *list_;
+};
+
 QLabel *label(const QString &text, const char *role = nullptr)
 {
     auto *result = new QLabel(text);
@@ -695,18 +712,13 @@ void MainWindow::chooseSpeechBackend()
     auto *backend = new QLineEdit(prefs_.value("speech_backend").toString());
     backend->setObjectName("SpeechBackendUrl");
     backend->setPlaceholderText("https://reader.example.ts.net");
-    auto *repo = new QLineEdit;
+    auto *repo = new QLineEdit(prefs_.value("speech_model").toObject().value("repo").toString());
     repo->setObjectName("SpeechModelRepo");
     repo->setPlaceholderText(tr("Model ID"));
-    auto *models = new QComboBox;
-    models->setEditable(true);
-    models->setInsertPolicy(QComboBox::NoInsert);
-    models->setLineEdit(repo);
-    repo->setText(prefs_.value("speech_model").toObject().value("repo").toString());
     auto *browse = button(tr("List server models"));
     browse->setObjectName("SpeechModelBrowse");
     auto *modelRow = new QHBoxLayout;
-    modelRow->addWidget(models, 1);
+    modelRow->addWidget(repo, 1);
     modelRow->addWidget(browse);
     layout->addRow(tr("Backend URL"), backend);
     layout->addRow(tr("Speech model"), modelRow);
@@ -714,11 +726,22 @@ void MainWindow::chooseSpeechBackend()
                           "Selecting a server model downloads it if needed."), "muted");
     hint->setWordWrap(true);
     layout->addRow(hint);
+    auto *models = new QListWidget;
+    models->setObjectName("SpeechModelList");
+    models->setAccessibleName(tr("Server models"));
+    models->setWordWrap(true);
+    models->setTextElideMode(Qt::ElideNone);
+    models->setResizeMode(QListView::Adjust);
+    models->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    models->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    models->setItemDelegate(new ModelNameDelegate(models));
+    models->setMinimumHeight(260);
+    models->hide();
+    layout->addRow(models);
     browse->setEnabled(!backend->text().trimmed().isEmpty());
-    connect(backend, &QLineEdit::textChanged, &dialog, [browse, models, repo](const QString &url) {
-        const auto selected = repo->text();
+    connect(backend, &QLineEdit::textChanged, &dialog, [browse, models](const QString &url) {
         models->clear();
-        repo->setText(selected);
+        models->hide();
         browse->setEnabled(!url.trimmed().isEmpty());
     });
     connect(browse, &QPushButton::clicked, &dialog, [this, backend, models, browse, guard = QPointer(&dialog)] {
@@ -735,22 +758,27 @@ void MainWindow::chooseSpeechBackend()
                     error.isEmpty() ? tr("The server has no offline text-to-speech models.") : error);
                 return;
             }
-            const auto selected = models->currentText();
             models->clear();
             for (const auto &entry : entries) {
                 const auto model = entry.toObject();
                 const auto name = model.value("name").toString();
                 const auto title = model.value("installed").toBool() ? name : tr("%1 · Download").arg(name);
-                models->addItem(title, model.value("id").toString());
+                auto *item = new QListWidgetItem(title, models);
+                item->setData(Qt::UserRole, model.value("id").toString());
             }
-            models->setEditText(selected);
-            models->showPopup();
+            models->show();
+            guard->resize(qMax(guard->width(), 640), guard->sizeHint().height());
+            models->setFocus();
         });
     });
-    connect(models, &QComboBox::activated, &dialog, [models, repo, &dialog](int index) {
-        repo->setText(models->itemData(index).toString());
+    const auto selectModel = [repo, &dialog](QListWidgetItem *item) {
+        if (!dialog.isVisible())
+            return;
+        repo->setText(item->data(Qt::UserRole).toString());
         dialog.accept();
-    });
+    };
+    connect(models, &QListWidget::itemClicked, &dialog, selectModel);
+    connect(models, &QListWidget::itemActivated, &dialog, selectModel);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
