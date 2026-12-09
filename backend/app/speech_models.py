@@ -23,7 +23,8 @@ from app.tts_engine import PhononTTSEngine, adjust_speed_wsola, encode_pcm_to_wa
 
 _REPO_PART = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9_])?")
 _SAMPLE = "This is a short test of the selected reading voice."
-_RUNTIME_FILES = ["*.json", "*.safetensors", "*.txt", "*.model", "*.tiktoken", "*.vocab", "*.npy"]
+_RUNTIME_FILES = ["*.json", "*.safetensors", "*.txt", "*.model", "*.tiktoken", "*.vocab", "*.npy", "*.jinja"]
+_PHONON_PROMPT_FILES = ("processor_config.json", "chat_template.jinja", "default-voice.safetensors")
 
 
 class SpeechModelError(RuntimeError):
@@ -49,6 +50,11 @@ def normalize_repo(value: str) -> str:
 
 def _has_safetensors(snapshot: Path) -> bool:
     return any(path.is_file() and path.name != "default-voice.safetensors" for path in snapshot.glob("*.safetensors"))
+
+
+def _is_transformers_phonon(snapshot: Path) -> bool:
+    config = json.loads((snapshot / "config.json").read_text(encoding="utf-8"))
+    return config.get("model_type") == "gradium_phonon_tts"
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,8 +143,42 @@ def _phonon_engine(model: SpeechModel) -> PhononTTSEngine:
     return PhononTTSEngine(device=model.device)
 
 
+def _phonon_transformers_inputs(processor, text: str, voice):
+    return processor.apply_chat_template(
+        [{"role": "user", "content": [{"type": "audio"}, {"type": "text", "text": text}]}],
+        tokenize=True,
+        return_dict=True,
+        add_generation_prompt=True,
+        processor_kwargs={"audio_prompt_latents": [voice]},
+    )
+
+
+def _phonon_transformers_pipeline(path: str, device: str):
+    import torch
+    from safetensors.torch import load_file
+    from transformers import AutoProcessor, GradiumPhononTTSForConditionalGeneration
+
+    processor = AutoProcessor.from_pretrained(path, trust_remote_code=False)
+    processor.audio_tokenizer.to(device).eval()
+    model = GradiumPhononTTSForConditionalGeneration.from_pretrained(path, use_safetensors=True).to(device).eval()
+    speaker = load_file(str(Path(path) / "default-voice.safetensors"))["speaker_wavs"]
+    voice = speaker[0].T.contiguous().float()
+
+    def generate(text: str) -> dict:
+        inputs = _phonon_transformers_inputs(processor, text, voice).to(model.device)
+        with torch.inference_mode():
+            output = model.generate(**inputs)
+            audio = processor.decode(output.audio_latents, output.audio_latents_mask)[0]
+        return {"audio": audio.float().cpu().numpy(), "sampling_rate": processor.feature_extractor.sampling_rate}
+
+    return generate
+
+
 @lru_cache(maxsize=1)
 def _transformers_pipeline(path: str, device: str):
+    if _is_transformers_phonon(Path(path)):
+        return _phonon_transformers_pipeline(path, device)
+
     from transformers import pipeline
 
     return pipeline(
@@ -194,12 +234,17 @@ def _prepare_phonon(repo: str, snapshot: Path, config: dict) -> SpeechModel:
 def _prepare_transformers(repo: str, snapshot: Path) -> SpeechModel:
     from huggingface_hub import HfApi, snapshot_download
 
-    if not _has_safetensors(snapshot):
+    needs_weights = not _has_safetensors(snapshot)
+    needs_prompt = _is_transformers_phonon(snapshot) and any(
+        not (snapshot / filename).is_file() for filename in _PHONON_PROMPT_FILES
+    )
+    if needs_weights:
         info = HfApi().model_info(repo, revision=snapshot.name)
         if info.pipeline_tag not in {None, "text-to-speech", "text-to-audio"}:
             raise SpeechModelError(f"{repo} is listed as {info.pipeline_tag}, rather than a text-to-speech model.")
         if not any(file.rfilename.endswith(".safetensors") for file in info.siblings or ()):
             raise SpeechModelError(f"{repo} does not provide Transformers safetensors weights for local speech.")
+    if needs_weights or needs_prompt:
         snapshot = Path(snapshot_download(repo, revision=snapshot.name, allow_patterns=_RUNTIME_FILES))
 
     _ensure_transformers()

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import httpx
+import huggingface_hub
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -109,3 +111,59 @@ def test_cuda_requirement_refuses_cpu_fallback(monkeypatch):
     with pytest.raises(SpeechModelError, match="CUDA is required"):
         speech_models._device(False, engine="PyTorch")
     assert speech_models._device(True, engine="PyTorch") == "cuda"
+
+
+def test_gradium_prompt_carries_checkpoint_voice():
+    voice = object()
+    result = object()
+
+    class Processor:
+        def apply_chat_template(self, conversation, **options):
+            assert conversation == [
+                {"role": "user", "content": [{"type": "audio"}, {"type": "text", "text": "Read aloud."}]},
+            ]
+            assert options == {"tokenize": True, "return_dict": True, "add_generation_prompt": True,
+                               "processor_kwargs": {"audio_prompt_latents": [voice]}}
+            return result
+
+    assert speech_models._phonon_transformers_inputs(Processor(), "Read aloud.", voice) is result
+
+
+def test_gradium_transformers_dispatches_to_voice_pipeline(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text('{"model_type":"gradium_phonon_tts"}')
+    builds = []
+
+    def phonon_pipeline(path, device):
+        builds.append((path, device))
+        return object()
+
+    monkeypatch.setattr(speech_models, "_phonon_transformers_pipeline", phonon_pipeline)
+    speech_models._transformers_pipeline.cache_clear()
+    try:
+        speech_models._transformers_pipeline(str(tmp_path), "cuda")
+        assert builds == [(str(tmp_path), "cuda")]
+    finally:
+        speech_models._transformers_pipeline.cache_clear()
+
+
+def test_gradium_repairs_cache_missing_chat_template(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text('{"model_type":"gradium_phonon_tts"}')
+    for filename in ("model.safetensors", "default-voice.safetensors", "processor_config.json"):
+        (tmp_path / filename).touch()
+    template = tmp_path / "chat_template.jinja"
+    monkeypatch.setattr(speech_models, "_ensure_transformers", lambda: None)
+    monkeypatch.setattr(speech_models, "_device", lambda *_args, **_kwargs: "cpu")
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
+
+    def download(repo, *, revision, allow_patterns):
+        assert repo == "gradium/phonon-31m-en" and revision == tmp_path.name
+        assert "*.jinja" in allow_patterns
+        template.touch()
+        return str(tmp_path)
+
+    def synthesize(_text, voice, _lang, _speed, _model):
+        assert template.exists() and voice == "default"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    monkeypatch.setattr(speech_models, "synthesize_model", synthesize)
+    assert speech_models._prepare_transformers("gradium/phonon-31m-en", tmp_path).device == "cpu"
