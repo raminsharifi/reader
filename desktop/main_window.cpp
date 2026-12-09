@@ -24,6 +24,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -693,15 +694,54 @@ void MainWindow::chooseSpeechBackend()
     auto *backend = new QLineEdit(prefs_.value("speech_backend").toString());
     backend->setObjectName("SpeechBackendUrl");
     backend->setPlaceholderText("https://reader.example.ts.net");
-    auto *repo = new QLineEdit(prefs_.value("speech_model").toObject().value("repo").toString());
+    auto *repo = new QLineEdit;
     repo->setObjectName("SpeechModelRepo");
-    repo->setPlaceholderText("owner/model");
+    repo->setPlaceholderText(tr("Model ID"));
+    auto *models = new QComboBox;
+    models->setEditable(true);
+    models->setInsertPolicy(QComboBox::NoInsert);
+    models->setLineEdit(repo);
+    repo->setText(prefs_.value("speech_model").toObject().value("repo").toString());
+    auto *browse = button(tr("List server models"));
+    browse->setObjectName("SpeechModelBrowse");
+    auto *modelRow = new QHBoxLayout;
+    modelRow->addWidget(models, 1);
+    modelRow->addWidget(browse);
     layout->addRow(tr("Backend URL"), backend);
-    layout->addRow(tr("Hugging Face model"), repo);
-    auto *hint = label(tr("Leave the server blank for local speech. A server receives the text you play or export. "
+    layout->addRow(tr("Speech model"), modelRow);
+    auto *hint = label(tr("Enter a Hugging Face model ID for local speech or list the models on your server. "
                           "Leave the model blank to use the default."), "muted");
     hint->setWordWrap(true);
     layout->addRow(hint);
+    browse->setEnabled(!backend->text().trimmed().isEmpty());
+    connect(backend, &QLineEdit::textChanged, &dialog, [browse, models, repo](const QString &url) {
+        const auto selected = repo->text();
+        models->clear();
+        repo->setText(selected);
+        browse->setEnabled(!url.trimmed().isEmpty());
+    });
+    connect(browse, &QPushButton::clicked, &dialog, [this, backend, models, browse, guard = QPointer(&dialog)] {
+        const auto url = backend->text().trimmed();
+        browse->setEnabled(false);
+        worker_.request("list_speech_models", {{"backend", url}},
+                        [guard, backend, models, browse, url](const QJsonObject &reply, const QString &error) {
+            if (!guard || backend->text().trimmed() != url)
+                return;
+            browse->setEnabled(true);
+            const auto entries = reply.value("models").toArray();
+            if (!error.isEmpty() || entries.isEmpty()) {
+                QMessageBox::information(guard, tr("Server Models"),
+                    error.isEmpty() ? tr("The server has no offline text-to-speech models.") : error);
+                return;
+            }
+            const auto selected = models->currentText();
+            models->clear();
+            for (const auto &entry : entries)
+                models->addItem(entry.toString());
+            models->setEditText(selected);
+            models->showPopup();
+        });
+    });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

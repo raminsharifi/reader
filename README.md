@@ -68,12 +68,12 @@ Open **Model…** in the desktop reader and paste a Hugging Face model ID such a
 
 The picker supports Phonon checkpoints and standard Transformers text-to-speech checkpoints with safetensors that can synthesize using their default settings. Model repositories that require custom code or additional inputs such as a speaker recording may fail the test. If a repository is gated, accept its terms on Hugging Face and authenticate on the machine that runs the model.
 
-## Run speech on a GPU server over Tailscale
+## Run the native speech server over Tailscale
 
-Run the speech backend on the server and keep the desktop reader on your Mac. The desktop sends the selected text to the server for playback or WAV export. Documents, previews, OCR, and bookmarks are handled by the desktop reader.
+The speech server runs [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8) and uses its native inference engine. The desktop sends the selected text to the server for playback or WAV export. Documents, previews, OCR, and bookmarks stay on the Mac.
 
-1. On the Linux server, confirm that `nvidia-smi` sees the RTX 5070. Install a current NVIDIA driver compatible with the CUDA 13 PyTorch wheels and install `uv`. Clone this repository and check out the branch with server support. [PyTorch CUDA guidance](https://pytorch.org/blog/pytorch-2-12-release-blog/)
-2. Start the backend from the repository. The launcher requires CUDA and uses `facebook/mms-tts-eng` by default. Set `READER_TTS_MODEL` to change the default before launching.
+1. On the Linux server, extract the audio.cpp CUDA binary release to `~/.cache/reader/audio.cpp/v0.9.8/runtime` or set `AUDIOCPP_HOME` to its absolute path. For the Linux x64 CUDA 12.8 archive, extract the matching CUDA runtime archive into the release directory's `cuda-runtime/` subdirectory and make `libnccl.so.2` available there or through the system library search path. The release directory should contain `audiocpp_server` and `model_specs/`. [audio.cpp build and releases](https://github.com/0xShug0/audio.cpp/tree/v0.9.8#prebuilt-binaries)
+2. Download `phonon-31m-en-q8_0.gguf` and `default-voice.safetensors` into `~/.cache/reader/audio.cpp/models/phonon-31m-en`, then start the server. The launcher defaults to CUDA and listens on loopback port 8765. [Gradium's audio.cpp model files](https://huggingface.co/gradium/phonon-31m-en-audiocpp/tree/2431a0781d54814ea1ddb067849a8c6f24f4aaae)
 
    ```bash
    ./start-speech-server.sh
@@ -85,7 +85,21 @@ Run the speech backend on the server and keep the desktop reader on your Mac. Th
    tailscale serve --bg http://127.0.0.1:8765
    ```
 
-4. On your Mac, launch `./run_gui.sh`, click **Model…**, and paste that URL into **Backend URL**. Paste a Hugging Face model ID or leave the model empty to use the server default. After the first load, the **Speech server** badge shows the model and device in its tooltip. You can also check `/api/speech/status` at the same backend URL.
+4. On your Mac, launch `./run_gui.sh`, click **Model…**, paste that URL into **Backend URL**, and click **List server models**. Select a model or leave the field empty for the first listed offline TTS model. If you previously used the Python speech server at this URL, apply your model settings again. You can check the native server at `/health` and view its registrations at `/v1/models`.
+
+### Model catalog
+
+The audio.cpp release includes 165 model families across text-to-speech, recognition, voice conversion, music generation, and other audio tasks. To list the families and tasks in your installed release, run the following on the server with `jq` installed. [Full supported-model table](https://github.com/0xShug0/audio.cpp/tree/v0.9.8#supported-models) · [Official GGUF packages](https://huggingface.co/audio-cpp/audio.cpp-gguf#files)
+
+```bash
+./start-speech-server.sh --list-models
+```
+
+To serve other models, download the appropriate package and put its model ID, family, local path, task, and mode in a server config. The desktop picker shows registrations with task `tts` and mode `offline`. Configure a default voice preset for narration models that require reference audio or a speaker selection. [audio.cpp server config](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/app/server/README.md#config)
+
+```bash
+AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh
+```
 
 ## Keyboard Shortcuts
 

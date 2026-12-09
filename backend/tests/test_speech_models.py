@@ -72,10 +72,10 @@ def test_remote_model_and_narration_use_server(tmp_path, monkeypatch):
     monkeypatch.setattr(speech_server, "synthesize_model", synthesize)
     speech_server._wave.cache_clear()
     with TestClient(speech_server.app) as client:
-        def forward(url, *, json, **_kwargs):
-            return client.post(url.removeprefix("https://reader.example.ts.net"), json=json)
+        def forward(method, url, *, json, **_kwargs):
+            return client.request(method, url.removeprefix("https://reader.example.ts.net"), json=json)
 
-        monkeypatch.setattr(speech.httpx, "post", forward)
+        monkeypatch.setattr(speech.httpx, "request", forward)
         configured = speech.configure_speech("https://reader.example.ts.net/", "")
         assert configured["speech_model"]["device"] == "cuda"
         assert "path" not in configured["speech_model"]

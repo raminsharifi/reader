@@ -23,7 +23,7 @@ from app.tts_engine import SAMPLE_RATE, has_local_weights
 from desktop_reader.library_store import LibraryStore
 from desktop_reader.models import DocumentFormat, DocumentSection, ParsedDocument
 from desktop_reader.parsers import open_document
-from desktop_reader.speech import SpeechTarget, configure_speech
+from desktop_reader.speech import SpeechTarget, configure_speech, list_speech_models
 
 
 def encode(data: bytes | None) -> str:
@@ -110,6 +110,8 @@ class DocumentService:
             configured = configure_speech(args.get("backend", ""), args.get("repo", ""))
             self.library.update_preferences(**configured)
             return {"preferences": configured, "weights_ready": has_local_weights()}
+        if op == "list_speech_models":
+            return {"models": list_speech_models(args.get("backend", ""))}
         if op == "chunk_selection":
             return {"texts": [chunk["text"] for chunk in chunk_text_for_speech(args["text"], pack_sentences=False)]}
         if op == "preferences":
@@ -221,7 +223,10 @@ def main() -> None:
         ThreadPoolExecutor(max_workers=1) as exports,
         ThreadPoolExecutor(max_workers=1) as model_setup,
     ):
-        lanes = {"synthesize": speech, "export": exports, "configure_speech": model_setup}
+        lanes = {
+            "synthesize": speech, "export": exports,
+            "configure_speech": model_setup, "list_speech_models": model_setup,
+        }
         for line in sys.stdin:
             request = json.loads(line)
             lanes.get(request["op"], documents).submit(execute, request)

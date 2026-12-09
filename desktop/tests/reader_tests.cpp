@@ -75,6 +75,7 @@ private slots:
     void opensPdfRendersAndPersistsPosition();
     void runsOfflineOcrOnScannedPdf();
     void speechSettingsRouteNarrationToServer();
+    void speechSettingsRouteNarrationToServer_data();
 };
 
 void ReaderTests::clickReadsSentenceAndDragSelects()
@@ -207,13 +208,22 @@ void ReaderTests::runsOfflineOcrOnScannedPdf()
     qunsetenv("PHONON_LIBRARY_PATH");
 }
 
+void ReaderTests::speechSettingsRouteNarrationToServer_data()
+{
+    QTest::addColumn<bool>("native");
+    QTest::newRow("reader speech API") << false;
+    QTest::newRow("audio.cpp") << true;
+}
+
 void ReaderTests::speechSettingsRouteNarrationToServer()
 {
+    QFETCH(bool, native);
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     const auto backend = QString("http://127.0.0.1:%1").arg(server.serverPort());
     QList<QJsonObject> modelRequests;
     QList<QJsonObject> speechRequests;
+    int modelLists = 0;
     connect(&server, &QTcpServer::newConnection, &server, [&] {
         auto *socket = server.nextPendingConnection();
         connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -228,17 +238,33 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
             if (packet.size() < bodyStart + length)
                 return;
             const auto request = QJsonDocument::fromJson(packet.mid(bodyStart, length)).object();
-            const bool load = packet.startsWith("POST /api/speech/model ");
+            const auto requestLine = packet.left(packet.indexOf("\r\n"));
+            const bool load = requestLine.startsWith("POST /api/speech/model ");
+            QByteArray status = "200 OK";
+            QByteArray contentType = "application/json";
             QByteArray response;
             if (load) {
                 modelRequests.append(request);
-                response = R"({"repo":"owner/model","engine":"transformers","device":"cuda","revision":"fixture","voices":["default"]})";
+                if (native) {
+                    status = "404 Not Found";
+                    response = R"({"error":{"message":"Unknown endpoint"}})";
+                } else {
+                    response = R"({"repo":"owner/model","engine":"transformers","device":"cuda","revision":"fixture","voices":["default"]})";
+                }
+            } else if (requestLine.startsWith("GET /v1/models ")) {
+                ++modelLists;
+                response = R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"},{"id":"owner/model","task":"tts","mode":"offline"}]})";
+            } else if (requestLine.startsWith("GET /health ")) {
+                response = R"({"backend":"cuda","version":"0.9.8"})";
+            } else if (requestLine.startsWith("GET /v1/audio/voices?")) {
+                response = R"({"voices":[]})";
             } else {
-                speechRequests.append(request);
+                if (request.value("input") != "Ready to read.")
+                    speechRequests.append(request);
+                contentType = "audio/wav";
                 response = silentWav();
             }
-            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: "
-                          + QByteArray(load ? "application/json" : "audio/wav")
+            socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: " + contentType
                           + "\r\nContent-Length: " + QByteArray::number(response.size()) + "\r\n\r\n" + response);
             socket->disconnectFromHost();
         });
@@ -265,19 +291,33 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
         if (!dialog)
             return;
         dialog->findChild<QLineEdit *>("SpeechBackendUrl")->setText(backend);
-        dialog->findChild<QLineEdit *>("SpeechModelRepo")->setText("owner/model");
+        auto *repo = dialog->findChild<QLineEdit *>("SpeechModelRepo");
+        if (native) {
+            auto *models = qobject_cast<QComboBox *>(repo->parentWidget());
+            dialog->findChild<QPushButton *>("SpeechModelBrowse")->click();
+            bool listed = QTest::qWaitFor([&] { return models && models->count() > 0; }, 4000);
+            if (!listed) {
+                dialog->reject();
+                QFAIL("The speech model list did not load.");
+            }
+            models->hidePopup();
+            models->setCurrentIndex(0);
+        } else {
+            repo->setText("owner/model");
+        }
         dialog->accept();
     });
     modelButton->click();
     QTRY_VERIFY_WITH_TIMEOUT(modelButton->toolTip().contains("CUDA"), 5000);
     QCOMPARE(modelRequests.size(), 1);
+    QCOMPARE(modelLists, native ? 2 : 0);
     QCOMPARE(modelRequests[0].value("repo").toString(), QString("owner/model"));
     QCOMPARE(library(libraryPath).value("preferences").toObject().value("speech_backend").toString(), backend);
 
     QTest::mouseClick(reader->viewport(), Qt::LeftButton, {}, textPoint(*reader, "Second"));
     QTRY_VERIFY_WITH_TIMEOUT(!speechRequests.isEmpty(), 5000);
-    QCOMPARE(speechRequests[0].value("repo").toString(), QString("owner/model"));
-    QCOMPARE(speechRequests[0].value("text").toString(), QString("Second sentence."));
+    QCOMPARE(speechRequests[0].value(native ? "model" : "repo").toString(), QString("owner/model"));
+    QCOMPARE(speechRequests[0].value(native ? "input" : "text").toString(), QString("Second sentence."));
     window.close();
     qunsetenv("PHONON_LIBRARY_PATH");
 }
