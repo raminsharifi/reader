@@ -1,0 +1,416 @@
+QMainWindow, QDialog {
+    background-color: @bg@;
+    color: @text@;
+}
+
+QWidget {
+    color: @text@;
+    font-family: "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+}
+
+/* Structural Cards & Bars */
+QFrame#TopHeaderBar {
+    background-color: @surface@;
+    border-bottom: 1px solid @border@;
+}
+
+QFrame#TransportBar {
+    background-color: @surface@;
+    border-top: 1px solid @border@;
+}
+
+QFrame#SectionHeaderBar, QFrame#PdfToolbar {
+    background-color: @surface@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+}
+
+QFrame#QueuePanel {
+    background-color: @surface@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+}
+
+QFrame#MetadataCard, QFrame#WelcomeCard, QFrame#SidebarCard {
+    background-color: @surface@;
+    border: 1px solid @border@;
+    border-radius: 10px;
+}
+
+QLabel {
+    background: transparent;
+}
+
+QLabel[role="muted"] {
+    color: @text_muted@;
+}
+
+QLabel[role="title"] {
+    font-size: 15px;
+    font-weight: 700;
+    color: @text@;
+}
+
+QLabel[role="sectionTitle"] {
+    font-size: 16px;
+    font-weight: 700;
+    color: @text@;
+}
+
+QLabel[role="welcomeTitle"] {
+    font-size: 24px;
+    font-weight: 700;
+    color: @text@;
+}
+
+/* Status Badges & Pills */
+QLabel[badge="ok"] {
+    background-color: @badge_ok_bg@;
+    color: @badge_ok_fg@;
+    border: 1px solid @badge_ok_fg@;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel[badge="warn"] {
+    background-color: @badge_warn_bg@;
+    color: @badge_warn_fg@;
+    border: 1px solid @badge_warn_fg@;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel[badge="neutral"] {
+    background-color: @surface_alt@;
+    color: @text_muted@;
+    border: 1px solid @border@;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Buttons */
+QPushButton {
+    background-color: @surface_alt@;
+    color: @text@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    border-color: @accent@;
+    background-color: @surface@;
+}
+
+QPushButton:pressed {
+    background-color: @highlight_bg@;
+}
+
+QPushButton:checked {
+    background-color: @accent@;
+    color: @accent_fg@;
+    border-color: @accent@;
+    font-weight: 600;
+}
+
+QPushButton:disabled {
+    color: @text_muted@;
+    background-color: @bg@;
+    border-color: @border@;
+}
+
+QPushButton[variant="primary"] {
+    background-color: @accent@;
+    color: @accent_fg@;
+    border: 1px solid @accent@;
+    font-weight: 600;
+}
+
+QPushButton[variant="primary"]:hover {
+    background-color: @accent_hover@;
+    border-color: @accent_hover@;
+}
+
+QPushButton[variant="primary"]:disabled {
+    background-color: @surface_alt@;
+    color: @text_muted@;
+    border-color: @border@;
+}
+
+QPushButton[needsOcr="true"] {
+    background-color: @badge_warn_bg@;
+    color: @badge_warn_fg@;
+    border: 1px solid @badge_warn_fg@;
+    font-weight: 700;
+}
+
+QPushButton[needsOcr="true"]:hover {
+    background-color: @accent@;
+    color: @accent_fg@;
+    border-color: @accent@;
+}
+
+/* Text Inputs & ComboBoxes */
+QLineEdit {
+    background-color: @surface_alt@;
+    color: @text@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 5px 9px;
+    selection-background-color: @accent@;
+    selection-color: @accent_fg@;
+}
+
+QLineEdit:focus {
+    border: 1px solid @accent@;
+    background-color: @surface@;
+}
+
+QComboBox {
+    background-color: @surface_alt@;
+    color: @text@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 4px 10px;
+    min-height: 22px;
+}
+
+QComboBox:hover {
+    border-color: @accent@;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 20px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: @surface@;
+    color: @text@;
+    border: 1px solid @border@;
+    selection-background-color: @accent@;
+    selection-color: @accent_fg@;
+    outline: 0;
+}
+
+QCheckBox {
+    spacing: 6px;
+    color: @text@;
+}
+
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid @border@;
+    background-color: @surface_alt@;
+}
+
+QCheckBox::indicator:checked {
+    background-color: @accent@;
+    border-color: @accent@;
+}
+
+/* Tabs */
+QTabWidget::pane {
+    background-color: @surface@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    top: -1px;
+}
+
+QTabBar::tab {
+    background-color: @surface_alt@;
+    color: @text_muted@;
+    border: 1px solid @border@;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 6px 12px;
+    margin-right: 3px;
+    font-weight: 600;
+}
+
+QTabBar::tab:selected {
+    background-color: @surface@;
+    color: @text@;
+    border-bottom: 2px solid @accent@;
+}
+
+QTabBar::tab:hover:!selected {
+    color: @text@;
+}
+
+/* Lists & Trees */
+QListWidget, QTreeWidget {
+    background-color: @surface@;
+    color: @text@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 4px;
+    selection-background-color: @highlight_bg@;
+    selection-color: @highlight_fg@;
+    outline: 0;
+}
+
+QListWidget::item, QTreeWidget::item {
+    padding: 6px 8px;
+    border-radius: 5px;
+    margin: 1px 0px;
+}
+
+QListWidget::item:hover, QTreeWidget::item:hover {
+    background-color: @surface_alt@;
+}
+
+QListWidget::item:selected, QTreeWidget::item:selected {
+    background-color: @highlight_bg@;
+    color: @highlight_fg@;
+    font-weight: 600;
+}
+
+/* Reader & PDF Canvas */
+QTextEdit#ReaderTextView {
+    background-color: @reader_bg@;
+    color: @reader_fg@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    selection-background-color: @accent@;
+    selection-color: @accent_fg@;
+}
+
+QScrollArea#PdfScrollArea {
+    background-color: @surface_alt@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+}
+
+QWidget#PdfViewportContainer {
+    background-color: @surface_alt@;
+}
+
+/* Splitters */
+QSplitter::handle {
+    background-color: transparent;
+}
+
+QSplitter::handle:horizontal {
+    width: 6px;
+}
+
+QSplitter::handle:vertical {
+    height: 6px;
+}
+
+QSplitter::handle:hover {
+    background-color: @accent@;
+    border-radius: 2px;
+}
+
+/* Sliders */
+QSlider::groove:horizontal {
+    border: none;
+    height: 5px;
+    background: @surface_alt@;
+    border-radius: 2px;
+}
+
+QSlider::sub-page:horizontal {
+    background: @accent@;
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: #FFFFFF;
+    border: 2px solid @accent@;
+    width: 13px;
+    height: 13px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+
+QSlider::handle:horizontal:hover {
+    background: @accent@;
+}
+
+/* Scrollbars */
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: @border@;
+    min-height: 28px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: @text_muted@;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: none;
+    height: 0px;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 2px;
+}
+
+QScrollBar::handle:horizontal {
+    background: @border@;
+    min-width: 28px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: @text_muted@;
+}
+
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: none;
+    width: 0px;
+}
+
+/* Menus */
+QMenu {
+    background-color: @surface@;
+    color: @text@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 6px 20px 6px 12px;
+    border-radius: 4px;
+}
+
+QMenu::item:selected {
+    background-color: @accent@;
+    color: @accent_fg@;
+}
+
+QMenu::item:disabled {
+    color: @text_muted@;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: @border@;
+    margin: 4px 6px;
+}

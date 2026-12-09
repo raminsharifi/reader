@@ -1,62 +1,90 @@
-# Browser Reader (Offline Phonon TTS + Firecrawl OCR)
+# Phonon Document Reader — Offline EPUB & PDF Desktop GUI
 
-Read any webpage aloud in Chrome starting from **exactly where you specify** — using **Gradium `phonon-31m-en`** running **100% offline on your Mac**, paired with **Firecrawl OCR** (plus local macOS Vision OCR) to detect and understand images on the page.
+A **100% standalone native macOS desktop application** (no web browser required) that reads **EPUB** books and **PDF** documents aloud using **Gradium `phonon-31m-en`** running completely offline on your Mac, paired with **offline macOS Vision OCR** for scanned PDFs and embedded book figures.
 
 ## Features
 
-- **Pick Start Point on Page**: Hover any heading, paragraph, or section and click to read **from that element onward** (or just that block), with live chunk highlighting on the page.
-- **Read Selection & Context Menu**: Highlight text and click **Read Selection**, or right-click anywhere and choose **Read from here with Phonon**.
-- **Offline Mac TTS (`gradium/phonon-31m-en`)**: Local 24 kHz mono speech synthesis via `ptts` (`q8` weights, ~64.5 MB) with `PHONON_OFFLINE=true`, voice selection (`Easton` + custom Phonon voice IDs), speed control (`0.75x`–`1.50x`), and seamless next-chunk audio prefetching.
-- **Firecrawl OCR & Image Understanding**: Scans the active page URL via Firecrawl (`/v1/scrape` with `markdown`, `screenshot`, `links`), detects images, classifies alt-text quality, runs OCR on screenshots, and lets you toggle reading image descriptions aloud.
-- **Offline Visible-Tab OCR (macOS Vision)**: Captures the visible tab and extracts text locally using Apple's native macOS Vision framework — works even on logged-in or `localhost` pages without sending data to the cloud.
+- **Native C++ desktop GUI (Qt 6)** with **Obsidian Dark**, **Light**, and **Sepia** themes, adjustable typography, drag-and-drop file opening, and keyboard shortcuts.
+- **Click to read.** Click any sentence in the text view to start narration there, or right-click and choose **Read from Here**. To narrate a selection, drag over the text and choose **Read Selected Text**.
+- **EPUB 2 & EPUB 3 Support**:
+  - Extracts book metadata (title, author, publisher, cover art) and hierarchical **Table of Contents** in spine reading order.
+  - Clean chapter formatting (headings, paragraphs, blockquotes, lists, figure captions) with **live sentence-by-sentence highlighting** and auto-scrolling as Phonon speaks.
+- **PDF Reading, Visual Page Preview & Scanned-Page OCR**:
+  - Extracts PDF outlines and bookmarks, joins words split across line breaks, and reflows paragraphs for narration. It skips page numbers and repeated headers or footers, including alternating running heads.
+  - Switch between **Split View** (Reflowed Text + Visual PDF Page), **Text View**, and **PDF Page View** rendered at high DPI via `pypdfium2` with zoom controls.
+  - Automatically flags scanned / image-only PDF pages and runs **100% offline macOS Vision OCR** (with Tesseract fallback) in one click so scanned pages can be read aloud.
+- **100% Offline Mac TTS (`gradium/phonon-31m-en`)**:
+  - Synthesizes 24 kHz 16-bit mono speech in a local `ptts` worker (`q8` weights, ~64.5 MB).
+  - Background worker synthesis with **lookahead sentence prefetching** for seamless transitions across sentences and chapters/pages.
+  - Easton narration, custom voices registered with your local model, pitch-preserving speed control (`0.50x`–`2.00x`), volume control, and WAV export by chapter or page.
+- **Library, Bookmarks & Full-Text Search**:
+  - Automatically remembers recent EPUB/PDF files and resumes at your last chapter/page and sentence (`~/.document_reader/library.json`).
+  - Bookmark passages (`Cmd+D`) and search across the entire book or PDF to jump straight to any matching sentence.
 
 ## Project Structure
 
-- [backend/](file:///Users/raminsharifi/Development/browser-reader/backend/) — Local FastAPI server (`ptts` offline TTS, Firecrawl analyzer, macOS Vision OCR, sentence chunker, tests)
-- [extension/](file:///Users/raminsharifi/Development/browser-reader/extension/) — Chrome Extension (Manifest V3) with Side Panel UI, visual element picker, and audio player
-- [setup.sh](file:///Users/raminsharifi/Development/browser-reader/setup.sh) — One-time online installer & model prefetcher
-- [start.sh](file:///Users/raminsharifi/Development/browser-reader/start.sh) — Launches the local backend in offline mode
+- [run_gui.sh](run_gui.sh) — Launches the standalone desktop reader
+- [setup.sh](setup.sh) — Installs dependencies and caches the Phonon model
+- [desktop/](desktop/) — C++ reader window, text rendering and highlighting, PDF canvas, and Qt audio playback
+- [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The C++ app starts this worker locally over standard input and output.
+- [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
 ## Quickstart (macOS)
 
-### 1. One-time Online Setup (downloads `gradium/phonon-31m-en` locally)
+### 1. Set up while online
+
+Install CMake, the Qt 6 development libraries, and `uv`. With Homebrew, run:
 
 ```bash
-chmod +x setup.sh start.sh
+brew install cmake qtbase qtmultimedia uv
 ./setup.sh
 ```
 
-This installs the backend environment via `uv` and pre-downloads `gradium/phonon-31m-en` (`q8`) + the `Easton` voice into your local Hugging Face cache so runtime needs **zero internet** for speech synthesis.
+Setup builds the macOS app and caches the model for offline use. For a separately installed Qt SDK, set `CMAKE_PREFIX_PATH` to its Qt prefix. If you already have the model in a custom location, set `PHONON_MODEL_DIR` in `backend/.env` to its absolute path.
 
-> Want the weights in a specific folder? Run `./setup.sh --output-dir ./backend/models/phonon-31m-en` and set `PHONON_MODEL_DIR=./models/phonon-31m-en` in `backend/.env`.
-
-### 2. Configure Firecrawl (optional, for URL scraping & image OCR)
-
-Add your API key to `backend/.env`:
-
-```env
-FIRECRAWL_API_KEY=fc-...
-```
-
-Or paste it directly inside the extension's **Settings** panel.
-
-### 3. Start the Local Offline Backend
+### 2. Launch the reader
 
 ```bash
-./start.sh
+./run_gui.sh
 ```
 
-The backend runs on `http://127.0.0.1:8765` with `PHONON_OFFLINE=true` and `HF_HUB_OFFLINE=1`.
-
-### 4. Load the Chrome Extension
-
-1. Open `chrome://extensions` in Chrome.
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the `extension/` folder.
-4. Click the Browser Reader toolbar icon to open the Side Panel.
-
-## Running Backend Tests
+Or open an `.epub` or `.pdf` directly from the command line:
 
 ```bash
-uv run --directory backend --no-project --with pytest --with fastapi --with httpx --with pydantic --with pydantic-settings --with python-dotenv --with numpy pytest -v
+./run_gui.sh /path/to/book.epub
+./run_gui.sh /path/to/paper.pdf
 ```
+
+The native app bundle is built at `desktop/build/phonon-reader.app`. You can also launch it via the existing command from a source checkout:
+
+```bash
+cd backend
+uv run document-reader /path/to/book.epub
+```
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd+O` | Open EPUB or PDF file |
+| `Space` | Play / Pause narration |
+| `Escape` | Stop playback |
+| `Cmd+[` / `Cmd+]` | Previous / Next sentence |
+| `Alt+Left` / `Alt+Right` | Previous / Next chapter or page |
+| `Cmd+D` | Bookmark current passage |
+| `Cmd+Shift+O` | Run offline Vision OCR on current PDF page / EPUB figures |
+| `Cmd+E` | Export current chapter or page audio as `.wav` |
+| `Cmd++` / `Cmd+-` | Increase / Decrease reader font size |
+
+## Running Tests
+
+```bash
+uv run --directory backend --locked --extra dev pytest -v
+./run_gui.sh --build-only
+cmake --build desktop/build --target reader-tests
+ctest --test-dir desktop/build --output-on-failure
+```
+
+## Chrome Extension
+
+The existing Chrome extension runs with the local backend started by `./start.sh`. Enable Developer mode at `chrome://extensions`, choose **Load unpacked**, and select [extension/](extension/). For optional Firecrawl OCR, set `FIRECRAWL_API_KEY` in `backend/.env` or in the extension settings.

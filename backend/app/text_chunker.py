@@ -245,6 +245,7 @@ def chunk_text_for_speech(
     max_chars: int = DEFAULT_MAX_CHARS,
     include_image_alts: bool = False,
     extra_image_descriptions: Iterable[str] | None = None,
+    pack_sentences: bool = True,
 ) -> list[dict[str, int | str]]:
     """Clean and split web text or markdown into sentence-bounded speech chunks.
 
@@ -253,6 +254,7 @@ def chunk_text_for_speech(
         max_chars: Maximum character length per chunk (default 280).
         include_image_alts: Whether to inline descriptive markdown image alt texts.
         extra_image_descriptions: Optional additional image/OCR descriptions to append.
+        pack_sentences: Whether to combine consecutive sentences into one chunk.
 
     Returns:
         List of ``{"index": int, "text": str}`` chunk dictionaries.
@@ -273,6 +275,10 @@ def chunk_text_for_speech(
 
     for paragraph in paragraphs:
         sentences = _split_sentences(paragraph)
+        if not pack_sentences:
+            for sentence in sentences:
+                chunks_text.extend(_split_oversized_sentence(sentence, max_chars))
+            continue
         current = ""
 
         for sentence in sentences:
