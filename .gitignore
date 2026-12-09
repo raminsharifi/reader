@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+._*
+
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environment & secrets
+.env
+.env.local
+!.env.example
+
+# Local model weights & generated audio exports
+backend/models/
+models/
+*.wav
