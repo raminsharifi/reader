@@ -23,7 +23,7 @@ from app.tts_engine import SAMPLE_RATE, has_local_weights
 from desktop_reader.library_store import LibraryStore
 from desktop_reader.models import DocumentFormat, DocumentSection, ParsedDocument
 from desktop_reader.parsers import open_document
-from desktop_reader.speech import SpeechTarget, configure_speech, list_speech_models
+from desktop_reader.speech import ModelProgress, SpeechTarget, configure_speech, list_speech_catalog
 
 
 def encode(data: bytes | None) -> str:
@@ -94,7 +94,7 @@ class DocumentService:
     def recent(self) -> list[dict]:
         return [asdict(entry) for entry in self.library.list_recent()]
 
-    def execute(self, op: str, args: dict) -> dict:
+    def execute(self, op: str, args: dict, model_progress: ModelProgress | None = None) -> dict:
         if op == "init":
             preferences = self.library.get_preferences()
             selection = SpeechTarget.from_request({"backend": preferences.get("speech_backend", ""),
@@ -107,11 +107,11 @@ class DocumentService:
                 "selected_model_cached": selection.local_model.available() if selection.local_model else False,
             }
         if op == "configure_speech":
-            configured = configure_speech(args.get("backend", ""), args.get("repo", ""))
+            configured = configure_speech(args.get("backend", ""), args.get("repo", ""), model_progress)
             self.library.update_preferences(**configured)
             return {"preferences": configured, "weights_ready": has_local_weights()}
         if op == "list_speech_models":
-            return {"models": list_speech_models(args.get("backend", ""))}
+            return {"models": list_speech_catalog(args.get("backend", ""))}
         if op == "chunk_selection":
             return {"texts": [chunk["text"] for chunk in chunk_text_for_speech(args["text"], pack_sentences=False)]}
         if op == "preferences":
@@ -211,6 +211,10 @@ def main() -> None:
                 result = export_wav(
                     args, lambda done, total: emit({"id": request_id, "progress": [done, total]}),
                 )
+            elif op == "configure_speech":
+                result = service.execute(op, args, lambda phase, percent: emit({
+                    "id": request_id, "model_progress": {"phase": phase, "percent": percent},
+                }))
             else:
                 result = service.execute(op, args)
             emit({"id": request_id, "result": result})

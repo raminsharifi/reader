@@ -49,6 +49,36 @@ def test_invalid_candidate_keeps_saved_speech_settings(tmp_path, monkeypatch):
     assert service.execute("configure_speech", {})["preferences"]["speech_model"] == {}
 
 
+def test_managed_model_reuses_cached_weights_after_server_restart(monkeypatch):
+    model = "kitten_tts_2_mini_f32"
+    audio = encode_pcm_to_wav(np.ones(2400, dtype=np.float32))
+    requests = []
+
+    def forward(method, url, *, json, **_kwargs):
+        route = url.removeprefix("https://reader.example.ts.net")
+        requests.append((method, route))
+        if route == "/v1/models":
+            return httpx.Response(200, json={"data": []})
+        if route == "/v1/models/load":
+            assert json == {"id": model, "package_id": model, "task": "tts", "mode": "offline"}
+            return httpx.Response(200, json={})
+        assert route == "/v1/audio/speech"
+        if len(requests) == 1:
+            return httpx.Response(400, json={"error": {"message": f"unknown model id: {model}"}})
+        return httpx.Response(200, content=audio)
+
+    monkeypatch.setattr(speech.httpx, "request", forward)
+    target = speech.SpeechTarget.from_request({
+        "backend": "https://reader.example.ts.net",
+        "model": {"repo": model, "engine": "audio.cpp", "managed": True},
+    })
+    assert target.synthesize("Continue reading.", "default", "en", 1.0) == audio
+    assert requests == [
+        ("POST", "/v1/audio/speech"), ("GET", "/v1/models"),
+        ("POST", "/v1/models/load"), ("POST", "/v1/audio/speech"),
+    ]
+
+
 def test_remote_model_and_narration_use_server(tmp_path, monkeypatch):
     (tmp_path / "config.json").write_text("{}")
     (tmp_path / "model.q8.gguf").touch()

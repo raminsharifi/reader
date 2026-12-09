@@ -18,6 +18,7 @@ public:
 
 signals:
     void progress(int id, int done, int total);
+    void modelProgress(int id, const QString &phase, int percent);
     void failed(const QString &message);
 
 private:

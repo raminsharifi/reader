@@ -73,8 +73,11 @@ void Worker::readMessages()
         const auto message = QJsonDocument::fromJson(input_.mid(start, end - start)).object();
         const int id = message.value("id").toInt();
         const auto report = message.value("progress").toArray();
+        const auto model = message.value("model_progress").toObject();
         if (report.size() == 2) {
             emit progress(id, report[0].toInt(), report[1].toInt());
+        } else if (!model.isEmpty()) {
+            emit modelProgress(id, model.value("phase").toString(), model.value("percent").toInt(-1));
         } else if (auto reply = pending_.take(id)) {
             reply(message.value("result").toObject(), message.value("error").toString());
         }

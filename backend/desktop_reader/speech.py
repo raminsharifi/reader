@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import io
+import json
+import time
 import wave
 from dataclasses import asdict, dataclass
+from functools import lru_cache
+from importlib.resources import files
+from typing import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -12,6 +17,13 @@ import numpy as np
 
 from app.speech_models import SpeechModel, SpeechModelError, prepare_model, synthesize_model
 from app.tts_engine import adjust_speed_wsola, encode_pcm_to_wav
+
+
+ModelProgress = Callable[[str, int], None]
+_DEFAULT_PACKAGE = "gradium_phonon_31m_en_q8_0"
+_ACTIVE_INSTALL_STATES = {"queued", "running", "cancelling"}
+_INSTALL_ROUTE = "/v1/ui/models/install"
+_INSTALL_STATUS_ROUTE = "/v1/ui/models/install-status"
 
 
 def normalize_backend(value: str) -> str:
@@ -79,11 +91,79 @@ def list_speech_models(backend: str) -> list[str]:
     ]
 
 
-def _native_audio(backend: str, model: str, text: str, voice: str, speed: float) -> bytes:
+@lru_cache(maxsize=1)
+def _package_names() -> dict[str, str]:
+    return json.loads(files("desktop_reader").joinpath("audio_cpp_catalog.json").read_text(encoding="utf-8"))
+
+
+def list_speech_catalog(backend: str) -> list[dict]:
+    registered = {model_id: {"id": model_id, "name": model_id, "installed": True}
+                  for model_id in list_speech_models(backend)}
+    response = _request(normalize_backend(backend), "/v1/ui/models/package-sizes")
+    if response.status_code in {403, 404}:
+        return list(registered.values())
+    names = _package_names()
+    entries = _json(response).get("data")
+    if not isinstance(entries, list):
+        raise SpeechModelError("The speech server returned an invalid package catalog.")
+    packages = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        package = entry.get("id")
+        if isinstance(package, str) and package in names and entry.get("load_target"):
+            registered.pop(package, None)
+            packages.append({"id": package, "name": names[package], "installed": entry.get("installed") is True})
+    return [*registered.values(), *sorted(packages, key=lambda item: item["name"].casefold())]
+
+
+def _register_package(backend: str, package: str) -> None:
+    _check(_request(backend, "/v1/models/load", payload={
+        "id": package, "package_id": package, "task": "tts", "mode": "offline",
+    }, timeout=180))
+
+
+def _prepare_package(backend: str, package: str, progress: ModelProgress | None) -> None:
+    params = {"id": package}
+    if progress:
+        progress("downloading", -1)
+    job = _json(_request(backend, _INSTALL_STATUS_ROUTE, params=params))
+    if job.get("state") not in _ACTIVE_INSTALL_STATES:
+        response = _request(backend, _INSTALL_ROUTE, payload=params)
+        if response.status_code in {400, 409}:
+            # Another reader may have started the same package since the initial check.
+            job = _json(_request(backend, _INSTALL_STATUS_ROUTE, params=params))
+            if job.get("state") not in _ACTIVE_INSTALL_STATES | {"complete"}:
+                _check(response)
+        else:
+            job = _json(response)
+
+    deadline = time.monotonic() + 7200
+    while job.get("state") in _ACTIVE_INSTALL_STATES:
+        if time.monotonic() >= deadline:
+            raise SpeechModelError("The model download is still running. Select it again to reconnect.")
+        percent = job.get("progress_percent")
+        if progress and isinstance(percent, int) and 0 <= percent <= 100:
+            progress("downloading", percent)
+        time.sleep(0.75)
+        job = _json(_request(backend, _INSTALL_STATUS_ROUTE, params=params))
+    if job.get("state") != "complete":
+        raise SpeechModelError(str(job.get("message") or "The model download did not complete."))
+    if progress:
+        progress("loading", -1)
+    _register_package(backend, package)
+
+
+def _native_audio(backend: str, model: str, text: str, voice: str, speed: float, *, managed: bool = False) -> bytes:
     payload = {"model": model, "input": text, "response_format": "wav"}
     if voice and voice != "default":
         payload["voice"] = voice
-    content = _check(_request(backend, "/v1/audio/speech", payload=payload, timeout=180)).content
+    response = _request(backend, "/v1/audio/speech", payload=payload, timeout=180)
+    if managed and response.status_code in {400, 404} and model not in list_speech_models(backend):
+        # Dynamic registrations disappear on restart. The package files are still on the server.
+        _register_package(backend, model)
+        response = _request(backend, "/v1/audio/speech", payload=payload, timeout=180)
+    content = _check(response).content
     try:
         with wave.open(io.BytesIO(content), "rb") as source:
             channels = source.getnchannels()
@@ -99,16 +179,19 @@ def _native_audio(backend: str, model: str, text: str, voice: str, speed: float)
     return encode_pcm_to_wav(adjust_speed_wsola(samples, speed=speed, sample_rate=rate), sample_rate=rate)
 
 
-def _configure_native(backend: str, repo: str) -> dict:
+def _configure_native(backend: str, repo: str, progress: ModelProgress | None) -> dict:
     models = list_speech_models(backend)
-    if not models:
-        raise SpeechModelError("The audio.cpp server has no offline TTS models configured.")
-    if repo and repo not in models:
-        raise SpeechModelError(f"{repo} is unavailable on this server. Use List server models to see its TTS models.")
-    repo = repo or models[0]
     health = _json(_request(backend, "/health"))
     if not isinstance(health.get("backend"), str) or not health["backend"]:
         raise SpeechModelError("The audio.cpp server did not report its compute backend.")
+    repo = repo or (models[0] if models else _DEFAULT_PACKAGE)
+    managed = health.get("ui_management") is True and repo in _package_names()
+    if repo not in models:
+        if not managed:
+            raise SpeechModelError(f"{repo} is unavailable on this server. Use List server models to see its TTS models.")
+        _prepare_package(backend, repo, progress)
+    elif progress:
+        progress("loading", -1)
     _native_audio(backend, repo, "Ready to read.", "default", 1.0)
     voices = _json(_request(backend, "/v1/audio/voices", params={"model": repo})).get("voices", [])
     if not isinstance(voices, list):
@@ -117,15 +200,16 @@ def _configure_native(backend: str, repo: str) -> dict:
         "repo": repo, "engine": "audio.cpp", "device": health["backend"],
         "revision": str(health.get("version", "")),
         "voices": ["default", *(voice for voice in voices if isinstance(voice, str))],
+        "managed": managed,
     }
 
 
-def configure_speech(backend: str, repo: str) -> dict:
+def configure_speech(backend: str, repo: str, progress: ModelProgress | None = None) -> dict:
     backend = normalize_backend(backend)
     repo = repo.strip()
     if backend:
         response = _request(backend, "/api/speech/model", payload={"repo": repo}, timeout=1800)
-        model = _configure_native(backend, repo) if response.status_code == 404 else _json(response)
+        model = _configure_native(backend, repo, progress) if response.status_code == 404 else _json(response)
         if not model.get("repo") or not model.get("device"):
             raise SpeechModelError("The speech backend returned an invalid model description.")
     elif repo:
@@ -142,6 +226,7 @@ class SpeechTarget:
     revision: str = ""
     local_model: SpeechModel | None = None
     engine: str = ""
+    managed: bool = False
 
     @classmethod
     def from_request(cls, args: dict) -> SpeechTarget:
@@ -149,14 +234,14 @@ class SpeechTarget:
         backend = normalize_backend(args.get("backend", ""))
         if backend:
             return cls(backend, settings.get("repo", ""), settings.get("revision", ""),
-                       engine=settings.get("engine", ""))
+                       engine=settings.get("engine", ""), managed=settings.get("managed") is True)
         return cls(local_model=SpeechModel.from_dict(settings) if settings else None)
 
     def synthesize(self, text: str, voice: str, lang: str, speed: float) -> bytes:
         if not self.backend:
             return synthesize_model(text, voice, lang, speed, self.local_model)
         if self.engine == "audio.cpp":
-            return _native_audio(self.backend, self.repo, text, voice, speed)
+            return _native_audio(self.backend, self.repo, text, voice, speed, managed=self.managed)
         response = _request(self.backend, "/api/speech/tts", payload={
             "repo": self.repo, "text": text, "voice": voice, "lang": lang, "speed": speed,
         }, timeout=180)

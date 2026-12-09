@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/reader/audio.cpp"
 runtime="${AUDIOCPP_HOME:-$cache/v0.9.8/runtime}"
 if [[ ! -d "$runtime/model_specs" ]]; then
@@ -25,18 +26,22 @@ if [[ ! -x "$server" ]]; then
   exit 1
 fi
 
-args=(--host 127.0.0.1 --port "${PORT:-8765}" --no-ui --max-loaded-models 1)
+args=(--host 127.0.0.1 --port "${PORT:-8765}" --no-ui --ui-management --max-loaded-models 1)
+models_root="$(realpath -m "${AUDIOCPP_MODELS_ROOT:-$cache/models}")"
+if [[ -n "${AUDIOCPP_MODELS_ROOT:-}" || -z "${AUDIOCPP_CONFIG:-}" ]]; then
+  args+=(--models-root "$models_root")
+fi
 if [[ -n "${AUDIOCPP_CONFIG:-}" ]]; then
   config="$(realpath -e "$AUDIOCPP_CONFIG")"
   args+=(--config "$config")
 else
-  model="$cache/models/phonon-31m-en"
-  if [[ ! -s "$model/phonon-31m-en-q8_0.gguf" || ! -s "$model/default-voice.safetensors" ]]; then
-    printf 'Install the Phonon GGUF and its default voice in %s, or set AUDIOCPP_CONFIG.\n' "$model" >&2
-    exit 1
+  model="$models_root/phonon-31m-en"
+  args+=(--backend "${READER_TTS_DEVICE:-cuda}")
+  if [[ -s "$model/phonon-31m-en-q8_0.gguf" && -s "$model/default-voice.safetensors" ]]; then
+    args+=(--model "$model" --family gradium_phonon --model-id gradium/phonon-31m-en --task tts --mode offline)
+  else
+    args+=(--config "$root/backend/audio-cpp-server.json")
   fi
-  args+=(--backend "${READER_TTS_DEVICE:-cuda}" --model "$model" --family gradium_phonon
-         --model-id gradium/phonon-31m-en --task tts --mode offline)
 fi
 
 export LD_LIBRARY_PATH="$runtime/cuda-runtime:$runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

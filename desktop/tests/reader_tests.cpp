@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -211,19 +212,27 @@ void ReaderTests::runsOfflineOcrOnScannedPdf()
 void ReaderTests::speechSettingsRouteNarrationToServer_data()
 {
     QTest::addColumn<bool>("native");
-    QTest::newRow("reader speech API") << false;
-    QTest::newRow("audio.cpp") << true;
+    QTest::addColumn<bool>("managed");
+    QTest::newRow("reader speech API") << false << false;
+    QTest::newRow("preconfigured audio.cpp") << true << false;
+    QTest::newRow("downloadable audio.cpp package") << true << true;
 }
 
 void ReaderTests::speechSettingsRouteNarrationToServer()
 {
     QFETCH(bool, native);
+    QFETCH(bool, managed);
+    const auto modelId = managed ? QString("kitten_tts_2_mini_f32") : QString("owner/model");
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     const auto backend = QString("http://127.0.0.1:%1").arg(server.serverPort());
     QList<QJsonObject> modelRequests;
     QList<QJsonObject> speechRequests;
+    QList<QJsonObject> installs;
+    QList<QJsonObject> registrations;
     int modelLists = 0;
+    int statusChecks = 0;
+    bool progressSeen = false;
     connect(&server, &QTcpServer::newConnection, &server, [&] {
         auto *socket = server.nextPendingConnection();
         connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -253,9 +262,32 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
                 }
             } else if (requestLine.startsWith("GET /v1/models ")) {
                 ++modelLists;
-                response = R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"},{"id":"owner/model","task":"tts","mode":"offline"}]})";
+                response = managed
+                    ? R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"}]})"
+                    : R"({"data":[{"id":"other/asr","task":"asr","mode":"offline"},{"id":"owner/model","task":"tts","mode":"offline"}]})";
+            } else if (requestLine.startsWith("GET /v1/ui/models/package-sizes ")) {
+                if (managed) {
+                    response = R"({"data":[{"id":"kitten_tts_2_mini_f32","load_target":{"family":"kitten_tts"},"installed":false},{"id":"pocket_tts_english_q8_0","load_target":{"family":"pocket_tts"},"installed":true},{"id":"whisper","load_target":{"family":"asr"},"installed":false}]})";
+                } else {
+                    status = "403 Forbidden";
+                    response = R"({"error":{"message":"Model management is disabled"}})";
+                }
+            } else if (requestLine.startsWith("GET /v1/ui/models/install-status?")) {
+                if (++statusChecks == 1)
+                    response = R"({"state":"idle"})";
+                else if (!progressSeen)
+                    response = R"({"state":"running","progress_percent":38})";
+                else
+                    response = R"({"state":"complete","progress_percent":100})";
+            } else if (requestLine.startsWith("POST /v1/ui/models/install ")) {
+                installs.append(request);
+                response = R"({"state":"running","progress_percent":38})";
+            } else if (requestLine.startsWith("POST /v1/models/load ")) {
+                registrations.append(request);
+                response = "{}";
             } else if (requestLine.startsWith("GET /health ")) {
-                response = R"({"backend":"cuda","version":"0.9.8"})";
+                response = managed ? R"({"backend":"cuda","version":"0.9.8","ui_management":true})"
+                                   : R"({"backend":"cuda","version":"0.9.8"})";
             } else if (requestLine.startsWith("GET /v1/audio/voices?")) {
                 response = R"({"voices":[]})";
             } else {
@@ -295,28 +327,51 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
         if (native) {
             auto *models = qobject_cast<QComboBox *>(repo->parentWidget());
             dialog->findChild<QPushButton *>("SpeechModelBrowse")->click();
-            bool listed = QTest::qWaitFor([&] { return models && models->count() > 0; }, 4000);
+            bool listed = QTest::qWaitFor([&] { return models && models->count() == (managed ? 2 : 1); }, 4000);
             if (!listed) {
                 dialog->reject();
                 QFAIL("The speech model list did not load.");
             }
+            if (!installs.isEmpty()) {
+                dialog->reject();
+                QFAIL("Browsing the catalog started a download.");
+            }
             models->hidePopup();
-            models->setCurrentIndex(0);
+            const auto index = models->findData(modelId);
+            if (index < 0) {
+                dialog->reject();
+                QFAIL("The requested model package was missing.");
+            }
+            models->setCurrentIndex(index);
+            emit models->activated(index);
         } else {
             repo->setText("owner/model");
         }
         dialog->accept();
     });
     modelButton->click();
+    if (managed) {
+        auto *progress = window.findChild<QProgressDialog *>("SpeechModelProgress");
+        QVERIFY(progress);
+        QTRY_COMPARE_WITH_TIMEOUT(progress->value(), 38, 3000);
+        QVERIFY(progress->labelText().contains("Downloading"));
+        progressSeen = true;
+    }
     QTRY_VERIFY_WITH_TIMEOUT(modelButton->toolTip().contains("CUDA"), 5000);
     QCOMPARE(modelRequests.size(), 1);
     QCOMPARE(modelLists, native ? 2 : 0);
-    QCOMPARE(modelRequests[0].value("repo").toString(), QString("owner/model"));
+    QCOMPARE(modelRequests[0].value("repo").toString(), modelId);
+    QCOMPARE(installs.size(), managed ? 1 : 0);
+    QCOMPARE(registrations.size(), managed ? 1 : 0);
+    if (managed) {
+        QCOMPARE(installs[0].value("id").toString(), modelId);
+        QCOMPARE(registrations[0].value("package_id").toString(), modelId);
+    }
     QCOMPARE(library(libraryPath).value("preferences").toObject().value("speech_backend").toString(), backend);
 
     QTest::mouseClick(reader->viewport(), Qt::LeftButton, {}, textPoint(*reader, "Second"));
     QTRY_VERIFY_WITH_TIMEOUT(!speechRequests.isEmpty(), 5000);
-    QCOMPARE(speechRequests[0].value(native ? "model" : "repo").toString(), QString("owner/model"));
+    QCOMPARE(speechRequests[0].value(native ? "model" : "repo").toString(), modelId);
     QCOMPARE(speechRequests[0].value(native ? "input" : "text").toString(), QString("Second sentence."));
     window.close();
     qunsetenv("PHONON_LIBRARY_PATH");

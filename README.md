@@ -72,20 +72,20 @@ The picker supports Phonon checkpoints and standard Transformers text-to-speech 
 
 The speech server runs [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8) and uses its native inference engine. The desktop sends the selected text to the server for playback or WAV export. Documents, previews, OCR, and bookmarks stay on the Mac.
 
-1. On the Linux server, extract the audio.cpp CUDA binary release to `~/.cache/reader/audio.cpp/v0.9.8/runtime` or set `AUDIOCPP_HOME` to its absolute path. For the Linux x64 CUDA 12.8 archive, extract the matching CUDA runtime archive into the release directory's `cuda-runtime/` subdirectory and make `libnccl.so.2` available there or through the system library search path. The release directory should contain `audiocpp_server` and `model_specs/`. [audio.cpp build and releases](https://github.com/0xShug0/audio.cpp/tree/v0.9.8#prebuilt-binaries)
-2. Download `phonon-31m-en-q8_0.gguf` and `default-voice.safetensors` into `~/.cache/reader/audio.cpp/models/phonon-31m-en`, then start the server. The launcher defaults to CUDA and listens on loopback port 8765. [Gradium's audio.cpp model files](https://huggingface.co/gradium/phonon-31m-en-audiocpp/tree/2431a0781d54814ea1ddb067849a8c6f24f4aaae)
+1. On the Linux server, extract the audio.cpp CUDA binary release with native model management to `~/.cache/reader/audio.cpp/v0.9.8/runtime` or set `AUDIOCPP_HOME` to its absolute path. For the Linux x64 CUDA 12.8 archive, extract the matching CUDA runtime archive into the release directory's `cuda-runtime/` subdirectory and make `libnccl.so.2` available there or through the system library search path. The release directory should contain `audiocpp_server` and `model_specs/`. [audio.cpp build and releases](https://github.com/0xShug0/audio.cpp/tree/v0.9.8#prebuilt-binaries)
+2. Start the server. The launcher defaults to CUDA and listens on loopback port 8765. It can start with an empty model cache and downloads packages on demand into `~/.cache/reader/audio.cpp/models`. Set `AUDIOCPP_MODELS_ROOT` to use a different directory.
 
    ```bash
    ./start-speech-server.sh
    ```
 
-3. On the server, connect to your tailnet and share the loopback port using Tailscale Serve. Copy the HTTPS URL that the command prints. Restrict access to your devices or intended users with your tailnet's access rules. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+3. On the server, connect to your tailnet and share the loopback port using Tailscale Serve. Copy the HTTPS URL that the command prints. Restrict access to trusted devices with your tailnet's access rules because the server exposes its native model-management API. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
    ```bash
    tailscale serve --bg http://127.0.0.1:8765
    ```
 
-4. On your Mac, launch `./run_gui.sh`, click **Model…**, paste that URL into **Backend URL**, and click **List server models**. Select a model or leave the field empty for the first listed offline TTS model. If you previously used the Python speech server at this URL, apply your model settings again. You can check the native server at `/health` and view its registrations at `/v1/models`.
+4. On your Mac, launch `./run_gui.sh`, click **Model…**, paste that URL into **Backend URL**, and click **List server models**. Clicking a package starts its download on the server, shows progress, and switches narration once the model passes a speech check. Cached packages can load immediately. Leave the field empty and press **OK** to use the first registered TTS model or Phonon on an empty server. [audio.cpp model manager](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/model_manager.md)
 
 ### Model catalog
 
@@ -95,7 +95,7 @@ The audio.cpp release includes 165 model families across text-to-speech, recogni
 ./start-speech-server.sh --list-models
 ```
 
-To serve other models, download the appropriate package and put its model ID, family, local path, task, and mode in a server config. The desktop picker shows registrations with task `tts` and mode `offline`. Configure a default voice preset for narration models that require reference audio or a speaker selection. [audio.cpp server config](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/app/server/README.md#config)
+The desktop picker combines configured offline TTS models with downloadable offline TTS packages from the v0.9.8 catalog. For a custom model or one that requires a reference voice or speaker selection, register it in a server config with the appropriate default voice preset. [audio.cpp server config](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/app/server/README.md#config)
 
 ```bash
 AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh

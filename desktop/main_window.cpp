@@ -25,6 +25,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -710,7 +711,7 @@ void MainWindow::chooseSpeechBackend()
     layout->addRow(tr("Backend URL"), backend);
     layout->addRow(tr("Speech model"), modelRow);
     auto *hint = label(tr("Enter a Hugging Face model ID for local speech or list the models on your server. "
-                          "Leave the model blank to use the default."), "muted");
+                          "Selecting a server model downloads it if needed."), "muted");
     hint->setWordWrap(true);
     layout->addRow(hint);
     browse->setEnabled(!backend->text().trimmed().isEmpty());
@@ -736,11 +737,19 @@ void MainWindow::chooseSpeechBackend()
             }
             const auto selected = models->currentText();
             models->clear();
-            for (const auto &entry : entries)
-                models->addItem(entry.toString());
+            for (const auto &entry : entries) {
+                const auto model = entry.toObject();
+                const auto name = model.value("name").toString();
+                const auto title = model.value("installed").toBool() ? name : tr("%1 · Download").arg(name);
+                models->addItem(title, model.value("id").toString());
+            }
             models->setEditText(selected);
             models->showPopup();
         });
+    });
+    connect(models, &QComboBox::activated, &dialog, [models, repo, &dialog](int index) {
+        repo->setText(models->itemData(index).toString());
+        dialog.accept();
     });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -754,8 +763,22 @@ void MainWindow::chooseSpeechBackend()
     preparingModel_ = true;
     refreshControls();
     message(tr("Preparing speech model…"));
-    worker_.request("configure_speech", {{"backend", backend->text()}, {"repo", repo->text()}},
-                    [this](const QJsonObject &reply, const QString &error) {
+    auto *progress = new QProgressDialog(tr("Preparing speech model…"), {}, 0, 0, this);
+    progress->setObjectName("SpeechModelProgress");
+    progress->setWindowTitle(tr("Speech Model"));
+    progress->setCancelButton(nullptr);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    progress->setMinimumDuration(0);
+    progress->setMinimumWidth(380);
+    progress->show();
+    const QPointer progressGuard(progress);
+    const int request = worker_.request("configure_speech", {{"backend", backend->text()}, {"repo", repo->text()}},
+                    [this, progressGuard](const QJsonObject &reply, const QString &error) {
+        if (progressGuard) {
+            progressGuard->hide();
+            progressGuard->deleteLater();
+        }
         preparingModel_ = false;
         refreshControls();
         if (!error.isEmpty()) {
@@ -777,6 +800,15 @@ void MainWindow::chooseSpeechBackend()
             playActive();
         else if (state == Playback::State::Paused)
             playback_.stop();
+    });
+    connect(&worker_, &Worker::modelProgress, progress, [progress, request](int id, const QString &phase, int percent) {
+        if (id != request)
+            return;
+        progress->setLabelText(phase == "downloading" ? tr("Downloading model on the server…")
+                                                      : tr("Loading speech model…"));
+        progress->setRange(0, percent < 0 ? 0 : 100);
+        if (percent >= 0)
+            progress->setValue(percent);
     });
 }
 
