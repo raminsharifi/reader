@@ -319,7 +319,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     throw IllegalArgumentException("Enter your Tailscale speech server URL.")
                 }
                 val health = speechClient.checkHealth(normalized)
-                val catalog = runCatching { speechClient.listSpeechCatalog(normalized) }.getOrDefault(emptyList())
+                val catalog = if (health.version == "fastapi") {
+                    emptyList()
+                } else {
+                    speechClient.listSpeechCatalog(normalized)
+                }
 
                 libraryRepository.updatePreferences { it.copy(speechBackendUrl = normalized) }
 
@@ -329,7 +333,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             isTesting = false,
                             serverHealth = health,
                             catalog = catalog,
-                            statusMessage = "Connected (${health.backend.uppercase()}${if (health.version.isNotBlank()) " · ${health.version}" else ""}) — ${catalog.size} TTS models found.",
+                            statusMessage = "Connected (${health.backend.uppercase()}${if (health.version.isNotBlank()) " · ${health.version}" else ""}) — ${catalog.size} TTS model${if (catalog.size == 1) "" else "s"} found.",
                             errorMessage = null
                         )
                     )

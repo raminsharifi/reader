@@ -6,17 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,7 +67,7 @@ import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
 import com.phonon.reader.ui.theme.LocalReaderPalette
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerSettingsSheet(
     preferences: ReaderPreferences,
@@ -105,266 +106,286 @@ fun ServerSettingsSheet(
         containerColor = palette.surface,
         contentColor = palette.text
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .navigationBarsPadding()
+                .imePadding(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header + Tailscale VPN indicator
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            item(key = "header") {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Dns,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Homelab Speech Server",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.text
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Dns,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Homelab Speech Server",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.text
+                            )
+                            Text(
+                                text = "Runs audio.cpp or Python TTS over Tailscale",
+                                fontSize = 12.sp,
+                                color = palette.textMuted
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (serverState.vpnActive) palette.badgeOkBg else palette.badgeWarnBg)
+                            .clickable { onRefreshVpn() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VpnKey,
+                            contentDescription = null,
+                            tint = if (serverState.vpnActive) palette.badgeOkFg else palette.badgeWarnFg,
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Runs audio.cpp or Python TTS over Tailscale",
-                            fontSize = 12.sp,
-                            color = palette.textMuted
+                            text = if (serverState.vpnActive) "VPN On" else "VPN Off",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (serverState.vpnActive) palette.badgeOkFg else palette.badgeWarnFg
                         )
                     }
-                }
-
-                // Tailscale VPN status pill
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (serverState.vpnActive) palette.badgeOkBg else palette.badgeWarnBg)
-                        .clickable { onRefreshVpn() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VpnKey,
-                        contentDescription = null,
-                        tint = if (serverState.vpnActive) palette.badgeOkFg else palette.badgeWarnFg,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = if (serverState.vpnActive) "VPN On" else "VPN Off",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (serverState.vpnActive) palette.badgeOkFg else palette.badgeWarnFg
-                    )
                 }
             }
 
             // URL Input
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Tailscale Server URL") },
-                placeholder = { Text("https://homelab.tailnet.ts.net or http://100.x.y.z:8765") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Go
-                ),
-                keyboardActions = KeyboardActions(
-                    onGo = { onTestAndListModels(urlInput) }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.border,
-                    focusedTextColor = palette.text,
-                    unfocusedTextColor = palette.text,
-                    focusedLabelColor = palette.accent,
-                    unfocusedLabelColor = palette.textMuted
-                ),
-                shape = RoundedCornerShape(14.dp)
-            )
+            item(key = "url-input") {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Tailscale Server URL") },
+                    placeholder = { Text("https://homelab.tailnet.ts.net or http://100.x.y.z:8765") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { onTestAndListModels(urlInput) }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.text,
+                        unfocusedTextColor = palette.text,
+                        focusedLabelColor = palette.accent,
+                        unfocusedLabelColor = palette.textMuted
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
 
             // Action Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { onTestAndListModels(urlInput) },
-                    enabled = !serverState.isTesting && !serverState.isConfiguringModel && urlInput.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.accentFg
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+            item(key = "actions") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (serverState.isTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.accentFg
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Connecting…")
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("List Models", fontWeight = FontWeight.SemiBold)
+                    Button(
+                        onClick = { onTestAndListModels(urlInput) },
+                        enabled = !serverState.isTesting && !serverState.isConfiguringModel && urlInput.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.accentFg
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (serverState.isTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.accentFg
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connecting…")
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("List Models", fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                }
 
-                OutlinedButton(
-                    onClick = { onSelectModel(urlInput, customModelInput) },
-                    enabled = !serverState.isTesting && !serverState.isConfiguringModel && urlInput.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = if (customModelInput.isBlank()) "Use Default" else "Activate Model",
-                        color = palette.text,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    OutlinedButton(
+                        onClick = { onSelectModel(urlInput, customModelInput) },
+                        enabled = !serverState.isTesting && !serverState.isConfiguringModel && urlInput.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (customModelInput.isBlank()) "Use Default" else "Activate Model",
+                            color = palette.text,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
             // Live Model Download / Loading Progress
             if (serverState.isConfiguringModel) {
-                val prog = serverState.installProgress
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.surfaceAlt)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val label = when (prog?.phase) {
-                        "downloading" -> if (prog.percent in 0..100) {
-                            "Downloading GGUF model on homelab (${prog.percent}%)…"
-                        } else {
-                            "Downloading model on homelab…"
+                item(key = "progress") {
+                    val prog = serverState.installProgress
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceAlt)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val label = when (prog?.phase) {
+                            "downloading" -> if (prog.percent in 0..100) {
+                                "Downloading GGUF model on homelab (${prog.percent}%)…"
+                            } else {
+                                "Downloading model on homelab…"
+                            }
+                            "testing" -> "Testing homelab speech synthesis…"
+                            else -> "Loading model into homelab GPU…"
                         }
-                        "testing" -> "Testing homelab speech synthesis…"
-                        else -> "Loading model into homelab GPU…"
-                    }
-                    Text(label, fontSize = 13.sp, color = palette.text, fontWeight = FontWeight.Medium)
-                    if (prog != null && prog.percent in 0..100) {
-                        LinearProgressIndicator(
-                            progress = { prog.percent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = palette.playbackAccent,
-                            trackColor = palette.border
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = palette.playbackAccent,
-                            trackColor = palette.border
-                        )
+                        Text(label, fontSize = 13.sp, color = palette.text, fontWeight = FontWeight.Medium)
+                        if (prog != null && prog.percent in 0..100) {
+                            LinearProgressIndicator(
+                                progress = { prog.percent / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = palette.playbackAccent,
+                                trackColor = palette.border
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = palette.playbackAccent,
+                                trackColor = palette.border
+                            )
+                        }
                     }
                 }
             }
 
-            // Status / Error Feedback
+            // Error Feedback
             serverState.errorMessage?.let { err ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.badgeWarnBg)
-                        .padding(12.dp)
-                ) {
-                    Text(err, fontSize = 13.sp, color = palette.badgeWarnFg, lineHeight = 18.sp)
-                }
-            }
-            serverState.statusMessage?.let { msg ->
-                if (serverState.errorMessage == null) {
+                item(key = "error") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(palette.badgeOkBg)
+                            .background(palette.badgeWarnBg)
                             .padding(12.dp)
                     ) {
-                        Text(msg, fontSize = 13.sp, color = palette.badgeOkFg)
+                        Text(err, fontSize = 13.sp, color = palette.badgeWarnFg, lineHeight = 18.sp)
                     }
                 }
             }
 
-            // Active Model Summary + Voice Picker
-            if (preferences.speechModel.repo.isNotBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.surfaceAlt)
-                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = palette.playbackAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Active: ${preferences.speechModel.repo}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (preferences.speechModel.device.isNotBlank()) {
-                            Text(
-                                text = preferences.speechModel.device.uppercase(),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.accent
-                            )
+            // Status Feedback
+            serverState.statusMessage?.let { msg ->
+                if (serverState.errorMessage == null) {
+                    item(key = "status") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.badgeOkBg)
+                                .padding(12.dp)
+                        ) {
+                            Text(msg, fontSize = 13.sp, color = palette.badgeOkFg)
                         }
                     }
+                }
+            }
 
-                    if (preferences.speechModel.voices.size > 1) {
-                        Text("Voice", fontSize = 12.sp, color = palette.textMuted)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Active Model Summary + Compact Horizontal Voice Picker
+            if (preferences.speechModel.repo.isNotBlank()) {
+                item(key = "active-model") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceAlt)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            preferences.speechModel.voices.forEach { voice ->
-                                val selected = preferences.voice == voice
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSelectVoice(voice) },
-                                    label = { Text(voice, fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = palette.playbackAccent.copy(alpha = 0.25f),
-                                        selectedLabelColor = palette.text
-                                    )
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = palette.playbackAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Active: ${preferences.speechModel.repo}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (preferences.speechModel.device.isNotBlank()) {
+                                Text(
+                                    text = preferences.speechModel.device.uppercase(),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.accent
                                 )
+                            }
+                        }
+
+                        if (preferences.speechModel.voices.size > 1) {
+                            Text(
+                                text = "Voice (${preferences.speechModel.voices.size} available)",
+                                fontSize = 12.sp,
+                                color = palette.textMuted
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(preferences.speechModel.voices, key = { it }) { voice ->
+                                    val selected = preferences.voice == voice
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectVoice(voice) },
+                                        label = { Text(voice, fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = palette.playbackAccent.copy(alpha = 0.25f),
+                                            selectedLabelColor = palette.text
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -373,48 +394,47 @@ fun ServerSettingsSheet(
 
             // Server Model Catalog (Installed + Downloadable audio.cpp GGUFs)
             if (serverState.catalog.isNotEmpty()) {
-                HorizontalDivider(color = palette.border)
-                OutlinedTextField(
-                    value = catalogSearch,
-                    onValueChange = { catalogSearch = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Filter ${serverState.catalog.size} homelab TTS models…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.border,
-                        focusedTextColor = palette.text,
-                        unfocusedTextColor = palette.text
-                    )
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(filteredCatalog, key = { it.id }) { item ->
-                        CatalogModelRow(
-                            item = item,
-                            isActive = preferences.speechModel.repo == item.id,
-                            enabled = !serverState.isConfiguringModel,
-                            onClick = {
-                                customModelInput = item.id
-                                onSelectModel(urlInput, item.id)
-                            }
+                item(key = "catalog-divider") {
+                    HorizontalDivider(color = palette.border)
+                }
+                item(key = "catalog-search") {
+                    OutlinedTextField(
+                        value = catalogSearch,
+                        onValueChange = { catalogSearch = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Filter ${serverState.catalog.size} homelab TTS models…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.border,
+                            focusedTextColor = palette.text,
+                            unfocusedTextColor = palette.text
                         )
-                    }
+                    )
+                }
+
+                items(filteredCatalog, key = { it.id }) { item ->
+                    CatalogModelRow(
+                        item = item,
+                        isActive = preferences.speechModel.repo == item.id,
+                        enabled = !serverState.isConfiguringModel,
+                        onClick = {
+                            customModelInput = item.id
+                            onSelectModel(urlInput, item.id)
+                        }
+                    )
                 }
             } else {
-                Text(
-                    text = "On your homelab Linux GPU box:\n1. ./start-speech-server.sh\n2. tailscale serve --bg http://127.0.0.1:8765\n3. Paste the https://<host>.<tailnet>.ts.net URL above and tap List Models.",
-                    fontSize = 12.sp,
-                    color = palette.textMuted,
-                    lineHeight = 18.sp
-                )
+                item(key = "setup-hint") {
+                    Text(
+                        text = "On your homelab Linux GPU box:\n1. ./start-speech-server.sh\n2. tailscale serve --bg http://127.0.0.1:8765\n3. Paste the https://<host>.<tailnet>.ts.net URL above and tap List Models.",
+                        fontSize = 12.sp,
+                        color = palette.textMuted,
+                        lineHeight = 18.sp
+                    )
+                }
             }
         }
     }
@@ -471,7 +491,7 @@ private fun CatalogModelRow(
                 fontSize = 13.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 color = palette.text,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(

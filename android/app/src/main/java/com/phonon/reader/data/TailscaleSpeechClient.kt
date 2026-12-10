@@ -13,16 +13,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.double
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -107,11 +106,15 @@ class TailscaleSpeechClient(
             return normalizeBackend(withScheme)
         }
 
+        @Suppress("DEPRECATION")
         fun isVpnActive(context: Context): Boolean {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
+            // Split-tunnel VPNs like Tailscale (routing only 100.64.0.0/10) are not the default activeNetwork
+            return cm.allNetworks.any { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
         }
     }
 
@@ -144,12 +147,12 @@ class TailscaleSpeechClient(
         val healthResp = executeGet(backend, "/health")
         if (healthResp.isSuccessful) {
             val obj = parseJsonObject(healthResp)
-            val computeBackend = obj["backend"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val computeBackend = obj["backend"].asStringOrNull().orEmpty()
             if (computeBackend.isNotEmpty()) {
                 return@withContext ServerHealth(
                     backend = computeBackend,
-                    version = obj["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    uiManagement = obj["ui_management"]?.jsonPrimitive?.booleanOrNull == true
+                    version = obj["version"].asStringOrNull().orEmpty(),
+                    uiManagement = obj["ui_management"].asBooleanOrNull() == true
                 )
             }
         } else {
@@ -159,7 +162,7 @@ class TailscaleSpeechClient(
         // Fallback check for FastAPI speech_server.py
         val statusResp = executeGet(backend, "/api/speech/status")
         val statusObj = parseJsonObject(statusResp)
-        val device = statusObj["requested_device"]?.jsonPrimitive?.contentOrNull.orEmpty().ifEmpty { "python" }
+        val device = statusObj["requested_device"].asStringOrNull().orEmpty().ifEmpty { "python" }
         ServerHealth(
             backend = device,
             version = "fastapi",
@@ -179,9 +182,9 @@ class TailscaleSpeechClient(
                 ?: throw SpeechClientException("The speech backend returned an invalid model list.")
             entries.mapNotNull { element ->
                 val obj = element as? JsonObject ?: return@mapNotNull null
-                val task = obj["task"]?.jsonPrimitive?.contentOrNull
-                val mode = obj["mode"]?.jsonPrimitive?.contentOrNull
-                val id = obj["id"]?.jsonPrimitive?.contentOrNull
+                val task = obj["task"].asStringOrNull()
+                val mode = obj["mode"].asStringOrNull()
+                val id = obj["id"].asStringOrNull()
                 if (task == "tts" && mode == "offline" && !id.isNullOrBlank()) id else null
             }
         }
@@ -206,12 +209,12 @@ class TailscaleSpeechClient(
                 ?: throw SpeechClientException("The speech server returned an invalid package catalog.")
             for (element in entries) {
                 val obj = element as? JsonObject ?: continue
-                val pkgId = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                val pkgId = obj["id"].asStringOrNull() ?: continue
                 val displayName = catalogNames[pkgId] ?: continue
-                val loadTarget = obj["load_target"]?.jsonPrimitive?.contentOrNull
-                if (loadTarget.isNullOrBlank()) continue
+                // In audio.cpp v0.9.8, load_target is a JSON object e.g. {"family":"kitten_tts"}
+                if (!isJsonTruthy(obj["load_target"])) continue
                 registered.remove(pkgId)
-                val installed = obj["installed"]?.jsonPrimitive?.booleanOrNull == true
+                val installed = obj["installed"].asBooleanOrNull() == true
                 packages.add(CatalogModel(id = pkgId, name = displayName, installed = installed))
             }
         }
@@ -232,20 +235,20 @@ class TailscaleSpeechClient(
         executePost(backend, "/api/speech/model", probePayload, client = longModelClient).use { probeResp ->
             if (probeResp.code != 404) {
                 val obj = parseJsonObject(probeResp)
-                val resolvedRepo = obj["repo"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val device = obj["device"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val resolvedRepo = obj["repo"].asStringOrNull().orEmpty()
+                val device = obj["device"].asStringOrNull().orEmpty()
                 if (resolvedRepo.isEmpty() || device.isEmpty()) {
                     throw SpeechClientException("The speech backend returned an invalid model description.")
                 }
                 val voices = (obj["voices"] as? JsonArray)
-                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    ?.mapNotNull { it.asStringOrNull() }
                     ?.ifEmpty { listOf("default") }
                     ?: listOf("default")
                 return@withContext SpeechModelConfig(
                     repo = resolvedRepo,
                     engine = SpeechEngineKind.FASTAPI,
                     device = device,
-                    revision = obj["revision"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    revision = obj["revision"].asStringOrNull().orEmpty(),
                     voices = voices,
                     managed = false
                 )
@@ -262,13 +265,13 @@ class TailscaleSpeechClient(
     ): SpeechModelConfig {
         val models = listSpeechModels(backend)
         val health = executeGet(backend, "/health").use { parseJsonObject(it) }
-        val computeBackend = health["backend"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val computeBackend = health["backend"].asStringOrNull().orEmpty()
         if (computeBackend.isEmpty()) {
             throw SpeechClientException("The audio.cpp server did not report its compute backend.")
         }
 
         val repo = requestedRepo.ifEmpty { models.firstOrNull() ?: DEFAULT_PACKAGE }
-        val uiManagement = health["ui_management"]?.jsonPrimitive?.booleanOrNull == true
+        val uiManagement = health["ui_management"].asBooleanOrNull() == true
         val managed = uiManagement && catalogProvider().containsKey(repo)
 
         if (repo !in models) {
@@ -296,7 +299,7 @@ class TailscaleSpeechClient(
             repo = repo,
             engine = SpeechEngineKind.AUDIO_CPP,
             device = computeBackend,
-            revision = health["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            revision = health["version"].asStringOrNull().orEmpty(),
             voices = listOf("default") + voices.filter { it != "default" },
             managed = managed
         )
@@ -308,7 +311,7 @@ class TailscaleSpeechClient(
             val obj = parseJsonObject(response)
             val voicesArray = obj["voices"] as? JsonArray
                 ?: throw SpeechClientException("The audio.cpp server returned an invalid voice list.")
-            voicesArray.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { v -> v.isNotBlank() } }
+            voicesArray.mapNotNull { it.asStringOrNull()?.takeIf { v -> v.isNotBlank() } }
         }
     }
 
@@ -322,14 +325,14 @@ class TailscaleSpeechClient(
             parseJsonObject(it)
         }
 
-        if (job["state"]?.jsonPrimitive?.contentOrNull !in ACTIVE_INSTALL_STATES) {
+        if (job["state"].asStringOrNull() !in ACTIVE_INSTALL_STATES) {
             val payload = buildJsonObject { put("id", packageId) }
             executePost(backend, "/v1/ui/models/install", payload).use { response ->
                 if (response.code == 400 || response.code == 409) {
                     job = executeGet(backend, "/v1/ui/models/install-status", mapOf("id" to packageId)).use {
                         parseJsonObject(it)
                     }
-                    val state = job["state"]?.jsonPrimitive?.contentOrNull
+                    val state = job["state"].asStringOrNull()
                     if (state !in ACTIVE_INSTALL_STATES && state != "complete") {
                         checkResponse(response)
                     }
@@ -340,11 +343,11 @@ class TailscaleSpeechClient(
         }
 
         val deadlineMs = System.currentTimeMillis() + 7_200_000L
-        while (job["state"]?.jsonPrimitive?.contentOrNull in ACTIVE_INSTALL_STATES) {
+        while (job["state"].asStringOrNull() in ACTIVE_INSTALL_STATES) {
             if (System.currentTimeMillis() >= deadlineMs) {
                 throw SpeechClientException("The model download is still running on the homelab. Select it again to reconnect.")
             }
-            val pct = job["progress_percent"]?.jsonPrimitive?.intOrNull ?: -1
+            val pct = job["progress_percent"].asIntOrNull() ?: -1
             onProgress?.invoke(ModelInstallProgress("downloading", if (pct in 0..100) pct else -1))
             delay(750)
             job = executeGet(backend, "/v1/ui/models/install-status", mapOf("id" to packageId)).use {
@@ -352,8 +355,8 @@ class TailscaleSpeechClient(
             }
         }
 
-        if (job["state"]?.jsonPrimitive?.contentOrNull != "complete") {
-            val message = job["message"]?.jsonPrimitive?.contentOrNull
+        if (job["state"].asStringOrNull() != "complete") {
+            val message = job["message"].asStringOrNull()
             throw SpeechClientException(message ?: "The model download did not complete on the homelab server.")
         }
 
@@ -534,10 +537,29 @@ class TailscaleSpeechClient(
             val obj = json.parseToJsonElement(rawBody).jsonObject
             val errObj = obj["error"]
             when (errObj) {
-                is JsonObject -> errObj["message"]?.jsonPrimitive?.contentOrNull
-                is JsonPrimitive -> errObj.contentOrNull
-                else -> obj["detail"]?.jsonPrimitive?.contentOrNull
+                is JsonObject -> errObj["message"].asStringOrNull()
+                is JsonPrimitive -> errObj.asStringOrNull()
+                else -> obj["detail"].asStringOrNull()
             }
         }.getOrNull()
+    }
+
+    private fun JsonElement?.asStringOrNull(): String? =
+        (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+    private fun JsonElement?.asBooleanOrNull(): Boolean? =
+        (this as? JsonPrimitive)?.booleanOrNull
+
+    private fun JsonElement?.asIntOrNull(): Int? =
+        (this as? JsonPrimitive)?.intOrNull
+
+    private fun isJsonTruthy(element: JsonElement?): Boolean = when (element) {
+        null, is JsonNull -> false
+        is JsonObject -> element.isNotEmpty()
+        is JsonArray -> element.isNotEmpty()
+        is JsonPrimitive -> {
+            val bool = element.booleanOrNull
+            if (bool != null) bool else element.content.isNotBlank() && element.content != "0"
+        }
     }
 }

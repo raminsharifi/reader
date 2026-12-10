@@ -82,8 +82,10 @@ class TailscaleSpeechClientTest {
                     )
                     path == "/v1/ui/models/package-sizes" -> MockResponse().setBody(
                         """{"data":[
-                            {"id":"gradium_phonon_31m_en_q8_0","installed":true,"load_target":"phonon"},
-                            {"id":"chatterbox_q8_0","installed":false,"load_target":"chatterbox"}
+                            {"id":"gradium_phonon_31m_en_q8_0","installed":true,"load_target":{"family":"gradium_phonon"}},
+                            {"id":"chatterbox_q8_0","installed":false,"load_target":{"family":"chatterbox"}},
+                            {"id":"whisper","installed":false,"load_target":{"family":"asr"}},
+                            {"id":"empty_target","installed":false,"load_target":{}}
                         ]}"""
                     )
                     path == "/v1/audio/speech" -> MockResponse()
@@ -101,7 +103,8 @@ class TailscaleSpeechClientTest {
             catalogProvider = {
                 mapOf(
                     "gradium_phonon_31m_en_q8_0" to "Gradium Phonon 31M EN Q8_0 GGUF",
-                    "chatterbox_q8_0" to "Chatterbox Q8_0 GGUF"
+                    "chatterbox_q8_0" to "Chatterbox Q8_0 GGUF",
+                    "empty_target" to "Empty Target Should Not Appear"
                 )
             }
         )
