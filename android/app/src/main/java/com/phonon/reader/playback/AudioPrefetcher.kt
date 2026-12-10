@@ -1,0 +1,121 @@
+package com.phonon.reader.playback
+
+import android.content.Context
+import com.phonon.reader.data.TailscaleSpeechClient
+import com.phonon.reader.model.SpeechModelConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Lookahead TTS prefetcher & rolling WAV disk cache.
+ * Synthesizes the current and upcoming sentences on the homelab server over Tailscale
+ * so sentence transitions are gapless on the phone.
+ */
+class AudioPrefetcher(
+    context: Context,
+    private val speechClient: TailscaleSpeechClient
+) {
+    private val cacheDir = File(context.cacheDir, "tts_chunks").apply { mkdirs() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Keep at most 2 concurrent synthesis requests so we don't overload a single GPU worker
+    private val concurrencyGate = Semaphore(permits = 2)
+    private val inflight = ConcurrentHashMap<String, Deferred<File>>()
+    private val maxCachedFiles = 48
+
+    data class SynthesisKey(
+        val backendUrl: String,
+        val model: SpeechModelConfig,
+        val voice: String,
+        val lang: String,
+        val text: String
+    ) {
+        fun cacheId(): String {
+            val raw = "$backendUrl|${model.engine}|${model.repo}|$voice|$lang|$text"
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            return digest.take(16).joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    suspend fun getOrSynthesize(key: SynthesisKey): File {
+        val id = key.cacheId()
+        val cached = File(cacheDir, "$id.wav")
+        if (cached.exists() && cached.length() >= 44) {
+            cached.setLastModified(System.currentTimeMillis())
+            return cached
+        }
+        val deferred = getOrStartJob(id, key, cached)
+        return deferred.await()
+    }
+
+    fun prefetch(key: SynthesisKey) {
+        val id = key.cacheId()
+        val cached = File(cacheDir, "$id.wav")
+        if (cached.exists() && cached.length() >= 44) return
+        getOrStartJob(id, key, cached)
+    }
+
+    fun cancelInflight() {
+        val jobs = inflight.values.toList()
+        inflight.clear()
+        for (job in jobs) {
+            job.cancel()
+        }
+    }
+
+    fun clearDiskCache() {
+        cancelInflight()
+        cacheDir.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun getOrStartJob(id: String, key: SynthesisKey, targetFile: File): Deferred<File> {
+        inflight[id]?.let { existing ->
+            if (!existing.isCancelled) return existing
+        }
+        val created = scope.async {
+            try {
+                concurrencyGate.withPermit {
+                    if (targetFile.exists() && targetFile.length() >= 44) {
+                        return@withPermit targetFile
+                    }
+                    // Speed is applied natively on Android with pitch-preserving Media3 PlaybackParameters
+                    val wavBytes = speechClient.synthesizeWav(
+                        backendUrl = key.backendUrl,
+                        model = key.model,
+                        text = key.text,
+                        voice = key.voice,
+                        lang = key.lang,
+                        speed = 1.0f
+                    )
+                    val tmp = File(cacheDir, ".tmp_$id.wav")
+                    tmp.writeBytes(wavBytes)
+                    if (!tmp.renameTo(targetFile)) {
+                        targetFile.writeBytes(wavBytes)
+                        tmp.delete()
+                    }
+                    trimCacheIfNeeded()
+                    targetFile
+                }
+            } finally {
+                inflight.remove(id)
+            }
+        }
+        inflight[id] = created
+        return created
+    }
+
+    private fun trimCacheIfNeeded() {
+        val files = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".wav") } ?: return
+        if (files.size <= maxCachedFiles) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - maxCachedFiles)
+            .forEach { it.delete() }
+    }
+}

@@ -25,7 +25,9 @@ A **100% standalone native macOS desktop application** (no web browser required)
 
 - [run_gui.sh](run_gui.sh) — Launches the standalone desktop reader
 - [setup.sh](setup.sh) — Installs dependencies and caches the Phonon model
+- [build-android.sh](build-android.sh) — Builds, tests, and installs the native Android app
 - [desktop/](desktop/) — C++ reader window, text rendering and highlighting, PDF canvas, and Qt audio playback
+- [android/](android/) — Native Kotlin / Jetpack Compose Android app (API 36 / Galaxy S26 Ultra) powered by your homelab speech server over Tailscale
 - [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The C++ app starts this worker locally over standard input and output.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
@@ -115,6 +117,33 @@ AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh
 | `Cmd+E` | Export current chapter or page audio as `.wav` |
 | `Cmd++` / `Cmd+-` | Increase / Decrease reader font size |
 
+## Android App (Galaxy S26 Ultra + Tailscale Homelab)
+
+The native Kotlin / Jetpack Compose Android app in [android/](android/) targets **Android 16 (API 36)** for the **Samsung Galaxy S26 Ultra** (compatible down to Android 10 / API 29) and runs all TTS inference on your homelab server over Tailscale while keeping EPUB/PDF parsing, high-DPI PDF rendering, ML Kit on-device OCR, bookmarks, and library state locally on your phone.
+
+### Build & Install
+
+```bash
+# Run unit tests and build the debug APK
+./build-android.sh debug
+
+# Connect your S26 Ultra via USB debugging (or Wireless Debugging) and install + launch
+./build-android.sh install
+```
+
+The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Connect to Your Homelab over Tailscale
+
+1. On your homelab Linux GPU machine, start the speech server and expose it privately on your tailnet:
+   ```bash
+   ./start-speech-server.sh
+   tailscale serve --bg http://127.0.0.1:8765
+   ```
+2. Install and sign in to **Tailscale** on your Galaxy S26 Ultra.
+3. Open **Phonon Reader**, tap **Connect Tailscale Homelab Server**, paste your `https://<host>.<tailnet>.ts.net` URL (or `http://100.x.y.z:8765`), tap **List Models**, and pick any installed or downloadable `audio.cpp` TTS model (downloaded on demand onto the homelab GPU).
+4. Open an `.epub` or `.pdf` from device storage, or share any web article directly to **Phonon Reader**. Playback continues in the background with screen off via Media3 lock screen and Galaxy Buds controls.
+
 ## Running Tests
 
 ```bash
@@ -122,6 +151,7 @@ uv run --directory backend --locked --extra dev pytest -v
 ./run_gui.sh --build-only
 cmake --build desktop/build --target reader-tests
 ctest --test-dir desktop/build --output-on-failure
+./build-android.sh test
 ```
 
 ## Chrome Extension

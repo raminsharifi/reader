@@ -1,0 +1,184 @@
+package com.phonon.reader.data
+
+import android.content.Context
+import com.phonon.reader.model.BookmarkEntry
+import com.phonon.reader.model.LibraryEntry
+import com.phonon.reader.model.LibraryStorePayload
+import com.phonon.reader.model.ParsedDocument
+import com.phonon.reader.model.ReaderPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.MessageDigest
+import java.time.Instant
+
+/**
+ * Atomic JSON-backed library & preferences store mirroring `desktop_reader/library_store.py`.
+ */
+class LibraryRepository(context: Context) {
+
+    private val storeFile = File(context.filesDir, "library.json")
+    private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
+    private val lock = Any()
+    private var payload: LibraryStorePayload = loadFromDisk()
+
+    private val _preferences = MutableStateFlow(payload.preferences)
+    val preferences: StateFlow<ReaderPreferences> = _preferences.asStateFlow()
+
+    private val _recent = MutableStateFlow(payload.recent)
+    val recent: StateFlow<List<LibraryEntry>> = _recent.asStateFlow()
+
+    fun getPreferences(): ReaderPreferences = synchronized(lock) { payload.preferences }
+
+    fun getEntry(uriString: String): LibraryEntry? = synchronized(lock) {
+        payload.recent.firstOrNull { it.uriString == uriString }
+    }
+
+    fun getCoverFile(coverFileName: String?): File? {
+        if (coverFileName.isNullOrBlank()) return null
+        return File(coversDir, coverFileName).takeIf { it.exists() }
+    }
+
+    fun updatePreferences(transform: (ReaderPreferences) -> ReaderPreferences): ReaderPreferences = synchronized(lock) {
+        val updated = transform(payload.preferences)
+        payload = payload.copy(preferences = updated)
+        persistLocked()
+        _preferences.value = updated
+        updated
+    }
+
+    fun upsertDocument(document: ParsedDocument): LibraryEntry = synchronized(lock) {
+        val meta = document.metadata
+        val existing = payload.recent.firstOrNull { it.uriString == meta.uriString }
+        val coverName = saveCoverIfPresent(meta.uriString, meta.coverImageBytes) ?: existing?.coverCacheFileName
+
+        val maxSection = (document.totalSections - 1).coerceAtLeast(0)
+        val preservedSection = (existing?.lastSectionIndex ?: 0).coerceIn(0, maxSection)
+        val maxChunk = (document.sections.getOrNull(preservedSection)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
+        val preservedChunk = (existing?.lastChunkIndex ?: 0).coerceIn(0, maxChunk)
+
+        val entry = LibraryEntry(
+            uriString = meta.uriString,
+            title = meta.title,
+            author = meta.author,
+            format = meta.format,
+            lastSectionIndex = preservedSection,
+            lastChunkIndex = preservedChunk,
+            totalSections = document.totalSections,
+            voice = existing?.voice ?: payload.preferences.voice,
+            speed = existing?.speed ?: payload.preferences.speed,
+            lastOpenedEpochMs = System.currentTimeMillis(),
+            bookmarks = existing?.bookmarks ?: emptyList(),
+            coverCacheFileName = coverName
+        )
+
+        val nextRecent = buildList {
+            add(entry)
+            addAll(payload.recent.filterNot { it.uriString == meta.uriString }.take(49))
+        }
+        payload = payload.copy(recent = nextRecent)
+        persistLocked()
+        _recent.value = nextRecent
+        entry
+    }
+
+    fun updatePosition(uriString: String, sectionIndex: Int, chunkIndex: Int) = synchronized(lock) {
+        val idx = payload.recent.indexOfFirst { it.uriString == uriString }
+        if (idx < 0) return
+        val existing = payload.recent[idx]
+        if (existing.lastSectionIndex == sectionIndex && existing.lastChunkIndex == chunkIndex) return
+        val updated = existing.copy(
+            lastSectionIndex = sectionIndex,
+            lastChunkIndex = chunkIndex,
+            lastOpenedEpochMs = System.currentTimeMillis()
+        )
+        val nextRecent = payload.recent.toMutableList().apply { this[idx] = updated }
+        payload = payload.copy(recent = nextRecent)
+        persistLocked()
+        _recent.value = nextRecent
+    }
+
+    fun addBookmark(uriString: String, sectionIndex: Int, chunkIndex: Int, label: String): List<BookmarkEntry> =
+        synchronized(lock) {
+            val idx = payload.recent.indexOfFirst { it.uriString == uriString }
+            if (idx < 0) return emptyList()
+            val existing = payload.recent[idx]
+            val deduped = existing.bookmarks.filterNot {
+                it.sectionIndex == sectionIndex && it.chunkIndex == chunkIndex
+            }
+            val newBookmark = BookmarkEntry(
+                sectionIndex = sectionIndex,
+                chunkIndex = chunkIndex,
+                label = label.take(120),
+                createdIso = Instant.now().toString()
+            )
+            val updatedBookmarks = listOf(newBookmark) + deduped
+            val nextRecent = payload.recent.toMutableList().apply {
+                this[idx] = existing.copy(bookmarks = updatedBookmarks)
+            }
+            payload = payload.copy(recent = nextRecent)
+            persistLocked()
+            _recent.value = nextRecent
+            updatedBookmarks
+        }
+
+    fun removeBookmark(uriString: String, sectionIndex: Int, chunkIndex: Int): List<BookmarkEntry> =
+        synchronized(lock) {
+            val idx = payload.recent.indexOfFirst { it.uriString == uriString }
+            if (idx < 0) return emptyList()
+            val existing = payload.recent[idx]
+            val updatedBookmarks = existing.bookmarks.filterNot {
+                it.sectionIndex == sectionIndex && it.chunkIndex == chunkIndex
+            }
+            val nextRecent = payload.recent.toMutableList().apply {
+                this[idx] = existing.copy(bookmarks = updatedBookmarks)
+            }
+            payload = payload.copy(recent = nextRecent)
+            persistLocked()
+            _recent.value = nextRecent
+            updatedBookmarks
+        }
+
+    fun removeEntry(uriString: String) = synchronized(lock) {
+        val removed = payload.recent.firstOrNull { it.uriString == uriString }
+        removed?.coverCacheFileName?.let { File(coversDir, it).delete() }
+        val nextRecent = payload.recent.filterNot { it.uriString == uriString }
+        payload = payload.copy(recent = nextRecent)
+        persistLocked()
+        _recent.value = nextRecent
+    }
+
+    private fun saveCoverIfPresent(uriString: String, bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(uriString.toByteArray(Charsets.UTF_8))
+        val name = digest.take(12).joinToString("") { "%02x".format(it) } + ".img"
+        val file = File(coversDir, name)
+        runCatching { file.writeBytes(bytes) }
+        return name
+    }
+
+    private fun loadFromDisk(): LibraryStorePayload {
+        if (!storeFile.exists()) return LibraryStorePayload()
+        return runCatching {
+            json.decodeFromString<LibraryStorePayload>(storeFile.readText(Charsets.UTF_8))
+        }.getOrDefault(LibraryStorePayload())
+    }
+
+    private fun persistLocked() {
+        val tempFile = File(storeFile.parentFile, ".library.json.tmp")
+        tempFile.writeText(json.encodeToString(payload), Charsets.UTF_8)
+        if (!tempFile.renameTo(storeFile)) {
+            storeFile.writeText(tempFile.readText(Charsets.UTF_8), Charsets.UTF_8)
+            tempFile.delete()
+        }
+    }
+}

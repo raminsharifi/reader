@@ -26,3 +26,13 @@ build/
 backend/models/
 models/
 *.wav
+
+# Android
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+*.apk
+*.aab
+

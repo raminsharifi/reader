@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allows HTTPS (Tailscale Serve MagicDNS *.ts.net with Let's Encrypt certs)
+  as well as direct HTTP to Tailscale 100.x.y.z CGNAT or LAN homelab endpoints
+  where traffic is already encrypted inside the WireGuard Tailscale tunnel.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
