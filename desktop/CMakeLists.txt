@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 project(PhononDocumentReader LANGUAGES CXX)
 
+# Single-config generators otherwise compile without optimization by default.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Multimedia)
 qt_standard_project_setup()
 

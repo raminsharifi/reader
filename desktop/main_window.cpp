@@ -25,6 +25,9 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPointer>
+#include <QPainter>
+#include <QProgressBar>
+#include <cmath>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
@@ -41,6 +44,32 @@
 #include <algorithm>
 
 namespace {
+class Waveform final : public QWidget {
+public:
+    explicit Waveform(QWidget *parent = nullptr) : QWidget(parent) {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto ink = palette().color(QPalette::WindowText);
+        const int count = qMax(5, width() / 8);
+        const double step = double(width()) / count;
+        for (int i = 0; i < count; ++i) {
+            const double t = double(i) / count;
+            const double envelope = std::pow(std::sin(t * 3.14159), 1.5);
+            const double level = std::abs(std::cos(t * 10) * std::sin(t * 41));
+            const double h = height() * (0.015 + envelope * (0.07 + 0.39 * level));
+            const double x = (i + 0.5) * step;
+            painter.setOpacity(0.28 + 0.72 * envelope);
+            painter.setPen(QPen(ink, step * 0.55, Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(QPointF(x, height() / 2.0 - h), QPointF(x, height() / 2.0 + h));
+        }
+    }
+};
+
 class ModelNameDelegate final : public QStyledItemDelegate {
 public:
     explicit ModelNameDelegate(QListWidget *list) : QStyledItemDelegate(list), list_(list) {}
@@ -157,12 +186,22 @@ void MainWindow::buildUi()
 
     auto *body = new QSplitter;
     body->setChildrenCollapsible(false);
-    body->addWidget(buildSidebar());
+    auto *sidebar = buildSidebar();
+    body->addWidget(sidebar);
+    sidebar->hide();
     body->addWidget(buildWorkspace());
     queuePanel_ = buildQueue();
     body->addWidget(queuePanel_);
+    queuePanel_->hide();
+    connect(center_, &QStackedWidget::currentChanged, this, [this, sidebar, body](int index) {
+        sidebar->setVisible(index == 1);
+        for (auto *tool : documentTools_)
+            tool->setVisible(index == 1);
+        body->setSizes({268, 750, 270});
+        queuePanel_->setVisible(index == 1 && queueToggle_->isChecked());
+    });
     body->setStretchFactor(1, 1);
-    body->setSizes({250, 750, 270});
+    body->setSizes({268, 750, 270});
     layout->addWidget(body, 1);
     layout->addWidget(buildTransport());
     setCentralWidget(root);
@@ -174,7 +213,11 @@ QWidget *MainWindow::buildHeader()
     auto *header = frame("TopHeaderBar");
     auto *row = new QHBoxLayout(header);
     row->setContentsMargins(12, 8, 12, 8);
-    row->addWidget(label(tr("Phonon Reader"), "title"));
+    auto *logo = new Waveform;
+    logo->setFixedSize(40, 32);
+    logo->setObjectName("SoundMark");
+    row->addWidget(logo);
+    row->addWidget(label(tr("Phonon"), "brand"));
 
     ttsStatus_ = label(tr("Starting…"));
     ocrStatus_ = label(tr("Offline OCR"));
@@ -189,12 +232,6 @@ QWidget *MainWindow::buildHeader()
     openButton_->setToolTip(tr("Open an EPUB or PDF"));
     row->addWidget(openButton_);
     connect(openButton_, &QPushButton::clicked, this, &MainWindow::chooseDocument);
-    auto *fromStart = button(tr("Read from Start"));
-    row->addWidget(fromStart);
-    connect(fromStart, &QPushButton::clicked, this, [this] { readFrom(0); });
-    auto *selection = button(tr("Read Selection"));
-    row->addWidget(selection);
-    connect(selection, &QPushButton::clicked, this, [this] { readSelection(reader_->selectionText()); });
     auto *mark = button(tr("Bookmark"));
     mark->setObjectName("BookmarkPassage");
     row->addWidget(mark);
@@ -228,18 +265,21 @@ QWidget *MainWindow::buildHeader()
         });
     }
 
-    auto *queueToggle = button(tr("Queue"));
-    queueToggle->setCheckable(true);
-    queueToggle->setChecked(true);
-    row->addWidget(queueToggle);
-    connect(queueToggle, &QPushButton::toggled, this, [this](bool visible) { queuePanel_->setVisible(visible); });
+    queueToggle_ = button(tr("Queue"));
+    queueToggle_->setCheckable(true);
+    queueToggle_->setChecked(true);
+    row->addWidget(queueToggle_);
+    connect(queueToggle_, &QPushButton::toggled, this, [this](bool visible) { queuePanel_->setVisible(visible); });
+    documentTools_ = {mark, export_, smaller, fontSize_, larger, queueToggle_};
+    for (auto *tool : documentTools_)
+        tool->hide();
     return header;
 }
 
 QWidget *MainWindow::buildSidebar()
 {
     auto *tabs = new QTabWidget;
-    tabs->setMinimumWidth(200);
+    tabs->setMinimumWidth(254);
 
     auto *contents = new QWidget;
     auto *layout = new QVBoxLayout(contents);
@@ -350,23 +390,63 @@ QWidget *MainWindow::buildWorkspace()
     center_ = new QStackedWidget;
     auto *welcome = frame("WelcomeCard");
     auto *welcomeLayout = new QVBoxLayout(welcome);
-    welcomeLayout->setContentsMargins(28, 24, 28, 24);
-    welcomeLayout->addStretch();
-    auto *heading = label(tr("Phonon Document Reader"), "welcomeTitle");
-    heading->setAlignment(Qt::AlignCenter);
-    welcomeLayout->addWidget(heading);
-    auto *intro = label(tr("Open an EPUB or PDF to read aloud offline."), "muted");
-    intro->setAlignment(Qt::AlignCenter);
-    welcomeLayout->addWidget(intro);
-    welcomeOpen_ = button(tr("Open an EPUB or PDF…"), "primary");
-    welcomeLayout->addWidget(welcomeOpen_, 0, Qt::AlignHCenter);
-    connect(welcomeOpen_, &QPushButton::clicked, this, &MainWindow::chooseDocument);
-    welcomeLayout->addSpacing(16);
-    welcomeLayout->addWidget(label(tr("Recent Documents"), "title"));
+    welcomeLayout->setContentsMargins(40, 16, 40, 16);
+    welcomeLayout->setSpacing(16);
+    auto *shelf = new QWidget;
+    shelf->setMaximumWidth(960);
+    auto *column = new QVBoxLayout(shelf);
+    column->setSpacing(16);
+    column->setAlignment(Qt::AlignVCenter);
+    column->addWidget(label(tr("Library"), "welcomeTitle"), 0, Qt::AlignBottom);
+    auto *hero = frame("Featured");
+    auto *heroRow = new QHBoxLayout(hero);
+    hero->setMaximumHeight(244);
+    heroRow->setContentsMargins(32, 24, 32, 24);
+    auto *copy = new QVBoxLayout;
+    copy->setSpacing(10);
+    featuredLabel_ = label(tr("GET STARTED"), "eyebrow");
+    featuredTitle_ = label(tr("What would you like to hear?"), "featuredTitle");
+    featuredTitle_->setWordWrap(true);
+    featuredTitle_->setMaximumHeight(82);
+    featuredInfo_ = label(tr("Drop an EPUB or PDF here to start reading."), "detail");
+    featuredInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    copy->addWidget(featuredLabel_);
+    copy->addWidget(featuredTitle_);
+    copy->addWidget(featuredInfo_);
+    copy->addSpacing(6);
+    welcomeOpen_ = button(tr("Open a document…"), "primary");
+    welcomeOpen_->setObjectName("WelcomeOpen");
+    copy->addWidget(welcomeOpen_, 0, Qt::AlignLeft);
+    heroRow->addLayout(copy, 3);
+    auto *wave = new Waveform;
+    wave->setObjectName("SoundMark");
+    heroRow->addWidget(wave, 2);
+    column->addWidget(hero);
+    connect(welcomeOpen_, &QPushButton::clicked, this, [this] {
+        const auto path = welcomeOpen_->property("path").toString();
+        if (path.isEmpty())
+            chooseDocument();
+        else
+            openDocument(path);
+    });
+    recentLabel_ = label(tr("Recently opened"), "title");
     welcomeRecent_ = new QListWidget;
-    welcomeRecent_->setMaximumHeight(180);
-    welcomeLayout->addWidget(welcomeRecent_);
-    welcomeLayout->addStretch();
+    welcomeRecent_->setObjectName("RecentBooks");
+    welcomeRecent_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    welcomeRecent_->setTextElideMode(Qt::ElideRight);
+    welcomeRecent_->setMaximumHeight(310);
+    recentLabel_->hide();
+    welcomeRecent_->hide();
+    column->addWidget(recentLabel_);
+    column->addWidget(welcomeRecent_, 1);
+    welcomeLayout->addStretch(1);
+    welcomeLayout->addWidget(shelf);
+    welcomeLayout->setAlignment(shelf, Qt::AlignHCenter);
+    shelf->setMinimumWidth(840);
+    welcomeLayout->addStretch(1);
+    connect(welcomeRecent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+        openDocument(item->data(Qt::UserRole).toString());
+    });
     connect(welcomeRecent_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         openDocument(item->data(Qt::UserRole).toString());
     });
@@ -471,29 +551,39 @@ QWidget *MainWindow::buildQueue()
 QWidget *MainWindow::buildTransport()
 {
     auto *bar = frame("TransportBar");
-    auto *row = new QHBoxLayout(bar);
-    row->setContentsMargins(12, 8, 12, 8);
+    auto *dock = new QVBoxLayout(bar);
+    dock->setContentsMargins(20, 10, 20, 12);
+    auto *row = new QHBoxLayout;
+    dock->addLayout(row);
     auto add = [this, row](const QString &text, const QString &tip, auto handler) {
         auto *control = button(text);
         control->setToolTip(tip);
+        control->setAccessibleName(tip);
+        if (text.size() == 1) {
+            control->setProperty("transport", true);
+            control->setFixedSize(36, 36);
+        }
+        control->hide();
+        documentTools_.append(control);
         row->addWidget(control);
         connect(control, &QPushButton::clicked, this, handler);
         return control;
     };
 
-    add(QStringLiteral("⏮"), tr("Previous chapter or page"), [this] { shiftSection(-1); });
-    add(QStringLiteral("⏪"), tr("Previous sentence"), [this] { shiftSentence(-1); });
+    add(QStringLiteral("«"), tr("Previous chapter or page"), [this] { shiftSection(-1); });
+    add(QStringLiteral("‹"), tr("Previous sentence"), [this] { shiftSentence(-1); });
     play_ = add(tr("Play"), tr("Play or pause narration"), [this] { playPause(); });
     play_->setObjectName("PlayPause");
     play_->setMinimumWidth(80);
     play_->setProperty("variant", "primary");
     add(QStringLiteral("■"), tr("Stop"), [this] { stop(); });
-    add(QStringLiteral("⏩"), tr("Next sentence"), [this] { shiftSentence(1); });
-    add(QStringLiteral("⏭"), tr("Next chapter or page"), [this] { shiftSection(1); });
+    add(QStringLiteral("›"), tr("Next sentence"), [this] { shiftSentence(1); });
+    add(QStringLiteral("»"), tr("Next chapter or page"), [this] { shiftSection(1); });
     status_ = label(tr("Starting…"), "muted");
     status_->setObjectName("ReaderStatus");
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     row->addWidget(status_, 1);
+    row->addSpacing(12);
 
     modelButton_ = button(tr("Model…"));
     modelButton_->setObjectName("SpeechModelButton");
@@ -502,6 +592,8 @@ QWidget *MainWindow::buildTransport()
 
     row->addWidget(label(tr("Voice"), "muted"));
     voices_ = new QComboBox;
+    voices_->setMaximumWidth(190);
+    voices_->setAccessibleName(tr("Narration voice"));
     voices_->addItem("Easton", "Easton");
     voices_->addItem(tr("Default"), "default");
     voices_->addItem(tr("Custom…"), "custom");
@@ -523,10 +615,33 @@ QWidget *MainWindow::buildTransport()
             setPreference(voicePreference(), voice);
     });
 
+    progress_ = new QProgressBar;
+    progress_->setObjectName("SectionProgress");
+    progress_->setAccessibleName(tr("Sentence position"));
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(4);
+    progress_->setValue(0);
+    dock->insertWidget(0, progress_);
+    progress_->hide();
+    documentTools_.append(progress_);
+    auto *settingsPanel = new QWidget;
+    settingsPanel->hide();
+    documentTools_.append(settingsPanel);
+    auto *settings = new QHBoxLayout(settingsPanel);
+    settings->setContentsMargins(0, 0, 0, 0);
+    dock->addWidget(settingsPanel);
+    row = settings;
+    row->addStretch();
     row->addWidget(label(tr("Speed"), "muted"));
     speed_ = new QSlider(Qt::Horizontal);
+    speed_->setObjectName("NarrationSpeed");
+    speed_->setAccessibleName(tr("Narration speed"));
+    speed_->setTracking(false);
+    connect(speed_, &QSlider::sliderMoved, this, [this](int value) {
+        speedLabel_->setText(tr("%1×").arg(value / 100.0, 0, 'f', 2));
+    });
     speed_->setRange(50, 200);
-    speed_->setFixedWidth(82);
+    speed_->setFixedWidth(134);
     speed_->setValue(100);
     row->addWidget(speed_);
     speedLabel_ = label("1.00×", "muted");
@@ -539,8 +654,9 @@ QWidget *MainWindow::buildTransport()
 
     row->addWidget(label(tr("Volume"), "muted"));
     volume_ = new QSlider(Qt::Horizontal);
+    volume_->setAccessibleName(tr("Volume"));
     volume_->setRange(0, 100);
-    volume_->setFixedWidth(72);
+    volume_->setFixedWidth(120);
     volume_->setValue(100);
     row->addWidget(volume_);
     volumeLabel_ = label("100%", "muted");
@@ -548,11 +664,17 @@ QWidget *MainWindow::buildTransport()
     connect(volume_, &QSlider::valueChanged, this, [this](int value) {
         playback_.setVolume(value / 100.0f);
         volumeLabel_->setText(tr("%1%").arg(value));
-        setPreference("volume", value / 100.0);
+        if (!volume_->isSliderDown())
+            setPreference("volume", value / 100.0);
     });
+    connect(volume_, &QSlider::sliderReleased, this, [this] {
+        setPreference("volume", volume_->value() / 100.0);
+    });
+    row->addSpacing(14);
     autoAdvance_ = new QCheckBox(tr("Auto-advance"));
     autoAdvance_->setChecked(true);
     row->addWidget(autoAdvance_);
+    row->addStretch();
     connect(autoAdvance_, &QCheckBox::toggled, this, [this](bool checked) {
         setPreference("auto_advance_sections", checked);
     });
@@ -574,6 +696,8 @@ void MainWindow::buildMenus()
     add(file, tr("Export Section WAV…"), QKeySequence("Ctrl+E"), [this] { exportSection(); });
     add(file, tr("Close Window"), QKeySequence::Close, [this] { close(); });
     add(playback, tr("Play or Pause"), {}, [this] { playPause(); });
+    add(playback, tr("Read from Start"), {}, [this] { readFrom(0); });
+    add(playback, tr("Read Selection"), {}, [this] { readSelection(reader_->selectionText()); });
     add(playback, tr("Stop"), QKeySequence("Escape"), [this] { stop(); });
     add(playback, tr("Speech Model and Backend…"), {}, [this] { chooseSpeechBackend(); });
     add(playback, tr("Previous Sentence"), QKeySequence("Ctrl+["), [this] { shiftSentence(-1); });
@@ -637,6 +761,7 @@ void MainWindow::initialize(const QString &initialPath)
         findChild<QAction *>("AutoOcrAction")->setChecked(prefs_.value("auto_ocr_scanned_pdf").toBool());
         speedLabel_->setText(tr("%1×").arg(speed_->value() / 100.0, 0, 'f', 2));
         volumeLabel_->setText(tr("%1%").arg(volume_->value()));
+        playback_.setRate(speed_->value() / 100.0);
         playback_.setVolume(volume_->value() / 100.0f);
         applyTheme();
         populateRecent(reply.value("recent").toArray());
@@ -655,6 +780,10 @@ void MainWindow::setPreference(const QString &name, const QJsonValue &value)
     if (workerReady_) {
         worker_.request("preferences", {{name, value}});
         const auto state = playback_.state();
+        if (name == "speed" && playback_.supportsLiveRate()) {
+            playback_.setRate(value.toDouble());
+            return;
+        }
         if ((name == "speed" || name == voicePreference())
             && (state == Playback::State::Playing || state == Playback::State::Buffering))
             playActive();
@@ -709,6 +838,11 @@ void MainWindow::chooseSpeechBackend()
     dialog.setObjectName("SpeechSettingsDialog");
     dialog.setWindowTitle(tr("Speech Model and Backend"));
     auto *layout = new QFormLayout(&dialog);
+    layout->setContentsMargins(24, 22, 24, 22);
+    layout->setVerticalSpacing(14);
+    layout->setHorizontalSpacing(16);
+    layout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    layout->addRow(label(tr("Narration engine"), "featuredTitle"));
     auto *backend = new QLineEdit(prefs_.value("speech_backend").toString());
     backend->setObjectName("SpeechBackendUrl");
     backend->setPlaceholderText("https://reader.example.ts.net");
@@ -722,8 +856,8 @@ void MainWindow::chooseSpeechBackend()
     modelRow->addWidget(browse);
     layout->addRow(tr("Backend URL"), backend);
     layout->addRow(tr("Speech model"), modelRow);
-    auto *hint = label(tr("Enter a Hugging Face model ID for local speech or list the models on your server. "
-                          "Selecting a server model downloads it if needed."), "muted");
+    auto *hint = label(tr("Leave both fields empty for the bundled Phonon voice. For another local model, "
+                          "enter its Hugging Face ID. Server models download on demand."), "muted");
     hint->setWordWrap(true);
     layout->addRow(hint);
     auto *models = new QListWidget;
@@ -842,8 +976,11 @@ void MainWindow::chooseSpeechBackend()
 
 void MainWindow::applyTheme()
 {
-    theme_ = &Theme::get(prefs_.value("theme").toString());
-    setStyleSheet(theme_->stylesheet());
+    const auto *next = &Theme::get(prefs_.value("theme").toString());
+    if (theme_ != next) {
+        theme_ = next;
+        setStyleSheet(theme_->stylesheet());
+    }
     const int size = std::clamp(prefs_.value("font_size").toInt(16), 11, 32);
     fontSize_->setText(tr("%1 pt").arg(size));
     if (!sections_.isEmpty()) {
@@ -883,7 +1020,7 @@ void MainWindow::chooseDocument()
 
 void MainWindow::openDocument(const QString &path)
 {
-    if (!workerReady_ || path.isEmpty())
+    if (!workerReady_ || opening_ || path.isEmpty())
         return;
     stop();
     opening_ = true;
@@ -921,8 +1058,9 @@ void MainWindow::populateDocument()
     documentTitle_->setText(title);
     documentAuthor_->setText(document_.value("author").toString());
     const auto format = document_.value("format").toString().toUpper();
-    documentDetails_->setText(isPdf() ? tr("%1 · %n page(s)", nullptr, sections_.size()).arg(format)
-                                      : tr("%1 · %n chapter(s)", nullptr, sections_.size()).arg(format));
+    const auto unit = isPdf() ? (sections_.size() == 1 ? tr("page") : tr("pages"))
+                              : (sections_.size() == 1 ? tr("chapter") : tr("chapters"));
+    documentDetails_->setText(tr("%1 · %2 %3").arg(format).arg(sections_.size()).arg(unit));
     QPixmap cover;
     cover.loadFromData(decoded(document_.value("cover")));
     if (cover.isNull()) {
@@ -962,11 +1100,32 @@ void MainWindow::populateToc(QTreeWidgetItem *parent, const QJsonArray &entries)
 
 void MainWindow::populateRecent(const QJsonArray &entries)
 {
+    const auto featured = entries.isEmpty() ? QJsonObject{} : entries.first().toObject();
+    if (!featured.isEmpty()) {
+        const auto title = featured.value("title").toString();
+        const auto format = featured.value("format").toString().toUpper();
+        featuredLabel_->setText(tr("CONTINUE READING"));
+        featuredTitle_->setText(featuredTitle_->fontMetrics().elidedText(title, Qt::ElideRight, 400));
+        featuredTitle_->setToolTip(title);
+        featuredInfo_->setText(tr("%1   ·   %2 %3 of %4").arg(format,
+            format == "PDF" ? tr("Page") : tr("Chapter"))
+            .arg(featured.value("last_section_index").toInt() + 1)
+            .arg(qMax(1, featured.value("total_sections").toInt())));
+        welcomeOpen_->setProperty("path", featured.value("file_path").toString());
+        welcomeOpen_->setText(tr("Resume reading"));
+    }
+    recentLabel_->setVisible(entries.size() > 1);
+    welcomeRecent_->setVisible(entries.size() > 1);
     for (auto *list : {recent_, welcomeRecent_}) {
         list->clear();
         for (const auto &value : entries) {
             const auto entry = value.toObject();
-            auto *item = new QListWidgetItem(entry.value("title").toString(), list);
+            if (list == welcomeRecent_ && entry == featured)
+                continue;
+            auto title = entry.value("title").toString();
+            if (list == welcomeRecent_)
+                title = entry.value("format").toString().toUpper() + "     /     " + title;
+            auto *item = new QListWidgetItem(title, list);
             const auto path = entry.value("file_path").toString();
             item->setData(Qt::UserRole, path);
             item->setToolTip(path);
@@ -1043,6 +1202,8 @@ void MainWindow::showSection(int sectionNumber, int chunk, bool highlight)
 void MainWindow::updateReadingPosition(bool highlight)
 {
     const int count = queue_->count();
+    progress_->setRange(0, qMax(count, 1));
+    progress_->setValue(count ? chunkIndex_ + 1 : 0);
     queue_->setCurrentRow(count ? chunkIndex_ : -1);
     if (auto *item = queue_->currentItem())
         queue_->scrollToItem(item);
@@ -1084,17 +1245,19 @@ void MainWindow::search()
         searchCount_->clear();
         return;
     }
+    searchCount_->setText(tr("Searching…"));
     const int id = documentId_;
     worker_.request("search", {{"document", id}, {"query", query}},
                     [this, id, revision](const QJsonObject &reply, const QString &error) {
         if (id != documentId_ || revision != searchRevision_)
             return;
         if (!error.isEmpty()) {
+            searchCount_->clear();
             message(error);
             return;
         }
         const auto hits = reply.value("hits").toArray();
-        searchCount_->setText(tr("%n match(es)", nullptr, hits.size()));
+        searchCount_->setText(hits.size() == 1 ? tr("1 match") : tr("%1 matches").arg(hits.size()));
         for (const auto &value : hits) {
             const auto hit = value.toObject();
             auto *item = new QListWidgetItem(hit.value("section_title").toString() + '\n'
@@ -1159,6 +1322,7 @@ void MainWindow::exportSection()
         texts.append(value.toObject().value("text"));
     auto request = speechRequest({});
     request.remove("text");
+    request.insert("speed", prefs_.value("speed").toDouble(1.0));
     request.insert("path", path);
     request.insert("texts", texts);
     message(tr("Exporting WAV…"));
@@ -1214,6 +1378,11 @@ void MainWindow::resizePdfPage()
     const int width = fitWidth_ ? qMax(100, pdfScroll_->viewport()->width() - 18)
                                : qRound(baseWidth * zoom_);
     const double pixelRatio = devicePixelRatioF();
+    const auto displayed = pdfImage_->pixmap();
+    if (!displayed.isNull() && displayed.width() == qRound(width * pixelRatio)
+        && displayedSource_ == pdfPixmap_.cacheKey() && displayed.devicePixelRatio() == pixelRatio)
+        return;
+    displayedSource_ = pdfPixmap_.cacheKey();
     auto scaled = pdfPixmap_.scaledToWidth(qRound(width * pixelRatio), Qt::SmoothTransformation);
     scaled.setDevicePixelRatio(pixelRatio);
     pdfImage_->setPixmap(scaled);
@@ -1260,7 +1429,7 @@ QJsonObject MainWindow::speechRequest(const QString &text) const
     language.replace('_', '-');
     const auto voiceKey = voicePreference();
     return {{"text", text}, {"voice", prefs_.value(voiceKey).toString(voiceKey == "voice" ? "Easton" : "default")},
-            {"lang", language.section('-', 0, 0)}, {"speed", prefs_.value("speed").toDouble(1.0)},
+            {"lang", language.section('-', 0, 0)}, {"speed", playback_.supportsLiveRate() ? 1.0 : prefs_.value("speed").toDouble(1.0)},
             {"backend", prefs_.value("speech_backend").toString()}, {"model", prefs_.value("speech_model").toObject()}};
 }
 

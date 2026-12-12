@@ -4,6 +4,7 @@ import android.content.Context
 import com.phonon.reader.data.TailscaleSpeechClient
 import com.phonon.reader.model.SpeechModelConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,7 +39,7 @@ class AudioPrefetcher(
         val text: String
     ) {
         fun cacheId(): String {
-            val raw = "$backendUrl|${model.engine}|${model.repo}|$voice|$lang|$text"
+            val raw = "$backendUrl|${model.engine}|${model.repo}|${model.revision}|$voice|$lang|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(16).joinToString("") { "%02x".format(it) }
         }
@@ -62,6 +63,7 @@ class AudioPrefetcher(
         getOrStartJob(id, key, cached)
     }
 
+    @Synchronized
     fun cancelInflight() {
         val jobs = inflight.values.toList()
         inflight.clear()
@@ -75,39 +77,39 @@ class AudioPrefetcher(
         cacheDir.listFiles()?.forEach { it.delete() }
     }
 
+    @Synchronized
     private fun getOrStartJob(id: String, key: SynthesisKey, targetFile: File): Deferred<File> {
         inflight[id]?.let { existing ->
             if (!existing.isCancelled) return existing
         }
-        val created = scope.async {
-            try {
-                concurrencyGate.withPermit {
-                    if (targetFile.exists() && targetFile.length() >= 44) {
-                        return@withPermit targetFile
-                    }
-                    // Speed is applied natively on Android with pitch-preserving Media3 PlaybackParameters
-                    val wavBytes = speechClient.synthesizeWav(
-                        backendUrl = key.backendUrl,
-                        model = key.model,
-                        text = key.text,
-                        voice = key.voice,
-                        lang = key.lang,
-                        speed = 1.0f
-                    )
-                    val tmp = File(cacheDir, ".tmp_$id.wav")
-                    tmp.writeBytes(wavBytes)
-                    if (!tmp.renameTo(targetFile)) {
-                        targetFile.writeBytes(wavBytes)
-                        tmp.delete()
-                    }
-                    trimCacheIfNeeded()
-                    targetFile
+        val created = scope.async(start = CoroutineStart.LAZY) {
+            concurrencyGate.withPermit {
+                if (targetFile.exists() && targetFile.length() >= 44) {
+                    return@withPermit targetFile
                 }
-            } finally {
-                inflight.remove(id)
+                // Speed is applied natively on Android with pitch-preserving Media3 PlaybackParameters
+                val wavBytes = speechClient.synthesizeWav(
+                    backendUrl = key.backendUrl,
+                    model = key.model,
+                    text = key.text,
+                    voice = key.voice,
+                    lang = key.lang,
+                    speed = 1.0f
+                )
+                val tmp = File.createTempFile("tts_", ".part", cacheDir)
+                try {
+                    tmp.writeBytes(wavBytes)
+                    check(tmp.renameTo(targetFile)) { "Could not save audio" }
+                } finally {
+                    tmp.delete()
+                }
+                trimCacheIfNeeded()
+                targetFile
             }
         }
         inflight[id] = created
+        created.invokeOnCompletion { inflight.remove(id, created) }
+        created.start()
         return created
     }
 

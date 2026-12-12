@@ -13,6 +13,8 @@ import os
 import sys
 import threading
 import wave
+from collections import OrderedDict
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +142,11 @@ class PhononTTSEngine:
     def __init__(self, device: str | None = None) -> None:
         self._device = device
         self._init_lock = threading.Lock()
+        # Keep a short, byte-bounded window of unmodified speech. The UI may
+        # request several speeds, or an export may overlap playback.
+        self._pcm: OrderedDict[tuple[str, ...], tuple[int, np.ndarray]] = OrderedDict()
+        self._pcm_bytes = 0
+        self._pcm_limit = 8 * 1024 * 1024
         self._instances: dict[tuple[str, str, str], Any] = {}
         self._stream_locks: dict[tuple[str, str, str], threading.Lock] = {}
 
@@ -172,6 +179,8 @@ class PhononTTSEngine:
     def reset(self) -> None:
         """Clear cached TTS instances (primarily for testing)."""
         with self._init_lock:
+            self._pcm.clear()
+            self._pcm_bytes = 0
             self._instances.clear()
             self._stream_locks.clear()
 
@@ -211,6 +220,21 @@ class PhononTTSEngine:
             self._stream_locks[key] = stream_lock
             return instance, stream_lock
 
+    def _cached_pcm(self, key: tuple[str, ...]) -> tuple[int, np.ndarray] | None:
+        with self._init_lock:
+            cached = self._pcm.get(key)
+            if cached is not None:
+                self._pcm.move_to_end(key)
+            return cached
+
+    def _store_pcm(self, key: tuple[str, ...], rate: int, audio: np.ndarray) -> None:
+        """Called under the engine lock after a cache miss."""
+        while len(self._pcm) >= 32 or self._pcm_bytes + audio.nbytes > self._pcm_limit:
+            _, (_, evicted) = self._pcm.popitem(last=False)
+            self._pcm_bytes -= evicted.nbytes
+        self._pcm[key] = (rate, audio)
+        self._pcm_bytes += audio.nbytes
+
     def synthesize_wav(
         self,
         text: str,
@@ -246,36 +270,48 @@ class PhononTTSEngine:
             offline=settings.phonon_offline,
         )
 
-        raw_chunks: list[np.ndarray] = []
-        with stream_lock:
-            stream_obj = tts.stream(cleaned, voice=resolved_voice)
-            if hasattr(stream_obj, "__enter__") and hasattr(stream_obj, "__exit__"):
-                with stream_obj as audio_stream:
-                    stream_sr = getattr(audio_stream, "sample_rate", None)
-                    if isinstance(stream_sr, (int, float)) and stream_sr > 0:
-                        sample_rate = int(stream_sr)
-                    for chunk in audio_stream:
-                        arr = _coerce_float32_chunk(chunk)
-                        if arr.size > 0:
-                            raw_chunks.append(arr)
-            else:
-                stream_sr = getattr(stream_obj, "sample_rate", None)
-                if isinstance(stream_sr, (int, float)) and stream_sr > 0:
-                    sample_rate = int(stream_sr)
-                for chunk in stream_obj:
-                    arr = _coerce_float32_chunk(chunk)
-                    if arr.size > 0:
-                        raw_chunks.append(arr)
+        model_key = (resolved_model, resolved_lang, resolved_quant)
+        key = (*model_key, resolved_voice, cleaned, str(sample_rate))
+        # A hit can bypass an unrelated inference already running on this model.
+        cached = self._cached_pcm(key)
+        if cached is None:
+            with stream_lock:
+                # Another request may have completed while we waited.
+                cached = self._cached_pcm(key)
+                if cached is None:
+                    cached = _read_stream(tts.stream(cleaned, voice=resolved_voice), sample_rate)
+                    rate, samples = cached
+                    if samples.size and samples.nbytes <= self._pcm_limit and len(cleaned) <= 4096:
+                        with self._init_lock:
+                            # Never repopulate a reset engine from an old stream.
+                            if self._stream_locks.get(model_key) is stream_lock:
+                                self._store_pcm(key, rate, samples)
 
-        if not raw_chunks:
+        sample_rate, audio = cached
+        if not audio.size:
             audio = np.zeros(int(sample_rate * 0.05), dtype=np.float32)
-        else:
-            audio = np.concatenate(raw_chunks).astype(np.float32, copy=False)
 
         if abs(clamped_speed - 1.0) > 1e-3 and audio.size > 0:
             audio = adjust_speed_wsola(audio, speed=clamped_speed, sample_rate=sample_rate)
 
         return encode_pcm_to_wav(audio, sample_rate=sample_rate)
+
+
+def _read_stream(stream: Any, sample_rate: int) -> tuple[int, np.ndarray]:
+    chunks = []
+    manager = stream if hasattr(stream, "__enter__") and hasattr(stream, "__exit__") else nullcontext(stream)
+    with manager as source:
+        rate = getattr(source, "sample_rate", None)
+        if isinstance(rate, (int, float)) and rate > 0:
+            sample_rate = int(rate)
+        for chunk in source:
+            samples = _coerce_float32_chunk(chunk)
+            if samples.size:
+                # A streaming decoder may reuse its output buffer.
+                chunks.append(samples.copy() if isinstance(chunk, np.ndarray) else samples)
+    if not chunks:
+        return sample_rate, np.empty(0, dtype=np.float32)
+    return sample_rate, chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
 
 
 def _import_ptts() -> Any:
@@ -353,6 +389,8 @@ def adjust_speed_wsola(
     ana_pos_f = syn_hop * speed
     ref_len = syn_hop
 
+    # A view shares the original samples, even for long chapters.
+    windows = np.lib.stride_tricks.sliding_window_view(audio, ref_len)
     max_start = audio.size - frame_len
     while out_pos < target_len and int(round(ana_pos_f)) <= max_start:
         expected = int(round(ana_pos_f))
@@ -367,14 +405,23 @@ def adjust_speed_wsola(
             ref_norm = float(np.linalg.norm(ref))
 
             if ref_norm > 1e-6:
-                best_score = -1.0
-                for cand in range(low, high + 1, 2):
-                    seg = audio[cand : cand + ref_len]
-                    denom = ref_norm * float(np.linalg.norm(seg)) + 1e-8
-                    score = float(np.dot(ref, seg)) / denom
-                    if score > best_score:
-                        best_score = score
-                        best_pos = cand
+                candidates = windows[low : high + 1 : 2]
+                norms = np.sqrt(np.einsum("ij,ij->i", candidates, candidates))
+                scores = np.einsum("ij,j->i", candidates, ref) / (ref_norm * norms + 1e-8)
+                winner = int(np.argmax(scores))
+                # Nearly equal scores can swap order under SIMD reductions.
+                # Recheck close contenders in the original scan order.
+                contenders = np.flatnonzero(scores >= scores[winner] - 2e-6)
+                if contenders.size > 1:
+                    best_score = -1.0
+                    for index in contenders:
+                        seg = candidates[index]
+                        score = float(np.dot(ref, seg)) / (ref_norm * float(np.linalg.norm(seg)) + 1e-8)
+                        if score > best_score:
+                            best_score = score
+                            best_pos = low + 2 * int(index)
+                elif scores[winner] > -1.0:
+                    best_pos = low + 2 * winner
 
         frame = audio[best_pos : best_pos + frame_len]
         out[out_pos : out_pos + frame_len] += frame * window
@@ -391,14 +438,15 @@ def adjust_speed_wsola(
 def encode_pcm_to_wav(audio: np.ndarray, *, sample_rate: int = SAMPLE_RATE) -> bytes:
     """Encode a 1D float32 numpy array into a mono 16-bit PCM WAV byte buffer."""
     clipped = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
-    pcm16 = np.round(clipped * 32767.0).astype("<i2")
+    clipped *= 32767.0
+    pcm16 = np.rint(clipped, out=clipped).astype("<i2")
 
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav_file:
         wav_file.setnchannels(CHANNELS)
         wav_file.setsampwidth(SAMPLE_WIDTH_BYTES)
         wav_file.setframerate(sample_rate)
-        wav_file.writeframes(pcm16.tobytes())
+        wav_file.writeframes(memoryview(pcm16).cast("B"))
     return buf.getvalue()
 
 

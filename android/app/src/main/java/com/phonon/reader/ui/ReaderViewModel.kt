@@ -23,6 +23,11 @@ import com.phonon.reader.model.SearchHit
 import com.phonon.reader.model.ServerHealth
 import com.phonon.reader.playback.PlaybackState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +60,7 @@ data class ReaderUiState(
     val pdfBitmap: Bitmap? = null,
     val pdfBitmapSectionIndex: Int = -1,
     val bookmarks: List<BookmarkEntry> = emptyList(),
+    val isSearching: Boolean = false,
     val searchQuery: String = "",
     val searchHits: List<SearchHit> = emptyList(),
     val bannerMessage: String? = null,
@@ -82,18 +88,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         refreshVpnStatus()
-        // Watch section changes to lazily render PDF page bitmap when reading a PDF
         viewModelScope.launch {
-            playbackState.collect { pb ->
-                val doc = _uiState.value.document ?: return@collect
-                if (doc.metadata.format == DocumentFormat.PDF &&
-                    _uiState.value.pdfBitmapSectionIndex != pb.sectionIndex
-                ) {
-                    renderCurrentPdfPage(pb.sectionIndex)
+            combine(_uiState, playbackState, preferences) { ui, playback, prefs ->
+                if (ui.document?.metadata?.format == DocumentFormat.PDF &&
+                    prefs.pdfViewMode != PdfViewMode.TEXT
+                ) cachedDocumentFile?.let { it to playback.sectionIndex } else null
+            }.distinctUntilChanged().collectLatest { request ->
+                _uiState.update { it.copy(pdfBitmap = null, pdfBitmapSectionIndex = -1) }
+                val (file, index) = request ?: return@collectLatest
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching { PdfDocumentParser.renderPageBitmap(file, index, 1440) }.getOrNull()
                 }
+                _uiState.update { it.copy(pdfBitmap = bitmap, pdfBitmapSectionIndex = index) }
             }
         }
     }
+
+    private var searchJob: Job? = null
 
     fun refreshVpnStatus() {
         val active = TailscaleSpeechClient.isVpnActive(app)
@@ -155,14 +166,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeDocument() {
-        playbackController.stop()
+        searchJob?.cancel()
+        playbackController.unbindDocument()
         cachedDocumentFile = null
         _uiState.update {
             it.copy(
                 document = null,
+                isRunningOcr = false,
                 pdfBitmap = null,
                 pdfBitmapSectionIndex = -1,
                 bookmarks = emptyList(),
+                isSearching = false,
                 searchQuery = "",
                 searchHits = emptyList()
             )
@@ -185,6 +199,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val file = cachedDocumentFile ?: return
         val sectionIdx = playbackState.value.sectionIndex
         val section = doc.sections.getOrNull(sectionIdx) ?: return
+        if (_uiState.value.isRunningOcr) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isRunningOcr = true, bannerMessage = null) }
@@ -198,6 +213,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         bitmap.recycle()
                     }
                 }
+                if (_uiState.value.document !== doc) return@launch
                 val newSections = doc.sections.toMutableList().apply { this[sectionIdx] = updatedSection }
                 val updatedDoc = doc.copy(sections = newSections)
                 playbackController.updateDocument(updatedDoc)
@@ -213,6 +229,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } catch (exc: Exception) {
+                if (_uiState.value.document !== doc) return@launch
                 _uiState.update {
                     it.copy(
                         isRunningOcr = false,
@@ -253,9 +270,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSearchQuery(query: String) {
-        val doc = _uiState.value.document
-        val hits = if (doc != null && query.trim().length >= 2) doc.search(query) else emptyList()
-        _uiState.update { it.copy(searchQuery = query, searchHits = hits) }
+        searchJob?.cancel()
+        _uiState.update { it.copy(searchQuery = query, searchHits = emptyList(), isSearching = query.trim().length >= 2) }
+        if (query.trim().length < 2) return
+        searchJob = viewModelScope.launch {
+            delay(150)
+            val doc = _uiState.value.document ?: return@launch
+            val hits = withContext(Dispatchers.Default) { doc.search(query) }
+            _uiState.update { it.copy(searchHits = hits, isSearching = false) }
+        }
     }
 
     // ---- Preferences & Appearance ----
@@ -282,10 +305,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPdfViewMode(mode: PdfViewMode) {
         libraryRepository.updatePreferences { it.copy(pdfViewMode = mode) }
-        val doc = _uiState.value.document
-        if (doc?.metadata?.format == DocumentFormat.PDF && mode != PdfViewMode.TEXT) {
-            renderCurrentPdfPage(playbackState.value.sectionIndex)
-        }
     }
 
     fun setSpeed(speed: Float) {
@@ -484,37 +503,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun activateLoadedDocument(doc: ParsedDocument, file: File?) {
+        require(doc.sections.isNotEmpty()) { "This document has no readable sections." }
+        searchJob?.cancel()
         val entry = libraryRepository.upsertDocument(doc)
         cachedDocumentFile = file
         playbackController.bindDocument(doc, entry.lastSectionIndex, entry.lastChunkIndex)
         _uiState.update {
             it.copy(
                 document = doc,
+                isRunningOcr = false,
                 isLoadingDocument = false,
                 pdfBitmap = null,
                 pdfBitmapSectionIndex = -1,
                 bookmarks = entry.bookmarks,
+                isSearching = false,
                 searchQuery = "",
                 searchHits = emptyList(),
                 bannerMessage = null
             )
-        }
-        if (doc.metadata.format == DocumentFormat.PDF) {
-            renderCurrentPdfPage(entry.lastSectionIndex)
-        }
-    }
-
-    private fun renderCurrentPdfPage(sectionIndex: Int) {
-        val file = cachedDocumentFile ?: return
-        viewModelScope.launch {
-            val bitmap = withContext(Dispatchers.IO) {
-                runCatching {
-                    PdfDocumentParser.renderPageBitmap(file, sectionIndex, targetWidthPx = 1440)
-                }.getOrNull()
-            }
-            _uiState.update {
-                it.copy(pdfBitmap = bitmap, pdfBitmapSectionIndex = sectionIndex)
-            }
         }
     }
 }

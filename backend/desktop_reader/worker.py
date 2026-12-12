@@ -11,7 +11,7 @@ import tempfile
 import threading
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,8 +35,18 @@ def section_payload(section: DocumentSection) -> dict:
         "index": section.index,
         "title": section.title,
         "page_number": section.page_number,
-        "paragraphs": [asdict(paragraph) for paragraph in section.paragraphs],
-        "chunks": [asdict(chunk) for chunk in section.chunks],
+        # The reader reconstructs paragraphs from indexed chunks. Only
+        # unchunked blocks need a separate text copy in the wire format.
+        "paragraphs": [
+            {
+                "kind": block.kind,
+                "heading_level": block.heading_level,
+                "chunk_indices": block.chunk_indices,
+                "text": "" if block.chunk_indices else block.text,
+            }
+            for block in section.paragraphs
+        ],
+        "chunks": [{"text": chunk.text, "is_ocr": chunk.is_ocr} for chunk in section.chunks],
         "needs_ocr": section.needs_ocr,
         "ocr_applied": section.ocr_applied,
     }
@@ -84,12 +94,47 @@ def export_wav(args: dict, progress) -> dict:
     return {"path": str(target)}
 
 
+@dataclass(slots=True)
+class _Book:
+    document: ParsedDocument
+    fingerprint: tuple
+    ocr_text: dict[int, str]
+
+    def can_retain(self) -> bool:
+        # Keep only one inactive book. Bound image-heavy EPUBs and large
+        # extracted texts independently of their compressed file sizes.
+        doc = self.document
+        return (
+            len(doc.sections) <= 2000
+            and doc.total_chunks <= 40000
+            and sum(len(s.paragraphs) + len(s.images) for s in doc.sections) <= 40000
+            and sum(s.char_count for s in doc.sections) <= 4_000_000
+            and sum(len(p.text) for s in doc.sections for p in s.paragraphs) <= 4_000_000
+            and len(doc.metadata.cover_image or b"") + sum(
+                len(image.data or b"") for s in doc.sections for image in s.images
+            ) <= 12_000_000
+        )
+
+
+def _fingerprint(path: Path) -> tuple:
+    info = path.stat()
+    return path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 class DocumentService:
     def __init__(self, library: LibraryStore) -> None:
         self.library = library
-        self.document: ParsedDocument | None = None
+        self._active: _Book | None = None
+        self._previous: _Book | None = None
         self.document_id = 0
-        self.pdf_ocr_text: dict[int, str] = {}
+
+    def _load(self, filename: str) -> _Book:
+        path = Path(filename).expanduser().resolve()
+        key = _fingerprint(path)
+        for book in (self._active, self._previous):
+            if book is not None and book.fingerprint == key:
+                return book
+        return _Book(open_document(path), key, {})
 
     def recent(self) -> list[dict]:
         return [asdict(entry) for entry in self.library.list_recent()]
@@ -122,9 +167,11 @@ class DocumentService:
             return {}
         if op == "remove_recent":
             self.library.remove_entry(args["path"])
+            self._previous = None
             return {"recent": self.recent()}
         if op == "open":
-            document = open_document(args["path"])
+            book = self._load(args["path"])
+            document = book.document
             preferences = self.library.get_preferences()
             entry = self.library.upsert_document(
                 document, voice=preferences["voice"], speed=preferences["speed"],
@@ -145,14 +192,16 @@ class DocumentService:
                 "entry": asdict(entry),
                 "recent": self.recent(),
             }
-            self.document = document
+            if self._active is not book:
+                old = self._active
+                self._previous = old if old and old.fingerprint[0] != book.fingerprint[0] and old.can_retain() else None
+                self._active = book
             self.document_id = args["document"]
-            self.pdf_ocr_text.clear()
             return result
 
-        if self.document is None or self.document_id != args.get("document"):
+        if self._active is None or self.document_id != args.get("document"):
             raise ValueError("The document has changed.")
-        document = self.document
+        document = self._active.document
         path = document.metadata.file_path
 
         if op == "bookmark":
@@ -172,7 +221,7 @@ class DocumentService:
                 from desktop_reader.parsers.pdf_parser import ocr_pdf_page_section
 
                 section = ocr_pdf_page_section(
-                    path, section, page_count=len(document.sections), recognized_pages=self.pdf_ocr_text,
+                    path, section, page_count=len(document.sections), recognized_pages=self._active.ocr_text,
                 )
             else:
                 from desktop_reader.parsers.epub_parser import ocr_epub_section_images

@@ -32,7 +32,7 @@ QFrame#QueuePanel {
     border-radius: 8px;
 }
 
-QFrame#MetadataCard, QFrame#WelcomeCard, QFrame#SidebarCard {
+QFrame#MetadataCard, QFrame#SidebarCard {
     background-color: @surface@;
     border: 1px solid @border@;
     border-radius: 10px;
@@ -59,8 +59,7 @@ QLabel[role="sectionTitle"] {
 }
 
 QLabel[role="welcomeTitle"] {
-    font-size: 24px;
-    font-weight: 700;
+    font: 38px "Charter";
     color: @text@;
 }
 
@@ -68,7 +67,7 @@ QLabel[role="welcomeTitle"] {
 QLabel[badge="ok"] {
     background-color: @badge_ok_bg@;
     color: @badge_ok_fg@;
-    border: 1px solid @badge_ok_fg@;
+    border: none;
     border-radius: 10px;
     padding: 3px 10px;
     font-size: 11px;
@@ -100,8 +99,8 @@ QPushButton {
     background-color: @surface_alt@;
     color: @text@;
     border: 1px solid @border@;
-    border-radius: 6px;
-    padding: 5px 11px;
+    border-radius: 9px;
+    padding: 7px 10px;
     font-weight: 500;
 }
 
@@ -163,7 +162,7 @@ QLineEdit {
     background-color: @surface_alt@;
     color: @text@;
     border: 1px solid @border@;
-    border-radius: 6px;
+    border-radius: 9px;
     padding: 5px 9px;
     selection-background-color: @accent@;
     selection-color: @accent_fg@;
@@ -178,7 +177,7 @@ QComboBox {
     background-color: @surface_alt@;
     color: @text@;
     border: 1px solid @border@;
-    border-radius: 6px;
+    border-radius: 9px;
     padding: 4px 10px;
     min-height: 22px;
 }
@@ -234,7 +233,7 @@ QTabBar::tab {
     border-bottom: none;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
-    padding: 6px 12px;
+    padding: 9px 10px;
     margin-right: 3px;
     font-weight: 600;
 }
@@ -254,7 +253,7 @@ QListWidget, QTreeWidget {
     background-color: @surface@;
     color: @text@;
     border: 1px solid @border@;
-    border-radius: 6px;
+    border-radius: 9px;
     padding: 4px;
     selection-background-color: @highlight_bg@;
     selection-color: @highlight_fg@;
@@ -262,7 +261,7 @@ QListWidget, QTreeWidget {
 }
 
 QListWidget::item, QTreeWidget::item {
-    padding: 6px 8px;
+    padding: 9px 8px;
     border-radius: 5px;
     margin: 1px 0px;
 }
@@ -391,7 +390,7 @@ QMenu {
     background-color: @surface@;
     color: @text@;
     border: 1px solid @border@;
-    border-radius: 6px;
+    border-radius: 9px;
     padding: 4px;
 }
 
@@ -414,3 +413,26 @@ QMenu::separator {
     background: @border@;
     margin: 4px 6px;
 }
+
+QFrame#WelcomeCard { background: @bg@; }
+QFrame#Featured {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0.35, stop:0 @surface@, stop:1 @highlight_bg@);
+    border: 1px solid @border@;
+    border-radius: 22px;
+}
+QLabel[role="brand"] { font-size: 19px; font-weight: 700; padding-right: 8px; }
+QLabel[role="featuredTitle"] { font: 29px "Charter"; }
+QLabel[role="eyebrow"] { font-size: 12px; font-weight: 700; color: @accent@; }
+QLabel[role="detail"] { font-size: 14px; color: @text_muted@; }
+QWidget#SoundMark { color: @accent@; background: transparent; }
+QPushButton#WelcomeOpen { padding: 11px 21px; border-radius: 18px; font-size: 14px; }
+QListWidget#RecentBooks { border-radius: 14px; padding: 6px; font-size: 15px; }
+QListWidget#RecentBooks::item { padding: 13px 16px; }
+QPushButton#PlayPause { border-radius: 16px; padding: 9px 14px; }
+QProgressBar#SectionProgress { border: none; background: @border@; border-radius: 2px; }
+QProgressBar#SectionProgress::chunk { background: @accent@; border-radius: 2px; }
+QPushButton:focus, QComboBox:focus, QListWidget:focus, QTreeWidget:focus { border-color: @accent@; }
+
+QPushButton[transport="true"] { font-size: 20px; padding: 0; border-radius: 12px; }
+QMenuBar { background: @surface@; color: @text@; }
+QMenuBar::item:selected { background: @highlight_bg@; color: @highlight_fg@; }

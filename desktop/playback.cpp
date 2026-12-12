@@ -2,7 +2,6 @@
 
 #include "worker.h"
 
-#include <QDir>
 #include <QJsonDocument>
 #include <QUrl>
 
@@ -16,6 +15,13 @@ QByteArray speechKey(const QJsonObject &speech)
 Playback::Playback(Worker &worker, QObject *parent) : QObject(parent), worker_(worker)
 {
     player_.setAudioOutput(&output_);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    using Pitch = QMediaPlayer::PitchCompensationAvailability;
+    const auto support = player_.pitchCompensationAvailability();
+    if (support == Pitch::Available)
+        player_.setPitchCompensation(true);
+    liveRate_ = support == Pitch::AlwaysOn || (support == Pitch::Available && player_.pitchCompensation());
+#endif
     connect(&player_, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus state) {
         if (state == QMediaPlayer::EndOfMedia && state_ == State::Playing) {
             stop();
@@ -36,6 +42,12 @@ Playback::~Playback()
     clearPlayer();
 }
 
+void Playback::setRate(double rate)
+{
+    if (liveRate_)
+        player_.setPlaybackRate(qBound(0.5, rate, 2.0));
+}
+
 void Playback::setVolume(float volume)
 {
     output_.setVolume(volume);
@@ -53,7 +65,8 @@ void Playback::clearPlayer()
 {
     player_.stop();
     player_.setSource(QUrl());
-    file_.reset();
+    audio_.close();
+    audio_.setData({});
 }
 
 void Playback::stop()
@@ -114,15 +127,15 @@ void Playback::fetch(const QJsonObject &speech)
 
 void Playback::startAudio(const QByteArray &wav)
 {
-    file_ = std::make_unique<QTemporaryFile>(QDir::tempPath() + "/phonon-reader-XXXXXX.wav");
-    if (wav.isEmpty() || !file_->open() || file_->write(wav) != wav.size() || !file_->flush()) {
+    // QBuffer retains the shared QByteArray until the player is detached.
+    audio_.setData(wav);
+    if (wav.isEmpty() || !audio_.open(QIODevice::ReadOnly)) {
         stop();
         emit failed(tr("Could not prepare the audio for playback."));
         return;
     }
-    file_->close();
     setState(State::Playing);
-    player_.setSource(QUrl::fromLocalFile(file_->fileName()));
+    player_.setSourceDevice(&audio_, QUrl("memory:/sentence.wav"));
     if (state_ == State::Playing)
         player_.play();
 }
@@ -131,10 +144,10 @@ void Playback::toggle()
 {
     if (state_ == State::Playing || state_ == State::Buffering) {
         setState(State::Paused);
-        if (file_)
+        if (audio_.isOpen())
             player_.pause();
     } else if (state_ == State::Paused) {
-        if (file_) {
+        if (audio_.isOpen()) {
             setState(State::Playing);
             player_.play();
         } else if (cache_.contains(active_)) {

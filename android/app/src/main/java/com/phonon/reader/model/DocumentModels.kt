@@ -109,14 +109,12 @@ data class ParsedDocument(
 
     fun search(query: String, caseSensitive: Boolean = false, maxHits: Int = 200): List<SearchHit> {
         val needle = query.trim()
-        if (needle.isEmpty()) return emptyList()
-        val needleCmp = if (caseSensitive) needle else needle.lowercase()
+        if (needle.isEmpty() || maxHits <= 0) return emptyList()
 
         val hits = mutableListOf<SearchHit>()
         for (section in sections) {
             for (chunk in section.chunks) {
-                val haystack = if (caseSensitive) chunk.text else chunk.text.lowercase()
-                val pos = haystack.indexOf(needleCmp)
+                val pos = chunk.text.indexOf(needle, ignoreCase = !caseSensitive)
                 if (pos != -1) {
                     val start = (pos - 40).coerceAtLeast(0)
                     val end = (pos + needle.length + 60).coerceAtMost(chunk.text.length)

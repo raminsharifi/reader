@@ -234,6 +234,7 @@ fun TocAndBookmarksSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchSheet(
+    isSearching: Boolean,
     query: String,
     hits: List<SearchHit>,
     onQueryChange: (String) -> Unit,
@@ -274,7 +275,7 @@ fun SearchSheet(
             )
             if (query.trim().length >= 2) {
                 Text(
-                    text = "${hits.size} result${if (hits.size == 1) "" else "s"}",
+                    text = if (isSearching) "Searching…" else "${hits.size} result${if (hits.size == 1) "" else "s"}",
                     fontSize = 12.sp,
                     color = palette.textMuted
                 )
@@ -549,7 +550,7 @@ fun SpeedSheet(
                             text = "${speed}x",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selected) androidx.compose.ui.graphics.Color.White else palette.text
+                            color = if (selected) palette.accentFg else palette.text
                         )
                     }
                 }

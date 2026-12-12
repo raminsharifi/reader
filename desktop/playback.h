@@ -4,8 +4,7 @@
 #include <QJsonObject>
 #include <QMediaPlayer>
 #include <QSet>
-#include <QTemporaryFile>
-#include <memory>
+#include <QBuffer>
 
 class Worker;
 
@@ -21,6 +20,8 @@ public:
     void toggle();
     void stop();
     void setVolume(float volume);
+    bool supportsLiveRate() const { return liveRate_; }
+    void setRate(double rate);
     State state() const { return state_; }
 
 signals:
@@ -36,8 +37,9 @@ private:
 
     Worker &worker_;
     QAudioOutput output_;
+    QBuffer audio_;
     QMediaPlayer player_;
-    std::unique_ptr<QTemporaryFile> file_;
+    bool liveRate_ = false;
     QByteArray active_;
     QJsonObject currentSpeech_;
     QHash<QByteArray, QByteArray> cache_;

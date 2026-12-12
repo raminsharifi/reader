@@ -161,6 +161,11 @@ class PlaybackController(
         _state.update { it.copy(isPlaying = false, isBuffering = false) }
     }
 
+    fun unbindDocument() {
+        stop()
+        document = null
+    }
+
     fun stop() {
         playGeneration++
         playJob?.cancel()

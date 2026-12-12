@@ -50,6 +50,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +97,7 @@ fun ReaderScreen(
     playbackState: PlaybackState,
     bookmarks: List<BookmarkEntry>,
     pdfBitmap: Bitmap?,
+    pdfRenderFailed: Boolean,
     isRunningOcr: Boolean,
     bannerMessage: String?,
     onBack: () -> Unit,
@@ -164,7 +168,7 @@ fun ReaderScreen(
             IconButton(onClick = onToggleBookmark) {
                 Icon(
                     imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                    contentDescription = "Bookmark",
+                    contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
                     tint = if (isBookmarked) palette.playbackAccent else palette.text
                 )
             }
@@ -194,14 +198,14 @@ fun ReaderScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) palette.accent else palette.surfaceAlt)
                             .clickable { onSetPdfViewMode(mode) }
-                            .padding(vertical = 6.dp),
+                            .heightIn(min = 48.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = when (mode) {
-                                PdfViewMode.TEXT -> "Reflowed Text"
-                                PdfViewMode.SPLIT -> "Split View"
-                                PdfViewMode.PAGE -> "PDF Page"
+                                PdfViewMode.TEXT -> "Text"
+                                PdfViewMode.SPLIT -> "Split"
+                                PdfViewMode.PAGE -> "Page"
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -268,6 +272,7 @@ fun ReaderScreen(
                 PdfViewMode.PAGE -> {
                     PdfPageCanvas(
                         bitmap = pdfBitmap,
+                        renderFailed = pdfRenderFailed,
                         section = section,
                         isRunningOcr = isRunningOcr,
                         onRunOcr = onRunOcr,
@@ -278,6 +283,7 @@ fun ReaderScreen(
                     Column(modifier = Modifier.fillMaxSize()) {
                         PdfPageCanvas(
                             bitmap = pdfBitmap,
+                            renderFailed = pdfRenderFailed,
                             section = section,
                             isRunningOcr = isRunningOcr,
                             onRunOcr = onRunOcr,
@@ -338,10 +344,11 @@ private fun ReaderTextContent(
     val activeParagraphIndex = remember(section, activeChunkIndex) {
         section.chunks.getOrNull(activeChunkIndex)?.paragraphIndex ?: 0
     }
+    val inset = with(LocalDensity.current) { 48.dp.roundToPx() }
     LaunchedEffect(section.index, activeParagraphIndex) {
         if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
             val targetItem = activeParagraphIndex + (if (isPdf && (section.needsOcr || section.chunks.isEmpty())) 1 else 0)
-            listState.animateScrollToItem(index = targetItem, scrollOffset = -140)
+            listState.animateScrollToItem(index = targetItem, scrollOffset = -inset)
         }
     }
 
@@ -409,7 +416,7 @@ private fun ReaderTextContent(
             ParagraphItem(
                 paragraph = paragraph,
                 section = section,
-                activeChunkIndex = activeChunkIndex,
+                activeChunkIndex = if (paragraph.index == activeParagraphIndex) activeChunkIndex else -1,
                 fontSizeSp = preferences.fontSizeSp,
                 lineHeightMultiplier = preferences.lineHeightMultiplier,
                 fontFamily = fontFamily,
@@ -448,7 +455,8 @@ private fun ParagraphItem(
         FontStyle.Normal
     }
 
-    val annotated = remember(paragraph, activeChunkIndex, palette, baseWeight, baseStyle) {
+    val sentenceClick by rememberUpdatedState(onSentenceClick)
+    val annotated = remember(section, paragraph, activeChunkIndex, palette, baseWeight, baseStyle) {
         buildAnnotatedString {
             paragraph.chunkIndices.forEachIndexed { idx, chunkIdx ->
                 val chunk = section.chunks.getOrNull(chunkIdx) ?: return@forEachIndexed
@@ -458,7 +466,7 @@ private fun ParagraphItem(
                     SpanStyle(
                         background = palette.highlightBg,
                         color = palette.highlightFg,
-                        fontWeight = if (paragraph.kind == BlockKind.HEADING) FontWeight.ExtraBold else FontWeight.Medium,
+                        fontWeight = baseWeight,
                         fontStyle = baseStyle
                     )
                 } else {
@@ -472,7 +480,7 @@ private fun ParagraphItem(
                     LinkAnnotation.Clickable(
                         tag = "chunk_$chunkIdx",
                         styles = TextLinkStyles(style = spanStyle),
-                        linkInteractionListener = { onSentenceClick(chunkIdx) }
+                        linkInteractionListener = { sentenceClick(chunkIdx) }
                     )
                 )
                 append(chunk.text)
@@ -514,6 +522,7 @@ private fun ParagraphItem(
 @Composable
 private fun PdfPageCanvas(
     bitmap: Bitmap?,
+    renderFailed: Boolean,
     section: DocumentSection,
     isRunningOcr: Boolean,
     onRunOcr: () -> Unit,
@@ -528,14 +537,15 @@ private fun PdfPageCanvas(
             .background(palette.bg)
             .clipToBounds()
             .pointerInput(section.index) {
-                detectTransformGestures { _, pan, zoom, _ ->
+                detectTransformGestures { centroid, pan, zoom, _ ->
                     val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val focus = centroid - center
+                    val proposed = focus + (offset - focus) * (nextScale / scale) + pan
+                    val limit = center * (nextScale - 1f)
+                    offset = Offset(proposed.x.coerceIn(-limit.x, limit.x),
+                        proposed.y.coerceIn(-limit.y, limit.y))
                     scale = nextScale
-                    offset = if (nextScale > 1f) {
-                        Offset(offset.x + pan.x, offset.y + pan.y)
-                    } else {
-                        Offset.Zero
-                    }
                 }
             },
         contentAlignment = Alignment.Center
@@ -549,13 +559,16 @@ private fun PdfPageCanvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(8.dp)
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
                         translationY = offset.y
-                    )
+                    }
             )
+        } else if (renderFailed) {
+            Text("Couldn’t display this page. Try Text view.",
+                Modifier.padding(20.dp), color = palette.text)
         } else {
             CircularProgressIndicator(color = palette.accent)
         }
@@ -594,83 +607,38 @@ private fun PlaybackDock(
     onOpenServerSettings: () -> Unit
 ) {
     val palette = LocalReaderPalette.current
-    val totalChunks = section.chunks.size.coerceAtLeast(1)
-    val chunkProgress = ((playbackState.chunkIndex + 1).toFloat() / totalChunks.toFloat()).coerceIn(0f, 1f)
-
+    val total = section.chunks.size
+    val current = (playbackState.chunkIndex + 1).coerceIn(0, total)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.surface)
-            .border(width = 1.dp, color = palette.border)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth()
+            .background(palette.surface, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         LinearProgressIndicator(
-            progress = { chunkProgress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp)),
+            progress = { current.toFloat() / total.coerceAtLeast(1) },
+            modifier = Modifier.fillMaxWidth().height(4.dp),
             color = palette.playbackAccent,
             trackColor = palette.border
         )
-
-        // Status & Quick Chips Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Sentence ${playbackState.chunkIndex + 1} / ${section.chunks.size}",
-                fontSize = 11.sp,
-                color = palette.textMuted
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Homelab model pill
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.surfaceAlt)
-                        .clickable(onClick = onOpenServerSettings)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Dns,
-                        contentDescription = null,
-                        tint = if (preferences.speechBackendUrl.isNotBlank()) palette.accent else palette.badgeWarnFg,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = preferences.speechModel.repo.ifBlank {
-                            if (preferences.speechBackendUrl.isNotBlank()) "Homelab" else "Set Server"
-                        }.take(20),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Speed pill
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.surfaceAlt)
-                        .clickable(onClick = onOpenSpeed)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.2fx", preferences.speed),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.playbackAccent
-                    )
-                }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpenServerSettings).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Dns, "Speech settings", tint = palette.accent, modifier = Modifier.size(18.dp))
+                Text(if (preferences.speechBackendUrl.isBlank()) "Set up voice"
+                    else preferences.speechModel.repo.substringAfterLast('/').ifBlank { "Voice" },
+                    color = palette.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(if (total == 0) "No text" else "$current / $total",
+                color = palette.textMuted, fontSize = 13.sp)
+            Box(Modifier.clip(CircleShape).clickable(onClick = onOpenSpeed).heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center) {
+                Text(String.format(Locale.US, "%.2f×", preferences.speed),
+                    Modifier.background(palette.surfaceAlt, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 14.sp, color = palette.accent, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -689,7 +657,7 @@ private fun PlaybackDock(
 
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(width = 76.dp, height = 56.dp)
                     .clip(CircleShape)
                     .background(palette.playbackAccent)
                     .clickable(onClick = onTogglePlayPause),
@@ -699,13 +667,13 @@ private fun PlaybackDock(
                     CircularProgressIndicator(
                         modifier = Modifier.size(26.dp),
                         strokeWidth = 2.8.dp,
-                        color = Color.White
+                        color = palette.accentFg
                     )
                 } else {
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        tint = palette.accentFg,
                         modifier = Modifier.size(32.dp)
                     )
                 }

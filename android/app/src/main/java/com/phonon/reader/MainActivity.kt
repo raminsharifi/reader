@@ -59,8 +59,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-            val recentLibrary by viewModel.recentLibrary.collectAsStateWithLifecycle()
-            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
             val palette = ReaderPalettes.forId(preferences.theme)
@@ -130,7 +128,6 @@ private fun PhononReaderRoot(
     onPersistReadPermission: (Uri) -> Unit
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val recentLibrary by viewModel.recentLibrary.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -162,7 +159,7 @@ private fun PhononReaderRoot(
     if (activeDoc == null) {
         LibraryScreen(
             preferences = preferences,
-            recentEntries = recentLibrary,
+            recentEntries = viewModel.recentLibrary.collectAsStateWithLifecycle().value,
             serverState = uiState.serverState,
             isLoadingDocument = uiState.isLoadingDocument,
             bannerMessage = uiState.bannerMessage,
@@ -188,7 +185,8 @@ private fun PhononReaderRoot(
             preferences = preferences,
             playbackState = playbackState,
             bookmarks = uiState.bookmarks,
-            pdfBitmap = uiState.pdfBitmap,
+            pdfRenderFailed = uiState.pdfBitmapSectionIndex == playbackState.sectionIndex && uiState.pdfBitmap == null,
+            pdfBitmap = uiState.pdfBitmap.takeIf { uiState.pdfBitmapSectionIndex == playbackState.sectionIndex },
             isRunningOcr = uiState.isRunningOcr,
             bannerMessage = uiState.bannerMessage,
             onBack = viewModel::closeDocument,
@@ -242,6 +240,7 @@ private fun PhononReaderRoot(
 
     if (showSearchSheet && activeDoc != null) {
         SearchSheet(
+            isSearching = uiState.isSearching,
             query = uiState.searchQuery,
             hits = uiState.searchHits,
             onQueryChange = viewModel::updateSearchQuery,

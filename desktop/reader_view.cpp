@@ -131,9 +131,13 @@ int ReaderView::chunkAt(const QPointF &viewportPos) const
 
 void ReaderView::highlight(int chunk, bool scroll)
 {
-    for (const auto &range : ranges_) {
-        if (range.chunk != chunk)
-            continue;
+    // Chunk indices normally match display order. Keep the fallback for
+    // sections with skipped or reordered blocks.
+    const auto direct = chunk >= 0 && chunk < ranges_.size() && ranges_.at(chunk).chunk == chunk;
+    const auto found = direct ? ranges_.cbegin() + chunk : std::find_if(
+        ranges_.cbegin(), ranges_.cend(), [chunk](const Range &range) { return range.chunk == chunk; });
+    if (found != ranges_.cend()) {
+        const auto &range = *found;
         QTextEdit::ExtraSelection selection;
         selection.cursor = QTextCursor(document());
         selection.cursor.setPosition(range.start);

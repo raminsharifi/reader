@@ -68,9 +68,12 @@ int Worker::request(const QString &op, QJsonObject args, Reply reply)
 void Worker::readMessages()
 {
     input_ += process_.readAllStandardOutput();
-    qsizetype start = 0;
-    for (qsizetype end; (end = input_.indexOf('\n', start)) >= 0; start = end + 1) {
-        const auto message = QJsonDocument::fromJson(input_.mid(start, end - start)).object();
+    // Large document replies span many pipe reads. Search only new bytes.
+    for (qsizetype end; (end = input_.indexOf('\n', scanned_)) >= 0;) {
+        const auto message = QJsonDocument::fromJson(QByteArray::fromRawData(input_.constData(), end)).object();
+        // Consume before invoking a callback that might run a modal event loop.
+        input_.remove(0, end + 1);
+        scanned_ = 0;
         const int id = message.value("id").toInt();
         const auto report = message.value("progress").toArray();
         const auto model = message.value("model_progress").toObject();
@@ -82,7 +85,7 @@ void Worker::readMessages()
             reply(message.value("result").toObject(), message.value("error").toString());
         }
     }
-    input_.remove(0, start);
+    scanned_ = input_.size();
 }
 
 void Worker::fail(const QString &message)

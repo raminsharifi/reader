@@ -14,6 +14,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QProgressBar;
 class QScrollArea;
 class QSlider;
 class QSplitter;
@@ -115,7 +116,11 @@ private:
     double zoom_ = 1.0;
     double pixmapScale_ = 2.0;
     QPixmap pdfPixmap_;
+    qint64 displayedSource_ = 0;
 
+    QProgressBar *progress_ = nullptr;
+    QPushButton *queueToggle_ = nullptr;
+    QList<QWidget *> documentTools_;
     QLabel *status_ = nullptr;
     QLabel *ttsStatus_ = nullptr;
     QLabel *ocrStatus_ = nullptr;
@@ -150,6 +155,10 @@ private:
     QSplitter *workspaceSplit_ = nullptr;
     QScrollArea *pdfScroll_ = nullptr;
     QWidget *pdfPanel_ = nullptr;
+    QLabel *featuredTitle_ = nullptr;
+    QLabel *featuredInfo_ = nullptr;
+    QLabel *featuredLabel_ = nullptr;
+    QLabel *recentLabel_ = nullptr;
     QWidget *queuePanel_ = nullptr;
     QTreeWidget *toc_ = nullptr;
     QListWidget *welcomeRecent_ = nullptr;

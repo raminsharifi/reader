@@ -6,6 +6,7 @@
 #include <QDataStream>
 #include <QDialog>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
@@ -18,6 +19,7 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -57,7 +59,7 @@ QByteArray silentWav()
     QByteArray wav;
     QDataStream stream(&wav, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::LittleEndian);
-    const QByteArray samples(4800, '\0');
+    const QByteArray samples(48000, '\0');
     stream.writeRawData("RIFF", 4);
     stream << quint32(36 + samples.size());
     stream.writeRawData("WAVEfmt ", 8);
@@ -73,6 +75,17 @@ class ReaderTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void emptyLibraryShowsOpenAction() {
+        QTemporaryDir dir;
+        qputenv("PHONON_LIBRARY_PATH", dir.filePath("library.json").toUtf8());
+        MainWindow window({});
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton *>("WelcomeOpen")->isEnabled(), 5000);
+        QVERIFY(window.findChild<QPushButton *>("WelcomeOpen")->isVisible());
+        QVERIFY(!window.findChild<QListWidget *>("SpeechQueue")->isVisible());
+        QVERIFY(!window.findChild<QPushButton *>("PlayPause")->isVisible());
+        qunsetenv("PHONON_LIBRARY_PATH");
+    }
     void clickReadsSentenceAndDragSelects();
     void opensPdfRendersAndPersistsPosition();
     void runsOfflineOcrOnScannedPdf();
@@ -145,8 +158,9 @@ void ReaderTests::opensPdfRendersAndPersistsPosition()
         QVERIFY(reader && preview && theme && offline && status);
         QTRY_VERIFY_WITH_TIMEOUT(reader->toPlainText().contains("Second sentence."), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(!preview->pixmap().isNull(), 5000);
+        QVERIFY(window.findChild<QPushButton *>("PlayPause")->isVisible());
         QCOMPARE(theme->currentText(), QString("Obsidian Dark"));
-        QCOMPARE(reader->palette().color(QPalette::Base), QColor("#0B0D11"));
+        QCOMPARE(reader->palette().color(QPalette::Base), QColor("#0E1617"));
 
         QSignalSpy activation(reader, &ReaderView::readFrom);
         QTest::mouseClick(reader->viewport(), Qt::LeftButton, {}, textPoint(*reader, "Second"));
@@ -154,7 +168,7 @@ void ReaderTests::opensPdfRendersAndPersistsPosition()
         const auto selections = reader->extraSelections();
         QCOMPARE(selections.size(), 1);
         QCOMPARE(selections.at(0).cursor.selectedText(), QString("Second sentence."));
-        QCOMPARE(selections.at(0).format.underlineColor(), QColor("#A855F7"));
+        QCOMPARE(selections.at(0).format.underlineColor(), QColor("#85E5CA"));
 
         auto *bookmark = window.findChild<QPushButton *>("BookmarkPassage");
         QVERIFY(bookmark);
@@ -167,8 +181,13 @@ void ReaderTests::opensPdfRendersAndPersistsPosition()
         window.close();
     }
     {
-        MainWindow reopened(document);
+        MainWindow reopened({});
         reopened.show();
+        auto *resume = reopened.findChild<QPushButton *>("WelcomeOpen");
+        QVERIFY(resume);
+        QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(resume->property("path").toString()).canonicalFilePath(),
+                                  QFileInfo(document).canonicalFilePath(), 5000);
+        QTest::mouseClick(resume, Qt::LeftButton);
         auto *reader = reopened.findChild<ReaderView *>();
         QTRY_VERIFY_WITH_TIMEOUT(!reader->extraSelections().isEmpty(), 5000);
         const auto selections = reader->extraSelections();
@@ -377,6 +396,22 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
     QTRY_VERIFY_WITH_TIMEOUT(!speechRequests.isEmpty(), 5000);
     QCOMPARE(speechRequests[0].value(native ? "model" : "repo").toString(), modelId);
     QCOMPARE(speechRequests[0].value(native ? "input" : "text").toString(), QString("Second sentence."));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    const auto platform = QGuiApplication::platformName();
+    if (!native && platform != "offscreen" && platform != "minimal") {
+        QMediaPlayer probe;
+        if (probe.pitchCompensationAvailability() != QMediaPlayer::PitchCompensationAvailability::Unavailable) {
+            auto *status = window.findChild<QLabel *>("ReaderStatus");
+            auto *speed = window.findChild<QSlider *>("NarrationSpeed");
+            QVERIFY(status && speed);
+            QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Playing"), 5000);
+            speed->setValue(150);
+            QCOMPARE(status->text(), QString("Playing"));
+            QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Finished narration"), 5000);
+            QCOMPARE(speechRequests.size(), 1);
+        }
+    }
+#endif
     window.close();
     qunsetenv("PHONON_LIBRARY_PATH");
 }

@@ -1,6 +1,11 @@
 package com.phonon.reader.data
 
 import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.LibraryEntry
 import com.phonon.reader.model.LibraryStorePayload
@@ -25,7 +30,6 @@ class LibraryRepository(context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        prettyPrint = true
     }
 
     private val lock = Any()
@@ -37,6 +41,24 @@ class LibraryRepository(context: Context) {
     private val _recent = MutableStateFlow(payload.recent)
     val recent: StateFlow<List<LibraryEntry>> = _recent.asStateFlow()
 
+    // One app-scoped writer preserves ordering. During slider drags only the newest
+    // pending snapshot matters, since every snapshot includes all earlier edits.
+    private val pendingWrites = Channel<LibraryStorePayload>(Channel.CONFLATED)
+
+    init {
+        CoroutineScope(Dispatchers.IO).launch {
+            val temp = File(storeFile.parentFile, ".library.json.tmp")
+            for (snapshot in pendingWrites) {
+                try {
+                    temp.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
+                    check(temp.renameTo(storeFile)) { "Could not replace library" }
+                } catch (error: Exception) {
+                    Log.e("LibraryRepository", "Could not save library", error)
+                }
+            }
+        }
+    }
+
     fun getPreferences(): ReaderPreferences = synchronized(lock) { payload.preferences }
 
     fun getEntry(uriString: String): LibraryEntry? = synchronized(lock) {
@@ -45,11 +67,12 @@ class LibraryRepository(context: Context) {
 
     fun getCoverFile(coverFileName: String?): File? {
         if (coverFileName.isNullOrBlank()) return null
-        return File(coversDir, coverFileName).takeIf { it.exists() }
+        return File(coversDir, coverFileName)
     }
 
     fun updatePreferences(transform: (ReaderPreferences) -> ReaderPreferences): ReaderPreferences = synchronized(lock) {
         val updated = transform(payload.preferences)
+        if (updated == payload.preferences) return updated
         payload = payload.copy(preferences = updated)
         persistLocked()
         _preferences.value = updated
@@ -174,11 +197,6 @@ class LibraryRepository(context: Context) {
     }
 
     private fun persistLocked() {
-        val tempFile = File(storeFile.parentFile, ".library.json.tmp")
-        tempFile.writeText(json.encodeToString(payload), Charsets.UTF_8)
-        if (!tempFile.renameTo(storeFile)) {
-            storeFile.writeText(tempFile.readText(Charsets.UTF_8), Charsets.UTF_8)
-            tempFile.delete()
-        }
+        pendingWrites.trySend(payload)
     }
 }

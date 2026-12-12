@@ -28,6 +28,7 @@ private:
     QProcess process_;
     QByteArray outgoing_;
     QByteArray input_;
+    qsizetype scanned_ = 0;
     QString failure_;
     QHash<int, Reply> pending_;
     int nextId_ = 0;
