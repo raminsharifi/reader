@@ -1,0 +1,27 @@
+{
+  "section": {
+    "index": 1,
+    "title": "Page 2",
+    "page_number": 2,
+    "paragraphs": [
+      {
+        "kind": "ocr",
+        "heading_level": 0,
+        "chunk_indices": [0, 1],
+        "text": ""
+      }
+    ],
+    "chunks": [
+      {
+        "text": "The scanner recovered this sentence.",
+        "is_ocr": true
+      },
+      {
+        "text": "And a second OCR sentence.",
+        "is_ocr": true
+      }
+    ],
+    "needs_ocr": false,
+    "ocr_applied": true
+  }
+}

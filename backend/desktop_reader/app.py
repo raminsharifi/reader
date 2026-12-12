@@ -1,4 +1,4 @@
-"""Compatibility launcher for the C++ reader in a source checkout."""
+"""Compatibility launcher for the native desktop reader in a source checkout."""
 
 from __future__ import annotations
 

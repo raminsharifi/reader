@@ -1,0 +1,17 @@
+{
+  "preferences": {
+    "speech_backend": "https://reader.example.ts.net",
+    "speech_model": {
+      "repo": "kitten_tts_2_mini_f32",
+      "engine": "audio.cpp",
+      "device": "cuda",
+      "revision": "0.9.8",
+      "voices": [
+        "default"
+      ],
+      "managed": true
+    },
+    "speech_model_voice": "default"
+  },
+  "weights_ready": true
+}

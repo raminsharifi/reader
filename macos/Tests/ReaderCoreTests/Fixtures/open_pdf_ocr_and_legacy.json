@@ -1,0 +1,133 @@
+{
+  "id": 12,
+  "path": "/Users/reader/Papers/scanned_notes.pdf",
+  "title": "Scanned Research Notes",
+  "author": "Ada Lovelace",
+  "publisher": "",
+  "format": "pdf",
+  "language": "en-US",
+  "cover": "",
+  "sections": [
+    {
+      "index": 0,
+      "title": "Page 1",
+      "page_number": 1,
+      "paragraphs": [
+        {
+          "kind": "heading",
+          "heading_level": 1,
+          "chunk_indices": [0],
+          "text": ""
+        },
+        {
+          "kind": "paragraph",
+          "heading_level": 0,
+          "chunk_indices": [1, 2],
+          "text": ""
+        }
+      ],
+      "chunks": [
+        {
+          "text": "Introduction",
+          "is_ocr": false
+        },
+        {
+          "text": "First sentence.",
+          "is_ocr": false
+        },
+        {
+          "text": "Second sentence.",
+          "is_ocr": false
+        }
+      ],
+      "needs_ocr": false,
+      "ocr_applied": false
+    },
+    {
+      "index": 1,
+      "title": "Page 2",
+      "page_number": 2,
+      "paragraphs": [],
+      "chunks": [],
+      "needs_ocr": true,
+      "ocr_applied": false
+    },
+    {
+      "index": 2,
+      "title": "Page 3",
+      "page_number": 3,
+      "paragraphs": [
+        {
+          "kind": "ocr",
+          "heading_level": 0,
+          "chunk_indices": [0, 1],
+          "text": ""
+        }
+      ],
+      "chunks": [
+        {
+          "text": "Recovered line one.",
+          "is_ocr": true
+        },
+        {
+          "text": "Recovered line two.",
+          "is_ocr": true
+        }
+      ],
+      "needs_ocr": false,
+      "ocr_applied": true
+    }
+  ],
+  "toc": [
+    {
+      "title": "Introduction",
+      "section_index": 0,
+      "level": 0,
+      "children": []
+    }
+  ],
+  "entry": {
+    "file_path": "/Users/reader/Papers/scanned_notes.pdf",
+    "title": "Scanned Research Notes",
+    "author": "Ada Lovelace",
+    "format": "pdf",
+    "last_section_index": 0,
+    "last_chunk_index": 1,
+    "total_sections": 3,
+    "voice": "Easton",
+    "speed": 1.0,
+    "last_opened_iso": "2026-12-12T16:20:00.500000+00:00",
+    "bookmarks": [
+      {
+        "section_index": 0,
+        "chunk_index": 2,
+        "label": "Page 1 — Second sentence.",
+        "created_iso": "2026-12-12T16:19:00+00:00"
+      }
+    ],
+    "speech_index_version": 1
+  },
+  "recent": [
+    {
+      "file_path": "/Users/reader/Papers/scanned_notes.pdf",
+      "title": "Scanned Research Notes",
+      "author": "Ada Lovelace",
+      "format": "pdf",
+      "last_section_index": 0,
+      "last_chunk_index": 1,
+      "total_sections": 3,
+      "voice": "Easton",
+      "speed": 1.0,
+      "last_opened_iso": "2026-12-12T16:20:00.500000+00:00",
+      "bookmarks": [
+        {
+          "section_index": 0,
+          "chunk_index": 2,
+          "label": "Page 1 — Second sentence.",
+          "created_iso": "2026-12-12T16:19:00+00:00"
+        }
+      ],
+      "speech_index_version": 1
+    }
+  ]
+}

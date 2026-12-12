@@ -1,0 +1,8 @@
+{
+  "preferences": {
+    "speech_backend": "",
+    "speech_model": {},
+    "speech_model_voice": "default"
+  },
+  "weights_ready": true
+}

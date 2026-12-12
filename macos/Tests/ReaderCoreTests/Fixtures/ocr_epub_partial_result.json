@@ -1,0 +1,47 @@
+{
+  "section": {
+    "index": 2,
+    "title": "Épilogue",
+    "page_number": null,
+    "paragraphs": [
+      {
+        "kind": "heading",
+        "heading_level": 2,
+        "chunk_indices": [0],
+        "text": ""
+      },
+      {
+        "kind": "paragraph",
+        "heading_level": 0,
+        "chunk_indices": [1],
+        "text": ""
+      },
+      {
+        "kind": "ocr",
+        "heading_level": 0,
+        "chunk_indices": [2, 3],
+        "text": ""
+      }
+    ],
+    "chunks": [
+      {
+        "text": "Épilogue",
+        "is_ocr": false
+      },
+      {
+        "text": "Fin du voyage.",
+        "is_ocr": false
+      },
+      {
+        "text": "Diagram caption recovered by OCR.",
+        "is_ocr": true
+      },
+      {
+        "text": "Second appended OCR sentence.",
+        "is_ocr": true
+      }
+    ],
+    "needs_ocr": true,
+    "ocr_applied": true
+  }
+}

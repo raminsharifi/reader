@@ -1,10 +1,10 @@
 # Phonon Document Reader — Offline EPUB & PDF Desktop GUI
 
-A **100% standalone native macOS desktop application** (no web browser required) that reads **EPUB** books and **PDF** documents aloud using **Gradium `phonon-31m-en`** running completely offline on your Mac, paired with **offline macOS Vision OCR** for scanned PDFs and embedded book figures.
+A **100% standalone native macOS 14+ SwiftUI desktop application** (no web browser required) that reads **EPUB** books and **PDF** documents aloud using **Gradium `phonon-31m-en`** running completely offline on your Mac, paired with **offline macOS Vision OCR** for scanned PDFs and embedded book figures.
 
 ## Features
 
-- **Native C++ desktop GUI (Qt 6)** with **Obsidian Dark**, **Light**, and **Sepia** themes, adjustable typography, drag-and-drop file opening, and keyboard shortcuts.
+- **Native SwiftUI macOS 14+ desktop app** with **Obsidian Dark**, **Light**, and **Sepia** themes, adjustable typography, `AVAudioEngine` pitch-preserving playback, Finder / CLI / drag-and-drop file opening, and keyboard shortcuts.
 - **Click to read.** Click any sentence in the text view to start narration there, or right-click and choose **Read from Here**. To narrate a selection, drag over the text and choose **Read Selected Text**.
 - **EPUB 2 & EPUB 3 Support**:
   - Extracts book metadata (title, author, publisher, cover art) and hierarchical **Table of Contents** in spine reading order.
@@ -23,26 +23,28 @@ A **100% standalone native macOS desktop application** (no web browser required)
 
 ## Project Structure
 
-- [run_gui.sh](run_gui.sh) — Launches the standalone desktop reader
-- [setup.sh](setup.sh) — Installs dependencies and caches the Phonon model
+- [run_gui.sh](run_gui.sh) — Builds and launches the standalone native desktop reader (`macos/build/phonon-reader.app` on macOS)
+- [setup.sh](setup.sh) — Builds the native macOS app, installs dependencies, and caches the Phonon model
 - [build-android.sh](build-android.sh) — Builds, tests, and installs the native Android app
-- [desktop/](desktop/) — C++ reader window, text rendering and highlighting, PDF canvas, and Qt audio playback
+- [macos/](macos/) — Native SwiftUI macOS 14+ reader app (`ReaderCore`, `ReaderWorker`, `ReaderAudio`, `ReaderState`, `ReaderText`, `ReaderShellUI`, and `PhononReader`), packaged into `macos/build/phonon-reader.app`
+- [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `macos/` for reference and non-macOS fallback
 - [android/](android/) — Native Kotlin / Jetpack Compose Android app (API 36 / Galaxy S26 Ultra) powered by your homelab speech server over Tailscale
-- [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The C++ app starts this worker locally over standard input and output.
+- [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The native macOS app starts this worker locally over standard input and output.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
 ## Quickstart (macOS)
 
 ### 1. Set up while online
 
-Install CMake, the Qt 6 development libraries, and `uv`. With Homebrew, run:
+Install Apple's Xcode Command Line Tools (for the Swift 6 toolchain) and `uv`, then run setup:
 
 ```bash
-brew install cmake qtbase qtmultimedia uv
+xcode-select --install
+brew install uv
 ./setup.sh
 ```
 
-Setup builds the macOS app and caches the model for offline use. For a separately installed Qt SDK, set `CMAKE_PREFIX_PATH` to its Qt prefix. If you already have the model in a custom location, set `PHONON_MODEL_DIR` in `backend/.env` to its absolute path.
+Setup builds the native macOS 14+ SwiftUI app (`macos/build/phonon-reader.app`), syncs the locked Python backend, and caches the model for offline use. If you already have the model in a custom location, set `PHONON_MODEL_DIR` in `backend/.env` to its absolute path.
 
 ### 2. Launch the reader
 
@@ -50,14 +52,15 @@ Setup builds the macOS app and caches the model for offline use. For a separatel
 ./run_gui.sh
 ```
 
-Or open an `.epub` or `.pdf` directly from the command line:
+Or open an `.epub` or `.pdf` directly from the command line or Finder:
 
 ```bash
 ./run_gui.sh /path/to/book.epub
 ./run_gui.sh /path/to/paper.pdf
+open -a macos/build/phonon-reader.app /path/to/book.epub
 ```
 
-The native app bundle is built at `desktop/build/phonon-reader.app`. You can also launch it via the existing command from a source checkout:
+The native app bundle is built at `macos/build/phonon-reader.app`. You can also launch it via the existing command from a source checkout:
 
 ```bash
 cd backend
@@ -147,10 +150,9 @@ The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 ## Running Tests
 
 ```bash
-uv run --directory backend --locked --extra dev pytest -v
 ./run_gui.sh --build-only
-cmake --build desktop/build --target reader-tests
-ctest --test-dir desktop/build --output-on-failure
+swift test --package-path macos
+uv run --directory backend --locked --extra dev pytest -v
 ./build-android.sh test
 ```
 

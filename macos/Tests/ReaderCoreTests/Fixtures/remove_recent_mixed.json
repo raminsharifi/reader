@@ -1,0 +1,51 @@
+{
+  "recent": [
+    {
+      "file_path": "/Users/reader/Legacy/draft.docx",
+      "title": "Unsupported Word Doc",
+      "author": "Unknown Author",
+      "format": "docx",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 1,
+      "voice": "Easton",
+      "speed": 1.0,
+      "last_opened_iso": "2026-12-12T08:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Books/remaining_book.epub",
+      "title": "Remaining Book",
+      "author": "Mary Shelley",
+      "format": "epub",
+      "last_section_index": 3,
+      "last_chunk_index": 1,
+      "total_sections": 15,
+      "voice": "Easton",
+      "speed": -0.25,
+      "last_opened_iso": "2026-12-11T08:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Legacy/inferred_unsupported.azw3",
+      "title": "Omitted Format AZW3",
+      "last_opened_iso": "2026-12-10T08:00:00+00:00"
+    },
+    {
+      "file_path": "/Users/reader/Papers/remaining_paper.pdf",
+      "title": "Remaining Paper",
+      "author": "Claude Shannon",
+      "format": "pdf",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 5,
+      "voice": "Easton",
+      "speed": 1.5,
+      "last_opened_iso": "2026-12-09T08:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 1
+    }
+  ]
+}

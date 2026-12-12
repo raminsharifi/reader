@@ -6,8 +6,15 @@ BACKEND_DIR="$ROOT_DIR/backend"
 
 echo "==> Setting up Phonon Desktop EPUB & PDF Reader (offline gradium/phonon-31m-en + macOS Vision OCR)"
 
+if [ "$(uname -s)" = "Darwin" ]; then
+  if ! command -v swift >/dev/null 2>&1; then
+    echo "Error: Apple Swift toolchain is required. Install Xcode Command Line Tools via: xcode-select --install" >&2
+    exit 1
+  fi
+fi
+
 if ! command -v uv >/dev/null 2>&1; then
-  echo "Error: 'uv' is required. Install it via: curl -LsSf https://astral.sh/uv/install.sh | sh"
+  echo "Error: 'uv' is required. Install it via 'brew install uv' or: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
   exit 1
 fi
 
@@ -16,7 +23,11 @@ if [ ! -f "$BACKEND_DIR/.env" ]; then
   echo "==> Created backend/.env from .env.example"
 fi
 
-echo "==> Building the native C++ reader..."
+if [ "$(uname -s)" = "Darwin" ]; then
+  echo "==> Building the native SwiftUI macOS reader..."
+else
+  echo "==> Building the native C++ reader..."
+fi
 "$ROOT_DIR/run_gui.sh" --build-only
 
 echo "==> Installing the headless document and speech backend..."

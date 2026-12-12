@@ -1,0 +1,52 @@
+{
+  "preferences": {
+    "volume": 0,
+    "auto_advance_sections": false
+  },
+  "entries": [
+    {
+      "file_path": "/Users/reader/Legacy/old_paper.pdf",
+      "last_section_index": -3,
+      "last_chunk_index": 4,
+      "total_sections": 5,
+      "last_opened_iso": "2025-05-01T10:00:00",
+      "bookmarks": [
+        {
+          "section_index": 0,
+          "chunk_index": 4,
+          "label": "First occurrence",
+          "created_iso": "2025-05-01T09:30:00+00:00"
+        },
+        {
+          "section_index": 0,
+          "chunk_index": 4,
+          "label": "Duplicate coordinate ignored",
+          "created_iso": "2025-05-01T09:45:00+00:00"
+        },
+        {
+          "section_index": 2,
+          "chunk_index": 1,
+          "label": "   "
+        }
+      ]
+    },
+    {
+      "file_path": "/Users/reader/Legacy/old_paper.pdf",
+      "title": "Duplicate Path Entry Should Be Ignored",
+      "format": "pdf",
+      "last_opened_iso": "2026-01-01T00:00:00Z"
+    },
+    {
+      "file_path": "/Users/reader/Legacy/newer_book.epub",
+      "title": "Newer Book",
+      "author": "Grace Hopper",
+      "format": "EPUB",
+      "last_section_index": 3,
+      "last_chunk_index": 0,
+      "total_sections": 10,
+      "voice": "Emma",
+      "speed": 1.15,
+      "last_opened_iso": "2026-06-15T12:00:00.123456+00:00"
+    }
+  ]
+}

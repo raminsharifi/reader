@@ -1,0 +1,99 @@
+{
+  "id": 21,
+  "path": "/Users/reader/Books/unrelated_valid.epub",
+  "title": "Unrelated Valid Book",
+  "author": "Grace Hopper",
+  "publisher": "Archive Press",
+  "format": "epub",
+  "language": "en-US",
+  "cover": "",
+  "sections": [
+    {
+      "index": 0,
+      "title": "Chapter 1",
+      "page_number": null,
+      "paragraphs": [
+        {
+          "kind": "paragraph",
+          "heading_level": 0,
+          "chunk_indices": [0],
+          "text": ""
+        }
+      ],
+      "chunks": [
+        {
+          "text": "Opening line of an unrelated book.",
+          "is_ocr": false
+        }
+      ],
+      "needs_ocr": false,
+      "ocr_applied": false
+    }
+  ],
+  "toc": [
+    {
+      "title": "Chapter 1",
+      "section_index": 0,
+      "level": 0,
+      "children": []
+    }
+  ],
+  "entry": {
+    "file_path": "/Users/reader/Books/unrelated_valid.epub",
+    "title": "Unrelated Valid Book",
+    "author": "Grace Hopper",
+    "format": "epub",
+    "last_section_index": 0,
+    "last_chunk_index": 0,
+    "total_sections": 1,
+    "voice": "Easton",
+    "speed": 1.0,
+    "last_opened_iso": "2026-12-12T12:00:00+00:00",
+    "bookmarks": [],
+    "speech_index_version": 0
+  },
+  "recent": [
+    {
+      "file_path": "/Users/reader/Books/unrelated_valid.epub",
+      "title": "Unrelated Valid Book",
+      "author": "Grace Hopper",
+      "format": "epub",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 1,
+      "voice": "Easton",
+      "speed": 1.0,
+      "last_opened_iso": "2026-12-12T12:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Legacy/comic_archive.cbz",
+      "title": "Legacy Comic",
+      "author": "Unknown Author",
+      "format": "cbz",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 12,
+      "voice": "Easton",
+      "speed": 1.0,
+      "last_opened_iso": "2026-12-11T12:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Papers/legacy_zero_speed.pdf",
+      "title": "Legacy Zero Speed Paper",
+      "author": "Katherine Johnson",
+      "format": "pdf",
+      "last_section_index": 0,
+      "last_chunk_index": 1,
+      "total_sections": 3,
+      "voice": "Easton",
+      "speed": 0.0,
+      "last_opened_iso": "2026-12-10T12:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 1
+    }
+  ]
+}

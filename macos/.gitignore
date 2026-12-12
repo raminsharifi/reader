@@ -1,0 +1,5 @@
+# Swift Package Manager build artifacts and assembled .app bundle output
+.build/
+build/
+.swiftpm/
+DerivedData/

@@ -1,0 +1,16 @@
+{
+  "hits": [
+    {
+      "section_index": 0,
+      "section_title": "Chapitre 1 — Café & 日本語",
+      "chunk_index": 1,
+      "snippet": "…Première phrase avec naïve et café.…"
+    },
+    {
+      "section_index": 2,
+      "section_title": "Épilogue",
+      "chunk_index": 1,
+      "snippet": "Fin du voyage."
+    }
+  ]
+}

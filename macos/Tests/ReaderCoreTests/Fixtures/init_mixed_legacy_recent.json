@@ -1,0 +1,83 @@
+{
+  "preferences": {
+    "theme": "dark",
+    "font_size": 16,
+    "voice": "Easton",
+    "speed": 1.0,
+    "volume": 1.0,
+    "auto_advance_sections": true,
+    "auto_ocr_scanned_pdf": false,
+    "pdf_view_mode": "split"
+  },
+  "recent": [
+    {
+      "file_path": "/Users/reader/Books/valid_zero_speed.epub",
+      "title": "Valid Zero Speed EPUB",
+      "author": "Ada Lovelace",
+      "format": "epub",
+      "last_section_index": 1,
+      "last_chunk_index": 2,
+      "total_sections": 4,
+      "voice": "Easton",
+      "speed": 0,
+      "last_opened_iso": "2026-12-12T10:00:00+00:00",
+      "bookmarks": [
+        {
+          "section_index": 1,
+          "chunk_index": 2,
+          "label": "Saved Note",
+          "created_iso": "2026-12-12T09:50:00+00:00"
+        },
+        "corrupt-bookmark-item"
+      ],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Legacy/old_kindle.mobi",
+      "title": "Legacy Kindle Book",
+      "author": "Unknown Author",
+      "format": "mobi",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 10,
+      "voice": "Easton",
+      "speed": 1.0,
+      "last_opened_iso": "2026-12-11T10:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Legacy/plain_notes.txt",
+      "title": "Plain Notes",
+      "author": "Unknown Author",
+      "format": "txt",
+      "last_section_index": 0,
+      "last_chunk_index": 0,
+      "total_sections": 1,
+      "voice": "Easton",
+      "speed": -0.5,
+      "last_opened_iso": "2026-12-10T10:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 0
+    },
+    {
+      "file_path": "/Users/reader/Papers/negative_speed.pdf",
+      "title": "Negative Speed PDF",
+      "author": "Alan Turing",
+      "format": "PDF",
+      "last_section_index": 2,
+      "last_chunk_index": 0,
+      "total_sections": 8,
+      "voice": "Emma",
+      "speed": -1.25,
+      "last_opened_iso": "2026-12-09T10:00:00+00:00",
+      "bookmarks": [],
+      "speech_index_version": 1
+    }
+  ],
+  "ocr_engines": [
+    "macos_vision"
+  ],
+  "weights_ready": true,
+  "selected_model_cached": false
+}

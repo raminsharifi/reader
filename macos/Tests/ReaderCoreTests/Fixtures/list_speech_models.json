@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "id": "owner/model",
+      "name": "owner/model",
+      "installed": true
+    },
+    {
+      "id": "kitten_tts_2_mini_f32",
+      "name": "KittenTTS 2 Mini F32",
+      "installed": false
+    }
+  ]
+}

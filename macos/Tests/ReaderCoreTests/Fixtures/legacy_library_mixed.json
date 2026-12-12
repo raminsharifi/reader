@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "preferences": {
+    "theme": "light",
+    "font_size": 18
+  },
+  "entries": [
+    "corrupt-non-object-entry",
+    {
+      "file_path": "   ",
+      "title": "Blank Path Entry",
+      "format": "epub"
+    },
+    {
+      "file_path": "/Users/reader/Legacy/old_notes.txt",
+      "title": "Omitted Format TXT",
+      "last_opened_iso": "2026-12-12T06:00:00+00:00"
+    },
+    {
+      "file_path": "/Users/reader/Legacy/archive.mobi",
+      "title": "Explicit MOBI",
+      "format": "mobi",
+      "last_opened_iso": "2026-12-12T07:00:00+00:00"
+    },
+    {
+      "file_path": "/Users/reader/Legacy/no_extension_legacy_book",
+      "title": "Extensionless Legacy EPUB",
+      "speed": 0,
+      "last_opened_iso": "2026-12-12T08:00:00+00:00"
+    },
+    {
+      "file_path": "/Users/reader/Papers/scanned.pdf",
+      "title": "Scanned PDF",
+      "format": "pdf",
+      "speed": -2.0,
+      "last_opened_iso": "2026-12-12T09:00:00+00:00"
+    }
+  ]
+}

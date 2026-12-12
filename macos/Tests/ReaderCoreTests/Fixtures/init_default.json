@@ -1,0 +1,19 @@
+{
+  "preferences": {
+    "theme": "dark",
+    "font_size": 16,
+    "voice": "Easton",
+    "speed": 1.0,
+    "volume": 1.0,
+    "auto_advance_sections": true,
+    "auto_ocr_scanned_pdf": false,
+    "pdf_view_mode": "split"
+  },
+  "recent": [],
+  "ocr_engines": [
+    "macos_vision",
+    "tesseract"
+  ],
+  "weights_ready": true,
+  "selected_model_cached": false
+}

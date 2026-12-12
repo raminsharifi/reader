@@ -1,0 +1,53 @@
+{
+  "preferences": {
+    "theme": "sepia",
+    "font_size": 20,
+    "voice": "Easton",
+    "speed": 1.25,
+    "volume": 0.85,
+    "auto_advance_sections": true,
+    "auto_ocr_scanned_pdf": true,
+    "pdf_view_mode": "text",
+    "speech_backend": "https://reader.example.ts.net",
+    "speech_model": {
+      "repo": "kitten_tts_2_mini_f32",
+      "engine": "audio.cpp",
+      "device": "cuda",
+      "revision": "0.9.8",
+      "voices": [
+        "default",
+        "narrator_warm"
+      ],
+      "managed": true
+    },
+    "speech_model_voice": "narrator_warm"
+  },
+  "recent": [
+    {
+      "file_path": "/Users/reader/Books/Café_日本語.epub",
+      "title": "Café & 日本語 — Notes",
+      "author": "Dr. O’Connor & 山田太郎",
+      "format": "epub",
+      "last_section_index": 2,
+      "last_chunk_index": 4,
+      "total_sections": 12,
+      "voice": "Easton",
+      "speed": 1.25,
+      "last_opened_iso": "2026-12-12T16:18:53.953983+00:00",
+      "bookmarks": [
+        {
+          "section_index": 2,
+          "chunk_index": 4,
+          "label": "Chapter 3 — Café résumé",
+          "created_iso": "2026-12-12T16:10:00+00:00"
+        }
+      ],
+      "speech_index_version": 0
+    }
+  ],
+  "ocr_engines": [
+    "macos_vision"
+  ],
+  "weights_ready": false,
+  "selected_model_cached": false
+}
