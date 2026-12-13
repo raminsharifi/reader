@@ -8,6 +8,8 @@ import SwiftUI
 /// Shell-provided callbacks and optional capability/title overrides for ``ReaderCommandController``
 /// and ``ReaderCommands``.
 public struct ReaderCommandCallbacks: Sendable {
+    /// Returns `true` while a shell cover (such as the startup launch intro) gates all reader commands.
+    public let isReaderCovered: @MainActor @Sendable () -> Bool
     /// Invoked by `File -> Open EPUB or PDF…` (`⌘O`).
     public let onOpenDocument: @MainActor @Sendable () -> Void
     /// Invoked by `File -> Export Section WAV…` (`⌘E`).
@@ -30,6 +32,7 @@ public struct ReaderCommandCallbacks: Sendable {
     public static let none = ReaderCommandCallbacks()
 
     public init(
+        isReaderCovered: @escaping @MainActor @Sendable () -> Bool = { false },
         onOpenDocument: @escaping @MainActor @Sendable () -> Void = {},
         onExportSectionWAV: @escaping @MainActor @Sendable () -> Void = {},
         onOpenSpeechSettings: @escaping @MainActor @Sendable () -> Void = {},
@@ -39,6 +42,7 @@ public struct ReaderCommandCallbacks: Sendable {
         exportSectionWAVTitleOverride: (@MainActor @Sendable () -> String)? = nil,
         speechSettingsTitleOverride: (@MainActor @Sendable () -> String)? = nil
     ) {
+        self.isReaderCovered = isReaderCovered
         self.onOpenDocument = onOpenDocument
         self.onExportSectionWAV = onExportSectionWAV
         self.onOpenSpeechSettings = onOpenSpeechSettings
@@ -214,7 +218,8 @@ public final class ReaderCommandController {
         let currentCallbacks = callbacks
         let trimmedSelection = effectiveSelectedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fontSize = appModel.preferences.fontSize
-        let isInteractive = appModel.isWorkerReady && !appModel.isShutDown
+        let uncovered = !currentCallbacks.isReaderCovered()
+        let isInteractive = uncovered && appModel.isWorkerReady && !appModel.isShutDown
         let canExport = currentCallbacks.canExportSectionWAVOverride?() ?? appModel.canExportSection
         let exportTitle = currentCallbacks.exportSectionWAVTitleOverride?() ?? "Export Section WAV…"
 
@@ -241,24 +246,24 @@ public final class ReaderCommandController {
             && !appModel.library.isMutatingBookmarks
 
         return ReaderCommandSnapshot(
-            canOpenDocument: appModel.canOpenDocument && !appModel.document.isOpening,
-            canExportSectionWAV: canExport,
+            canOpenDocument: uncovered && appModel.canOpenDocument && !appModel.document.isOpening,
+            canExportSectionWAV: uncovered && canExport,
             exportSectionWAVTitle: exportTitle,
-            canPlayPause: ReaderTransportProjection.canPlayPause(for: appModel),
+            canPlayPause: uncovered && ReaderTransportProjection.canPlayPause(for: appModel),
             playPauseTitle: "Play or Pause",
-            canReadFromStart: appModel.canPlay && !appModel.document.currentChunks.isEmpty,
-            canReadSelection: appModel.canPlay
+            canReadFromStart: uncovered && appModel.canPlay && !appModel.document.currentChunks.isEmpty,
+            canReadSelection: uncovered && appModel.canPlay
                 && !appModel.playback.isChunkingSelection
                 && !trimmedSelection.isEmpty,
-            canStop: ReaderTransportProjection.canStop(for: appModel),
-            canOpenSpeechSettings: canOpenSpeechSettings,
+            canStop: uncovered && ReaderTransportProjection.canStop(for: appModel),
+            canOpenSpeechSettings: uncovered && canOpenSpeechSettings,
             speechSettingsTitle: speechTitle,
-            canPreviousSentence: ReaderTransportProjection.canSkipPreviousSentence(for: appModel),
-            canNextSentence: ReaderTransportProjection.canSkipNextSentence(for: appModel),
-            canPreviousSection: ReaderTransportProjection.canSkipPreviousSection(for: appModel),
-            canNextSection: ReaderTransportProjection.canSkipNextSection(for: appModel),
+            canPreviousSentence: uncovered && ReaderTransportProjection.canSkipPreviousSentence(for: appModel),
+            canNextSentence: uncovered && ReaderTransportProjection.canSkipNextSentence(for: appModel),
+            canPreviousSection: uncovered && ReaderTransportProjection.canSkipPreviousSection(for: appModel),
+            canNextSection: uncovered && ReaderTransportProjection.canSkipNextSection(for: appModel),
             canBookmarkPassage: canBookmarkPassage,
-            canRunOCR: appModel.canRunOCR,
+            canRunOCR: uncovered && appModel.canRunOCR,
             autoOCRScannedPDF: appModel.preferences.autoOCRScannedPDF,
             canToggleAutoOCRScannedPDF: isInteractive,
             fontSize: fontSize,
@@ -308,7 +313,7 @@ public final class ReaderCommandController {
 
     public func readSelection(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard appModel.canPlay,
+        guard !callbacks.isReaderCovered(), appModel.canPlay,
               !appModel.playback.isChunkingSelection,
               !trimmed.isEmpty else {
             return
@@ -436,6 +441,7 @@ public final class ReaderCommandController {
         forKey key: String,
         _ operation: @escaping @MainActor (ReaderCommandController) async -> Void
     ) {
+        guard !callbacks.isReaderCovered() else { return }
         let token = tasks.allocateToken()
         let task = Task<Void, Never> { @MainActor [weak self] in
             defer { self?.tasks.clear(forKey: key, ifMatching: token) }

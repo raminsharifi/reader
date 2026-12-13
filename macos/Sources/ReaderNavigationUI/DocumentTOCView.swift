@@ -172,7 +172,7 @@ public struct DocumentTOCView: View {
                     if !ancestors.isSubset(of: expandedIDs) {
                         expandedIDs.formUnion(ancestors)
                     }
-                    scheduleScroll(to: freshActive, animated: !style.accessibility.reduceMotion)
+                    scheduleScroll(to: freshActive, animated: !$style.reduced)
                 } else {
                     pendingScrollRequest = nil
                 }
@@ -205,16 +205,8 @@ public struct DocumentTOCView: View {
         }
 
         HStack(spacing: 6) {
-            if row.isActive {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(palette.playbackAccent.color)
-                    .frame(width: style.metrics.highlightGutterIndicatorWidth, height: 18)
-                    .accessibilityHidden(true)
-            } else {
-                Color.clear
-                    .frame(width: style.metrics.highlightGutterIndicatorWidth, height: 18)
-                    .accessibilityHidden(true)
-            }
+            NavigationLocationIndicator(isActive: row.isActive)
+                .frame(height: 18)
 
             if row.hasChildren {
                 Button {
@@ -224,6 +216,7 @@ public struct DocumentTOCView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(row.isActive ? palette.highlightForeground.color : palette.textMuted.color)
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                        .animation($style.response, value: row.isExpanded)
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
                 }
@@ -318,14 +311,7 @@ public struct DocumentTOCView: View {
     }
 
     private func toggleExpansion(for nodeID: TOCNodeID) {
-        let updated = TOCOutlineBuilder.togglingExpansion(of: nodeID, in: expandedIDs)
-        if let animation = style.accessibility.transitionAnimation {
-            withAnimation(animation) {
-                expandedIDs = updated
-            }
-        } else {
-            expandedIDs = updated
-        }
+        expandedIDs = TOCOutlineBuilder.togglingExpansion(of: nodeID, in: expandedIDs)
     }
 
     private func scheduleScroll(to targetID: TOCNodeID?, animated: Bool) {
@@ -356,7 +342,7 @@ public struct DocumentTOCView: View {
         proxy: ScrollViewProxy,
         animated: Bool
     ) {
-        if animated, let animation = style.accessibility.transitionAnimation {
+        if animated, let animation = $style.scroll {
             withAnimation(animation) {
                 proxy.scrollTo(targetID, anchor: .center)
             }
@@ -381,7 +367,7 @@ public struct DocumentTOCView: View {
             return .ignored
         case let .focus(nextID):
             focusedNodeID = nextID
-            scrollToNode(nextID, proxy: proxy, animated: !style.accessibility.reduceMotion)
+            scrollToNode(nextID, proxy: proxy, animated: !$style.reduced)
             return .handled
         case let .expand(nodeID):
             toggleExpansion(for: nodeID)

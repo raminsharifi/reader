@@ -888,7 +888,15 @@ private final class FakeNSToolbarFullScreenWindow: NSWindow {
 
 // MARK: - Local Minimal Test Doubles for Worker Recovery Banner Test
 
-private actor FlakyStartBackend: ReaderBackendServicing {
+actor FlakyStartBackend: ReaderBackendServicing {
+    let failFirstStart: Bool
+    let initial: InitResult
+
+    init(failFirstStart: Bool = true, initial: InitResult = InitResult(weightsReady: true)) {
+        self.failFirstStart = failFirstStart
+        self.initial = initial
+    }
+
     private var startAttempts = 0
     private var crashOnSearch = false
 
@@ -898,13 +906,13 @@ private actor FlakyStartBackend: ReaderBackendServicing {
 
     func start() async throws {
         startAttempts += 1
-        if startAttempts == 1 {
+        if failFirstStart && startAttempts == 1 {
             throw ReaderError.workerTerminated(detail: "Simulated startup error for recovery verification.")
         }
     }
 
     func initialize() async throws -> InitResult {
-        InitResult(weightsReady: true)
+        initial
     }
 
     func stop() async {}
@@ -987,7 +995,7 @@ private actor FlakyStartBackend: ReaderBackendServicing {
     }
 }
 
-private actor SilentShellMockPlayback: AudioPlaybackServicing {
+actor SilentShellMockPlayback: AudioPlaybackServicing {
     var state: PlaybackState { .idle }
     var supportsLiveRate: Bool { true }
     func events() async -> AsyncStream<PlaybackEvent> { AsyncStream { _ in } }

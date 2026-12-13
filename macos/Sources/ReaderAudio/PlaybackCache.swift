@@ -17,7 +17,7 @@ public struct PlaybackCacheKey: Hashable, Sendable {
         self.text = request.text
         self.language = SpeechTarget.normalizeSpeechLanguage(request.language)
         self.voice = request.voice
-        if let normalizedBackend = try? SpeechTarget.normalizeBackendURL(request.target.backend) {
+        if let normalizedBackend = try? SpeechTarget.normalizeComputeBackend(request.target.backend) {
             self.backend = normalizedBackend
         } else {
             self.backend = request.target.backend.trimmingCharacters(in: .whitespacesAndNewlines)

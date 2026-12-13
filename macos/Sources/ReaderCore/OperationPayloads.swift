@@ -99,7 +99,7 @@ public struct ConfigureSpeechRequest: Hashable, Codable, Sendable {
 
     /// Validates local/remote speech settings before invoking the worker.
     public func validated() throws(ReaderError) -> ConfigureSpeechRequest {
-        let normalizedBackend = try SpeechTarget.normalizeBackendURL(backend)
+        let normalizedBackend = try SpeechTarget.normalizeComputeBackend(backend)
         let trimmedRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
         if normalizedBackend.isEmpty && !trimmedRepo.isEmpty {
             let normalizedRepo = try SpeechTarget.normalizeHuggingFaceRepo(trimmedRepo)
@@ -140,7 +140,7 @@ public struct ListSpeechModelsRequest: Hashable, Codable, Sendable {
     }
 
     public func validated() throws(ReaderError) -> ListSpeechModelsRequest {
-        let normalized = try SpeechTarget.normalizeBackendURL(backend)
+        let normalized = try SpeechTarget.normalizeComputeBackend(backend)
         guard !normalized.isEmpty else {
             throw .invalidBackendURL(backend)
         }

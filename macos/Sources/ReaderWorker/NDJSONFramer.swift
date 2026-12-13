@@ -108,6 +108,338 @@ struct NDJSONFramer: Sendable {
     }
 }
 
+/// Binary payload kind carried by a `\0PHB` length-prefixed stdout frame.
+enum WorkerBinaryFrameKind: UInt8, Hashable, Sendable {
+    /// Raw WAV audio bytes for a `synthesize` response (`SynthesizeSpeechResult`).
+    case synthesizeWAV = 1
+    /// Raw PNG image bytes for a `render` response (`RenderPageResult`).
+    case renderPNG = 2
+
+    var wireLabel: String {
+        switch self {
+        case .synthesizeWAV:
+            return "synthesize_wav(1)"
+        case .renderPNG:
+            return "render_png(2)"
+        }
+    }
+}
+
+/// Complete stdout protocol frame or framing-level protocol violation produced by ``WorkerStreamFramer``.
+enum WorkerStdoutFrame: Hashable, Sendable {
+    case ndjsonLine(Data)
+    case binaryFrame(id: Int, kind: WorkerBinaryFrameKind, payload: Data)
+    case protocolViolation(detail: String)
+
+    /// Byte count accounted against ``StdoutBackpressureController`` watermarks.
+    var accountedByteCount: Int {
+        switch self {
+        case let .ndjsonLine(line):
+            return line.count
+        case let .binaryFrame(_, _, payload):
+            return WorkerStreamFramer.binaryHeaderSize + payload.count
+        case .protocolViolation:
+            return 0
+        }
+    }
+}
+
+/// Trailing bytes remaining in ``WorkerStreamFramer`` when `stdout` reaches EOF.
+enum WorkerStreamTrailingEOF: Hashable, Sendable {
+    case none
+    case ndjsonFragment(Data)
+    case truncatedBinaryFrame(bufferedByteCount: Int)
+}
+
+/// Linear-time incremental hybrid stream framer for interleaved NDJSON lines and `\0PHB`
+/// length-prefixed binary frames (`synthesize` WAV and `render` PNG payloads).
+struct WorkerStreamFramer: Sendable {
+    static let binaryMagic: (UInt8, UInt8, UInt8, UInt8) = (0x00, 0x50, 0x48, 0x42) // "\0PHB"
+    static let binaryMagicCount = 4
+    static let binaryHeaderSize = 20
+    static let maxBinaryPayloadBytes: UInt32 = 134_217_728 // 128 MiB
+
+    private static let newlineByte: UInt8 = 0x0A
+    private static let carriageReturnByte: UInt8 = 0x0D
+    private static let compactionThresholdBytes = 65_536
+
+    private struct ParsedBinaryHeader: Sendable {
+        let kind: WorkerBinaryFrameKind
+        let requestID: Int
+        let payloadLength: Int
+    }
+
+    private let maxRetainedCapacity: Int
+    private var buffer: [UInt8] = []
+    private var readOffset = 0
+    private var scanOffset = 0
+    private var parsedBinaryHeader: ParsedBinaryHeader?
+    private var didEncounterProtocolViolation = false
+
+    init(maxRetainedCapacity: Int = 65_536) {
+        self.maxRetainedCapacity = max(4_096, maxRetainedCapacity)
+    }
+
+    var bufferedByteCount: Int {
+        buffer.count - readOffset
+    }
+
+    /// Appends a chunk of raw bytes and returns every complete NDJSON or `\0PHB` binary frame parsed so far.
+    mutating func append(_ chunk: Data) -> [WorkerStdoutFrame] {
+        guard !chunk.isEmpty, !didEncounterProtocolViolation else { return [] }
+        return chunk.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            return append(bytes)
+        }
+    }
+
+    /// Appends raw bytes from a read buffer and returns every complete NDJSON or `\0PHB` binary frame parsed so far.
+    mutating func append(_ bytes: UnsafeBufferPointer<UInt8>) -> [WorkerStdoutFrame] {
+        guard !bytes.isEmpty, !didEncounterProtocolViolation else { return [] }
+        buffer.append(contentsOf: bytes)
+
+        var frames: [WorkerStdoutFrame] = []
+        let totalCount = buffer.count
+
+        while readOffset < totalCount {
+            // Skip leading '\n' or '\r' delimiter bytes between frames before checking for '\0PHB'.
+            if parsedBinaryHeader == nil && scanOffset == readOffset {
+                while readOffset < totalCount
+                    && (buffer[readOffset] == Self.newlineByte || buffer[readOffset] == Self.carriageReturnByte)
+                {
+                    readOffset += 1
+                }
+                scanOffset = readOffset
+                if readOffset >= totalCount {
+                    break
+                }
+            }
+
+            if buffer[readOffset] == Self.binaryMagic.0 {
+                let available = totalCount - readOffset
+
+                if parsedBinaryHeader == nil {
+                    guard available >= Self.binaryMagicCount else {
+                        break
+                    }
+                    let b1 = buffer[readOffset + 1]
+                    let b2 = buffer[readOffset + 2]
+                    let b3 = buffer[readOffset + 3]
+                    guard b1 == Self.binaryMagic.1,
+                          b2 == Self.binaryMagic.2,
+                          b3 == Self.binaryMagic.3
+                    else {
+                        let magicHex = String(
+                            format: "%02X %02X %02X %02X",
+                            buffer[readOffset],
+                            b1,
+                            b2,
+                            b3
+                        )
+                        frames.append(
+                            .protocolViolation(
+                                detail: "Received invalid binary frame magic [\(magicHex)] (expected [00 50 48 42] '\\0PHB')."
+                            )
+                        )
+                        latchProtocolViolation()
+                        return frames
+                    }
+
+                    guard available >= Self.binaryHeaderSize else {
+                        break
+                    }
+
+                    let rawKind = buffer[readOffset + 4]
+                    let r0 = buffer[readOffset + 5]
+                    let r1 = buffer[readOffset + 6]
+                    let r2 = buffer[readOffset + 7]
+
+                    guard r0 == 0, r1 == 0, r2 == 0 else {
+                        let reservedHex = String(format: "%02X %02X %02X", r0, r1, r2)
+                        frames.append(
+                            .protocolViolation(
+                                detail: "Received binary \\0PHB frame with non-zero reserved header bytes [\(reservedHex)]."
+                            )
+                        )
+                        latchProtocolViolation()
+                        return frames
+                    }
+
+                    guard let kind = WorkerBinaryFrameKind(rawValue: rawKind) else {
+                        frames.append(
+                            .protocolViolation(
+                                detail: "Received binary \\0PHB frame with unknown payload kind \(rawKind)."
+                            )
+                        )
+                        latchProtocolViolation()
+                        return frames
+                    }
+
+                    let rawIDBits: UInt64 =
+                        UInt64(buffer[readOffset + 8])
+                        | (UInt64(buffer[readOffset + 9]) << 8)
+                        | (UInt64(buffer[readOffset + 10]) << 16)
+                        | (UInt64(buffer[readOffset + 11]) << 24)
+                        | (UInt64(buffer[readOffset + 12]) << 32)
+                        | (UInt64(buffer[readOffset + 13]) << 40)
+                        | (UInt64(buffer[readOffset + 14]) << 48)
+                        | (UInt64(buffer[readOffset + 15]) << 56)
+                    let requestID64 = Int64(bitPattern: rawIDBits)
+                    guard let requestID = Int(exactly: requestID64) else {
+                        frames.append(
+                            .protocolViolation(
+                                detail: "Received binary \\0PHB frame with out-of-range request id \(requestID64)."
+                            )
+                        )
+                        latchProtocolViolation()
+                        return frames
+                    }
+
+                    let payloadLength32: UInt32 =
+                        UInt32(buffer[readOffset + 16])
+                        | (UInt32(buffer[readOffset + 17]) << 8)
+                        | (UInt32(buffer[readOffset + 18]) << 16)
+                        | (UInt32(buffer[readOffset + 19]) << 24)
+                    guard payloadLength32 <= Self.maxBinaryPayloadBytes else {
+                        frames.append(
+                            .protocolViolation(
+                                detail: "Received binary \\0PHB frame (id \(requestID)) with payload length \(payloadLength32) exceeding 128 MiB maximum (\(Self.maxBinaryPayloadBytes) bytes)."
+                            )
+                        )
+                        latchProtocolViolation()
+                        return frames
+                    }
+
+                    parsedBinaryHeader = ParsedBinaryHeader(
+                        kind: kind,
+                        requestID: requestID,
+                        payloadLength: Int(payloadLength32)
+                    )
+                }
+
+                guard let header = parsedBinaryHeader else {
+                    break
+                }
+                let frameTotalLength = Self.binaryHeaderSize + header.payloadLength
+                guard available >= frameTotalLength else {
+                    break
+                }
+
+                let payloadStart = readOffset + Self.binaryHeaderSize
+                let payloadEnd = payloadStart + header.payloadLength
+                let payload = Data(buffer[payloadStart..<payloadEnd])
+                frames.append(.binaryFrame(id: header.requestID, kind: header.kind, payload: payload))
+
+                readOffset = payloadEnd
+                scanOffset = payloadEnd
+                parsedBinaryHeader = nil
+                continue
+            }
+
+            let foundIndex: Int? = buffer.withUnsafeBufferPointer { ptr in
+                guard let base = ptr.baseAddress else { return nil }
+                let searchStart = base.advanced(by: scanOffset)
+                let searchLength = totalCount - scanOffset
+                guard let match = Darwin.memchr(searchStart, Int32(Self.newlineByte), searchLength) else {
+                    return nil
+                }
+                return base.distance(to: match.assumingMemoryBound(to: UInt8.self))
+            }
+
+            guard let newlineIndex = foundIndex else {
+                scanOffset = totalCount
+                break
+            }
+
+            var lineEnd = newlineIndex
+            if lineEnd > readOffset && buffer[lineEnd - 1] == Self.carriageReturnByte {
+                lineEnd -= 1
+            }
+            if lineEnd > readOffset {
+                frames.append(.ndjsonLine(Data(buffer[readOffset..<lineEnd])))
+            }
+
+            readOffset = newlineIndex + 1
+            scanOffset = newlineIndex + 1
+        }
+
+        compactIfNeeded()
+        return frames
+    }
+
+    /// Flushes any trailing bytes remaining at EOF and resets internal storage.
+    ///
+    /// Incomplete `\0PHB` headers (`< 20` bytes) and incomplete binary payloads
+    /// (`< 20 + payloadLength` bytes) are reported as ``WorkerStreamTrailingEOF/truncatedBinaryFrame(bufferedByteCount:)``
+    /// and never emitted as complete binary frames.
+    mutating func finish() -> WorkerStreamTrailingEOF {
+        let hadViolation = didEncounterProtocolViolation
+        defer {
+            buffer.removeAll(keepingCapacity: false)
+            readOffset = 0
+            scanOffset = 0
+            parsedBinaryHeader = nil
+            didEncounterProtocolViolation = false
+        }
+        guard !hadViolation else {
+            return .none
+        }
+        if parsedBinaryHeader == nil && scanOffset == readOffset {
+            while readOffset < buffer.count
+                && (buffer[readOffset] == Self.newlineByte || buffer[readOffset] == Self.carriageReturnByte)
+            {
+                readOffset += 1
+            }
+        }
+        guard readOffset < buffer.count else {
+            return .none
+        }
+        if buffer[readOffset] == Self.binaryMagic.0 {
+            return .truncatedBinaryFrame(bufferedByteCount: buffer.count - readOffset)
+        }
+        var lineEnd = buffer.count
+        if lineEnd > readOffset && buffer[lineEnd - 1] == Self.carriageReturnByte {
+            lineEnd -= 1
+        }
+        guard lineEnd > readOffset else {
+            return .none
+        }
+        return .ndjsonFragment(Data(buffer[readOffset..<lineEnd]))
+    }
+
+    private mutating func latchProtocolViolation() {
+        didEncounterProtocolViolation = true
+        parsedBinaryHeader = nil
+        buffer.removeAll(keepingCapacity: false)
+        readOffset = 0
+        scanOffset = 0
+    }
+
+    private mutating func compactIfNeeded() {
+        if readOffset == buffer.count {
+            let keepCapacity = buffer.capacity <= maxRetainedCapacity
+            buffer.removeAll(keepingCapacity: keepCapacity)
+            readOffset = 0
+            scanOffset = 0
+            return
+        }
+
+        if readOffset >= Self.compactionThresholdBytes && readOffset * 2 >= buffer.count {
+            let remainingCount = buffer.count - readOffset
+            if buffer.capacity > maxRetainedCapacity && remainingCount <= maxRetainedCapacity {
+                var shrunk: [UInt8] = []
+                shrunk.reserveCapacity(max(maxRetainedCapacity, remainingCount))
+                shrunk.append(contentsOf: buffer[readOffset..<buffer.count])
+                buffer = shrunk
+            } else {
+                buffer.removeFirst(readOffset)
+            }
+            scanOffset -= readOffset
+            readOffset = 0
+        }
+    }
+}
+
 /// Validated top-level identity extracted from a single RFC 8259 JSON response object.
 struct ValidatedEnvelopeIdentity: Hashable, Sendable {
     let id: Int

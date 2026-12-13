@@ -126,7 +126,7 @@ public struct SpeechSettingsSheet: View {
             return !settings.activeTarget.isRemote
                 && (settings.activeTarget.model?.repo ?? "") == normalizedRepo
         } else {
-            let activeBackend = (try? SpeechTarget.normalizeBackendURL(settings.activeTarget.backend))
+            let activeBackend = (try? SpeechTarget.normalizeComputeBackend(settings.activeTarget.backend))
                 ?? settings.activeTarget.backend.trimmingCharacters(in: .whitespacesAndNewlines)
             return settings.activeTarget.isRemote
                 && activeBackend == normalizedBackend
@@ -655,9 +655,9 @@ public struct SpeechSettingsSheet: View {
                   !settings.catalogModels.isEmpty else {
                 return false
             }
-            let attemptedKey = (try? SpeechTarget.normalizeBackendURL(backend))
+            let attemptedKey = (try? SpeechTarget.normalizeComputeBackend(backend))
                 ?? backend.trimmingCharacters(in: .whitespacesAndNewlines)
-            let draftKey = (try? SpeechTarget.normalizeBackendURL(settings.backendURLDraft))
+            let draftKey = (try? SpeechTarget.normalizeComputeBackend(settings.backendURLDraft))
                 ?? settings.backendURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             return !attemptedKey.isEmpty && attemptedKey == draftKey
         }()
@@ -684,7 +684,7 @@ public struct SpeechSettingsSheet: View {
                    settings.activeTarget.isRemote,
                    settings.activeTarget.model?.isManaged == true {
                     let activeKey = settings.activeTarget.backend
-                    let draftKey = (try? SpeechTarget.normalizeBackendURL(settings.backendURLDraft))
+                    let draftKey = (try? SpeechTarget.normalizeComputeBackend(settings.backendURLDraft))
                         ?? settings.backendURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     if activeKey == draftKey {
                         await appModel.listSpeechModels()

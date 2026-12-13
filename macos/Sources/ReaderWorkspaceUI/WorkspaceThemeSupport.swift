@@ -14,11 +14,27 @@ public enum WorkspaceThemeResolver: Sendable {
         fontSize: Int,
         liveAccessibility: ReaderAccessibilityPreferences
     ) -> ReaderThemeStyle {
-        ReaderThemeStyle.resolved(
+        // A live change to Reduce Motion must also reach the embedded text view.
+        let base = ReaderThemeStyle.resolved(
             injected: injected,
             themeOverride: theme,
             fontSizeOverride: fontSize,
             liveAccessibility: liveAccessibility
+        )
+        let source = base.accessibility
+        guard liveAccessibility.reduceMotion, !source.reduceMotion else { return base }
+        let accessibility = ReaderAccessibilityPreferences(
+            contrast: source.contrast,
+            reduceMotion: true,
+            differentiateWithoutColor: source.differentiateWithoutColor,
+            dynamicTypeSize: source.dynamicTypeSize,
+            legibilityWeight: source.legibilityWeight
+        )
+        return ReaderThemeStyle(
+            theme: theme,
+            fontSize: fontSize,
+            accessibility: accessibility,
+            metrics: base.metrics
         )
     }
 }
@@ -34,6 +50,9 @@ struct ResolvedWorkspaceThemeStyle: DynamicProperty {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     var wrappedValue: ReaderThemeStyle {
+        if let injectedStyle, !reduceMotion || injectedStyle.accessibility.reduceMotion {
+            return injectedStyle
+        }
         let liveAccessibility = ReaderAccessibilityPreferences(
             contrast: ReaderContrastMode(colorSchemeContrast),
             reduceMotion: reduceMotion,
@@ -41,8 +60,11 @@ struct ResolvedWorkspaceThemeStyle: DynamicProperty {
             dynamicTypeSize: dynamicTypeSize,
             legibilityWeight: legibilityWeight
         )
-        return ReaderThemeStyle.resolved(
+        let base = injectedStyle ?? .default
+        return WorkspaceThemeResolver.resolve(
             injected: injectedStyle,
+            theme: base.theme,
+            fontSize: base.typography.baseFontSize,
             liveAccessibility: liveAccessibility
         )
     }

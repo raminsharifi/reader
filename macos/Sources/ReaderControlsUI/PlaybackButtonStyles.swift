@@ -26,6 +26,7 @@ struct TransportIconButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: ((isCompact ? 13.5 : 15.0) * scale).rounded(), weight: .semibold))
             .foregroundStyle(foreground.color)
+            .scaleEffect(configuration.isPressed && !style.accessibility.reduceMotion ? 0.88 : 1)
             .frame(width: dimension, height: dimension)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -97,6 +98,7 @@ struct TransportPlayPauseButtonStyle: ButtonStyle {
         return configuration.label
             .font(style.typography.uiBodyFont.weight(.semibold))
             .foregroundStyle(foreground.color)
+            .scaleEffect(configuration.isPressed && !style.accessibility.reduceMotion ? 0.94 : 1)
             .padding(.horizontal, isCompact ? 12 : 15)
             .padding(.vertical, isCompact ? 6 : 8)
             .frame(minWidth: minWidth, minHeight: minHeight)

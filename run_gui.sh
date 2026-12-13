@@ -3,9 +3,18 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+if ! command -v cargo >/dev/null 2>&1 && [ -x "${HOME:-}/.cargo/bin/cargo" ]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
 if [ "$(uname -s)" = "Darwin" ]; then
   if ! command -v swift >/dev/null 2>&1; then
     echo "Error: Apple Swift toolchain is required. Install Xcode Command Line Tools with: xcode-select --install" >&2
+    exit 1
+  fi
+
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "Error: Rust/Cargo toolchain is required to build the embedded phonon-engine-worker binary." >&2
     exit 1
   fi
 
@@ -31,6 +40,18 @@ if [ "$(uname -s)" = "Darwin" ]; then
     exit 1
   fi
 
+  WORKER_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/gpui/target}"
+  if ! WORKER_BUILD_OUTPUT=$(CARGO_TARGET_DIR="$WORKER_TARGET_DIR" cargo build --manifest-path "$ROOT_DIR/gpui/Cargo.toml" --release --bin phonon-engine-worker 2>&1); then
+    printf '%s\n' "$WORKER_BUILD_OUTPUT" >&2
+    exit 1
+  fi
+
+  WORKER_BIN_PATH="$WORKER_TARGET_DIR/release/phonon-engine-worker"
+  if [ ! -x "$WORKER_BIN_PATH" ]; then
+    echo "Error: Expected embedded worker binary was not produced at $WORKER_BIN_PATH" >&2
+    exit 1
+  fi
+
   APP_DIR="$BUILD_DIR/phonon-reader.app"
   CONTENTS_DIR="$APP_DIR/Contents"
   MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -42,6 +63,9 @@ if [ "$(uname -s)" = "Darwin" ]; then
 
   cp -f "$BIN_PATH" "$MACOS_DIR/phonon-reader"
   chmod 755 "$MACOS_DIR/phonon-reader"
+
+  cp -f "$WORKER_BIN_PATH" "$MACOS_DIR/phonon-engine-worker"
+  chmod 755 "$MACOS_DIR/phonon-engine-worker"
 
   cp -f "$INFO_PLIST_TEMPLATE" "$INFO_PLIST"
   chmod 644 "$INFO_PLIST"
@@ -67,7 +91,11 @@ PY
   chmod 644 "$CONTENTS_DIR/PkgInfo"
 
   if command -v codesign >/dev/null 2>&1; then
-    if ! CODESIGN_OUTPUT=$(codesign --force --sign - "$APP_DIR" 2>&1); then
+    if ! CODESIGN_WORKER_OUTPUT=$(codesign --force --sign - "$MACOS_DIR/phonon-engine-worker" 2>&1); then
+      printf '%s\n' "$CODESIGN_WORKER_OUTPUT" >&2
+      exit 1
+    fi
+    if ! CODESIGN_OUTPUT=$(codesign --force --deep --sign - "$APP_DIR" 2>&1); then
       printf '%s\n' "$CODESIGN_OUTPUT" >&2
       exit 1
     fi
@@ -78,6 +106,52 @@ PY
   fi
 
   exec "$MACOS_DIR/phonon-reader" "$@"
+fi
+
+LEGACY_QT=0
+BUILD_ONLY=0
+FORWARD_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --legacy-qt)
+      LEGACY_QT=1
+      ;;
+    --build-only)
+      BUILD_ONLY=1
+      ;;
+    *)
+      FORWARD_ARGS+=("$arg")
+      ;;
+  esac
+done
+
+if [ "$LEGACY_QT" -eq 0 ]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "Error: Rust/Cargo toolchain is required to build the all-in-one Phonon GPUI desktop binary." >&2
+    exit 1
+  fi
+
+  GPUI_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/gpui/target}"
+  if ! GPUI_BUILD_OUTPUT=$(CARGO_TARGET_DIR="$GPUI_TARGET_DIR" cargo build --manifest-path "$ROOT_DIR/gpui/Cargo.toml" --release --bin phonon-reader 2>&1); then
+    printf '%s\n' "$GPUI_BUILD_OUTPUT" >&2
+    exit 1
+  fi
+
+  GPUI_BIN_PATH="$GPUI_TARGET_DIR/release/phonon-reader"
+  if [ ! -x "$GPUI_BIN_PATH" ]; then
+    echo "Error: Expected GPUI release binary was not produced at $GPUI_BIN_PATH" >&2
+    exit 1
+  fi
+
+  if [ "$BUILD_ONLY" -eq 1 ]; then
+    exit 0
+  fi
+
+  if [ ${#FORWARD_ARGS[@]} -gt 0 ]; then
+    exec "$GPUI_BIN_PATH" "${FORWARD_ARGS[@]}"
+  else
+    exec "$GPUI_BIN_PATH"
+  fi
 fi
 
 BUILD_DIR="${PHONON_BUILD_DIR:-$ROOT_DIR/desktop/build}"
@@ -98,8 +172,12 @@ if ! BUILD_OUTPUT=$(cmake --build "$BUILD_DIR" --target phonon-reader 2>&1); the
   exit 1
 fi
 
-if [ "${1-}" = "--build-only" ]; then
+if [ "$BUILD_ONLY" -eq 1 ]; then
   exit 0
 fi
 
-exec "$BUILD_DIR/phonon-reader" "$@"
+if [ ${#FORWARD_ARGS[@]} -gt 0 ]; then
+  exec "$BUILD_DIR/phonon-reader" "${FORWARD_ARGS[@]}"
+else
+  exec "$BUILD_DIR/phonon-reader"
+fi

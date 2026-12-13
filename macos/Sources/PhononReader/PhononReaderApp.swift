@@ -18,10 +18,15 @@ struct PhononReaderApp: App {
         let session = ReaderAppSession(
             activeExportTerminationHandler: ReaderActiveExportAlert.confirmTermination(for:)
         )
-        let model = ReaderShellModel(session: session)
+        let delegate = _appDelegate.wrappedValue
+        delegate.terminatesAfterLastWindowClosed = true
+        delegate.attach(session: session)
+        let model = ReaderShellModel(
+            session: session,
+            showsLaunchIntro: true,
+            promptsForCudaOnFirstLaunch: true
+        )
         _shellModel = State(initialValue: model)
-        appDelegate.terminatesAfterLastWindowClosed = true
-        appDelegate.attach(session: session)
     }
 
     var body: some Scene {

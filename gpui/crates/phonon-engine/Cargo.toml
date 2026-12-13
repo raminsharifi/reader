@@ -1,0 +1,22 @@
+[package]
+name = "phonon-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust embedded document, OCR, WSOLA audio, and library engine for Phonon Desktop Reader"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+lopdf = "0.34"
+quick-xml = "0.37"
+regex = "1"
+rodio = { version = "0.20", default-features = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }

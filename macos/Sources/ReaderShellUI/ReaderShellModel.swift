@@ -56,10 +56,13 @@ private final class ShellTaskRegistry: @unchecked Sendable {
 @MainActor
 @Observable
 public final class ReaderShellModel {
+    public static let cudaPromptAnsweredDefaultsKey = "phonon.cudaPromptAnswered"
+
     private enum TaskKey {
         static let fileImporter = "shell.fileImporter"
         static let exportWAV = "shell.exportWAV"
         static let workerRetry = "shell.workerRetry"
+        static let cudaCompute = "shell.cudaCompute"
     }
 
     // MARK: - Owned Session & Feature Controllers
@@ -90,11 +93,46 @@ public final class ReaderShellModel {
 
     // MARK: - Shell Presentation & Layout State
 
+    // The application owns one shell for its lifetime. Embedded windows opt out by default.
+    private var launchIntroRequested: Bool
+    var isLaunchIntroActive: Bool {
+        launchIntroRequested && session.lastIntakeError == nil && session.externalOpenAcceptedSequence == 0
+    }
+    private(set) var launchIntroStart: TimeInterval?
+
+    func beginLaunchIntro(at time: TimeInterval) {
+        guard isLaunchIntroActive, launchIntroStart == nil else { return }
+        launchIntroStart = time
+    }
+
+    func dismissLaunchIntro() {
+        if launchIntroRequested { launchIntroRequested = false }
+        evaluateAutoPresentCudaPromptIfNeeded()
+    }
+
+    func shouldShowLaunchIntro(reduceMotion: Bool) -> Bool {
+        guard isLaunchIntroActive,
+              !session.isShuttingDown, !appModel.isShutDown,
+              appModel.bootstrapState.failureError == nil,
+              appModel.document.openError == nil,
+              appModel.document.queuedOpenPath == nil, !appModel.document.isOpening,
+              !appModel.document.hasDocument, !isFileImporterPresented,
+              !isSpeechSettingsPresented,
+              !isCudaComputeSheetPresented else { return false }
+        return !reduceMotion || !appModel.isWorkerReady
+    }
+
     /// Whether the native SwiftUI `.fileImporter` modal is currently presented.
     public var isFileImporterPresented: Bool = false
 
     /// Whether the ``SpeechSettingsSheet`` modal is currently presented.
     public var isSpeechSettingsPresented: Bool = false
+
+    /// Whether the ``ReaderCudaComputeSheet`` modal ("Do you have access to a CUDA machine?") is currently presented.
+    public var isCudaComputeSheetPresented: Bool = false
+
+    /// User-editable SSH target (`user@gpu-host`, `ssh://user@host:2222`, `~/.ssh/config` alias) or `http(s)://` URL draft.
+    public var cudaAddressDraft: String = ""
 
     /// Split-view column visibility coordinating the collapsible sidebar.
     public var columnVisibility: NavigationSplitViewVisibility = .all
@@ -107,6 +145,9 @@ public final class ReaderShellModel {
     @ObservationIgnored private let tasks = ShellTaskRegistry()
     @ObservationIgnored private let exportDefaultDirectory: URL?
     @ObservationIgnored private let customFileImporterTrigger: (@MainActor @Sendable () -> Void)?
+    @ObservationIgnored private let promptsForCudaOnFirstLaunch: Bool
+    @ObservationIgnored private let userDefaults: UserDefaults
+    @ObservationIgnored private var didAutoPresentCudaPrompt: Bool = false
     @ObservationIgnored private var lastObservedDocumentID: DocumentID?
     @ObservationIgnored private var lastObservedExternalOpenSequence: UInt64 = 0
     @ObservationIgnored private var observationGeneration: UInt64 = 0
@@ -115,15 +156,23 @@ public final class ReaderShellModel {
 
     public init(
         session: ReaderAppSession,
+        showsLaunchIntro: Bool = false,
+        promptsForCudaOnFirstLaunch: Bool = false,
         savePanelPresenter: (any WAVSavePanelPresenting)? = nil,
         fileExistenceProbe: @escaping LibraryFileExistenceProbe = LibraryFileAvailabilityMonitor.defaultFileExistenceProbe,
         revealInFinder: @escaping @MainActor @Sendable (URL) -> Void = { url in
             NSWorkspace.shared.activateFileViewerSelecting([url])
         },
         exportDefaultDirectory: URL? = nil,
+        userDefaults: UserDefaults = .standard,
         onRequestFileImporter: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.session = session
+        self.launchIntroRequested = showsLaunchIntro && !session.hasStarted
+            && session.launchContext.initialDocumentURL == nil && session.lastIntakeError == nil
+            && session.externalOpenAcceptedSequence == 0
+        self.promptsForCudaOnFirstLaunch = promptsForCudaOnFirstLaunch
+        self.userDefaults = userDefaults
         self.exportDefaultDirectory = exportDefaultDirectory
         self.customFileImporterTrigger = onRequestFileImporter
 
@@ -297,7 +346,7 @@ public final class ReaderShellModel {
 
     /// Opens the native macOS EPUB/PDF file importer when opening is currently allowed.
     public func presentFileImporter() {
-        guard canOpenDocument else { return }
+        guard !isLaunchIntroActive, canOpenDocument else { return }
         if let customFileImporterTrigger {
             customFileImporterTrigger()
         } else {
@@ -334,6 +383,7 @@ public final class ReaderShellModel {
     /// Forwards external Finder / LaunchServices URLs onto ``ReaderAppSession``.
     @discardableResult
     public func handleOpenURLs(_ urls: [URL]) -> DocumentIntakeResult {
+        dismissLaunchIntro()
         let outcome = session.handleExternalOpenURLs(urls)
         syncDocumentLifecycleState()
         if outcome.isAccepted && appModel.document.hasDocument {
@@ -345,12 +395,14 @@ public final class ReaderShellModel {
     /// Handles dropped local EPUB/PDF URLs synchronously through ``ReaderAppSession``.
     @discardableResult
     public func handleDroppedURLs(_ urls: [URL]) -> Bool {
-        session.handleDroppedURLs(urls)
+        dismissLaunchIntro()
+        return session.handleDroppedURLs(urls)
     }
 
     /// Async variant of ``handleDroppedURLs(_:)`` for deterministic end-to-end tests.
     @discardableResult
     public func openDroppedURLs(_ urls: [URL]) async -> DocumentIntakeResult {
+        dismissLaunchIntro()
         let outcome = await session.openDroppedURLs(urls)
         syncDocumentLifecycleState()
         if outcome.isAccepted && appModel.document.hasDocument {
@@ -362,7 +414,8 @@ public final class ReaderShellModel {
     /// Handles SwiftUI `.onDrop(of: ReaderDocumentTypes.dropContentTypes, ...)` providers.
     @discardableResult
     public func handleDroppedItemProviders(_ providers: [NSItemProvider]) -> Bool {
-        session.handleDroppedItemProviders(providers)
+        dismissLaunchIntro()
+        return session.handleDroppedItemProviders(providers)
     }
 
     /// Dismisses the active intake validation/drop error banner.
@@ -386,6 +439,7 @@ public final class ReaderShellModel {
 
     /// Presents ``SpeechSettingsSheet`` when the speech backend is interactive.
     public func presentSpeechSettings() {
+        dismissLaunchIntro()
         guard speechCapabilities.canPresentSpeechSettings else { return }
         isSpeechSettingsPresented = true
     }
@@ -393,6 +447,171 @@ public final class ReaderShellModel {
     /// Dismisses ``SpeechSettingsSheet``.
     public func dismissSpeechSettings() {
         isSpeechSettingsPresented = false
+    }
+
+    // MARK: - CUDA SSH vs Mac Hardware Compute Acceleration
+
+    /// Whether the user has already answered or dismissed the first-launch CUDA compute prompt.
+    public var hasAnsweredCudaPrompt: Bool {
+        get { userDefaults.bool(forKey: Self.cudaPromptAnsweredDefaultsKey) }
+        set { userDefaults.set(newValue, forKey: Self.cudaPromptAnsweredDefaultsKey) }
+    }
+
+    /// Whether the compute acceleration sheet can currently be opened.
+    public var canPresentCudaComputeSheet: Bool {
+        !appModel.isShutDown && !session.isShuttingDown && appModel.isWorkerReady
+    }
+
+    /// True when the active narration target is connected to a remote CUDA machine over SSH.
+    public var isRemoteCudaSSHActive: Bool {
+        appModel.speechSettings.activeTarget.isRemoteCudaSSH
+    }
+
+    /// True when the active narration target uses either a remote CUDA SSH tunnel or a direct server URL.
+    public var isRemoteComputeActive: Bool {
+        appModel.speechSettings.activeTarget.isRemote
+    }
+
+    /// Currently active remote CUDA SSH target or HTTP/HTTPS server URL (`""` when running on Mac hardware).
+    public var activeComputeAddress: String {
+        appModel.speechSettings.activeTarget.backend
+    }
+
+    /// Regular-tier label for the header Compute pill button.
+    public var computeHeaderButtonTitle: String {
+        if isRemoteCudaSSHActive {
+            return "CUDA SSH"
+        }
+        if isRemoteComputeActive {
+            return "CUDA Server"
+        }
+        return "Compute…"
+    }
+
+    /// Compact-tier label for the header Compute pill button.
+    public var computeHeaderCompactTitle: String {
+        isRemoteComputeActive ? "CUDA" : "Compute"
+    }
+
+    /// SF Symbol representing active CUDA SSH vs direct server vs local Mac hardware.
+    public var computeHeaderSymbolName: String {
+        if isRemoteCudaSSHActive {
+            return "bolt.horizontal.fill"
+        }
+        if isRemoteComputeActive {
+            return "network"
+        }
+        return "cpu"
+    }
+
+    /// Inline validation error for ``cudaAddressDraft`` when non-empty, or `nil` when empty/valid.
+    public var cudaAddressValidationError: ReaderError? {
+        let trimmed = cudaAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            _ = try SpeechTarget.normalizeComputeBackend(trimmed)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// Whether **"Connect & Use CUDA"** is currently actionable.
+    public var canConnectRemoteCuda: Bool {
+        let trimmed = cudaAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return appModel.canConfigureSpeech && !trimmed.isEmpty && cudaAddressValidationError == nil
+    }
+
+    /// Presents ``ReaderCudaComputeSheet`` on demand from the header chrome.
+    public func presentCudaComputeSheet() {
+        dismissLaunchIntro()
+        guard canPresentCudaComputeSheet else { return }
+        if cudaAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           appModel.speechSettings.activeTarget.isRemote
+        {
+            cudaAddressDraft = appModel.speechSettings.activeTarget.backend
+        }
+        isCudaComputeSheetPresented = true
+    }
+
+    /// Dismisses ``ReaderCudaComputeSheet`` and latches the first-launch prompt as answered.
+    public func dismissCudaComputeSheet() {
+        hasAnsweredCudaPrompt = true
+        isCudaComputeSheetPresented = false
+    }
+
+    /// Connects to a remote CUDA SSH machine or direct speech server URL asynchronously.
+    public func connectRemoteCuda(address: String? = nil) {
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.connectRemoteCudaAsync(address: address)
+        }
+        tasks.set(task, forKey: TaskKey.cudaCompute)
+    }
+
+    /// Async variant of ``connectRemoteCuda(address:)`` for deterministic tests.
+    public func connectRemoteCudaAsync(address: String? = nil) async {
+        let rawAddress = (address ?? cudaAddressDraft).trimmingCharacters(in: .whitespacesAndNewlines)
+        cudaAddressDraft = rawAddress
+        guard !rawAddress.isEmpty, appModel.canConfigureSpeech else { return }
+
+        let draftRepo = appModel.speechSettings.modelRepoDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentRepo = !draftRepo.isEmpty
+            ? draftRepo
+            : (appModel.speechSettings.activeTarget.model?.repo ?? "")
+
+        await appModel.configureSpeech(backend: rawAddress, repo: currentRepo)
+
+        if appModel.speechSettings.configurationError == nil,
+           !appModel.speechSettings.isConfiguring,
+           appModel.speechSettings.activeTarget.isRemote
+        {
+            hasAnsweredCudaPrompt = true
+            cudaAddressDraft = appModel.speechSettings.activeTarget.backend
+            isCudaComputeSheetPresented = false
+        }
+    }
+
+    /// Selects local Mac hardware (`backend: ""`), tearing down any active remote CUDA SSH session and latching the prompt answered.
+    public func useMacLocalHardware() {
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.useMacLocalHardwareAsync()
+        }
+        tasks.set(task, forKey: TaskKey.cudaCompute)
+    }
+
+    /// Async variant of ``useMacLocalHardware()`` for deterministic tests.
+    public func useMacLocalHardwareAsync() async {
+        hasAnsweredCudaPrompt = true
+        let hasRemoteDraft = !appModel.speechSettings.backendURLDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+        if appModel.canConfigureSpeech && (appModel.speechSettings.activeTarget.isRemote || hasRemoteDraft) {
+            await appModel.configureSpeech(backend: "", repo: "")
+        }
+        if appModel.speechSettings.configurationError == nil {
+            isCudaComputeSheetPresented = false
+        }
+    }
+
+    /// Tears down an active remote CUDA SSH session, cleans up `/tmp/phonon-cuda-server-*` on the remote host,
+    /// and switches back to this Mac's own hardware.
+    public func disconnectAndCleanupRemoteCuda() {
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.disconnectAndCleanupRemoteCudaAsync()
+        }
+        tasks.set(task, forKey: TaskKey.cudaCompute)
+    }
+
+    /// Async variant of ``disconnectAndCleanupRemoteCuda()`` for deterministic tests.
+    public func disconnectAndCleanupRemoteCudaAsync() async {
+        guard appModel.canConfigureSpeech else { return }
+        await appModel.configureSpeech(backend: "", repo: "")
+        if appModel.speechSettings.configurationError == nil {
+            hasAnsweredCudaPrompt = true
+        }
     }
 
     /// Triggers WAV export for the current section (or reopens active background export progress).
@@ -435,6 +654,9 @@ public final class ReaderShellModel {
         if let exportTask = tasks.task(forKey: TaskKey.exportWAV) {
             await exportTask.value
         }
+        if let cudaTask = tasks.task(forKey: TaskKey.cudaCompute) {
+            await cudaTask.value
+        }
     }
 
     /// Cancels shell-owned background tasks and observation loops cleanly on teardown.
@@ -455,6 +677,7 @@ public final class ReaderShellModel {
 
         commandController.setCallbacks(
             ReaderCommandCallbacks(
+                isReaderCovered: { [weak self] in self?.isLaunchIntroActive == true },
                 onOpenDocument: { [weak self] in
                     self?.presentFileImporter()
                 },
@@ -497,6 +720,7 @@ public final class ReaderShellModel {
         }
         withObservationTracking {
             _ = appModel.document.activeDocument?.id
+            _ = appModel.isWorkerReady
             _ = appModel.isShutDown
             _ = session.externalOpenAcceptedSequence
         } onChange: { [weak self] in
@@ -534,6 +758,38 @@ public final class ReaderShellModel {
         } else if externalOpenAccepted && hasDocument {
             sidebarNavigation.focusOpenedDocument()
         }
+
+        evaluateAutoPresentCudaPromptIfNeeded()
+    }
+
+    private func evaluateAutoPresentCudaPromptIfNeeded() {
+        guard promptsForCudaOnFirstLaunch,
+              !didAutoPresentCudaPrompt,
+              !hasAnsweredCudaPrompt,
+              !isLaunchIntroActive,
+              appModel.isWorkerReady,
+              !appModel.isShutDown,
+              !session.isShuttingDown,
+              !isFileImporterPresented,
+              !isSpeechSettingsPresented
+        else {
+            return
+        }
+
+        if appModel.speechSettings.activeTarget.isRemote {
+            didAutoPresentCudaPrompt = true
+            hasAnsweredCudaPrompt = true
+            if cudaAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                cudaAddressDraft = appModel.speechSettings.activeTarget.backend
+            }
+            return
+        }
+
+        didAutoPresentCudaPrompt = true
+        if cudaAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            cudaAddressDraft = appModel.speechSettings.backendURLDraft
+        }
+        isCudaComputeSheetPresented = true
     }
 }
 

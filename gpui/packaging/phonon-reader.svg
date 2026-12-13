@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#131824"/>
+      <stop offset="100%" stop-color="#0B0E15"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9BC5FF"/>
+      <stop offset="100%" stop-color="#4A86F7"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Obsidian Squircle -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bgGrad)" stroke="#263147" stroke-width="4"/>
+
+  <!-- Stylized Open Book Pages -->
+  <path d="M46 154 C46 146, 86 142, 122 156 L122 204 C86 190, 46 194, 46 202 Z"
+        fill="#182032" stroke="#3B537E" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M210 154 C210 146, 170 142, 134 156 L134 204 C170 190, 210 194, 210 202 Z"
+        fill="#182032" stroke="#3B537E" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="125" y="152" width="6" height="54" rx="3" fill="#6CA6FF"/>
+
+  <!-- Subtle Typeset Page Lines -->
+  <line x1="62" y1="166" x2="106" y2="170" stroke="#6CA6FF" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <line x1="62" y1="178" x2="102" y2="182" stroke="#6CA6FF" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+  <line x1="194" y1="166" x2="150" y2="170" stroke="#6CA6FF" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <line x1="194" y1="178" x2="154" y2="182" stroke="#6CA6FF" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Phonon 9-Bar Sapphire Acoustic Waveform -->
+  <rect x="52"  y="96" width="10" height="28" rx="5" fill="url(#waveGrad)" opacity="0.82"/>
+  <rect x="70"  y="80" width="10" height="52" rx="5" fill="url(#waveGrad)" opacity="0.90"/>
+  <rect x="88"  y="60" width="10" height="80" rx="5" fill="url(#waveGrad)"/>
+  <rect x="106" y="72" width="10" height="62" rx="5" fill="url(#waveGrad)" opacity="0.95"/>
+  <rect x="123" y="44" width="10" height="100" rx="5" fill="#A8CEFF"/>
+  <rect x="140" y="70" width="10" height="64" rx="5" fill="url(#waveGrad)" opacity="0.95"/>
+  <rect x="158" y="58" width="10" height="82" rx="5" fill="url(#waveGrad)"/>
+  <rect x="176" y="82" width="10" height="50" rx="5" fill="url(#waveGrad)" opacity="0.90"/>
+  <rect x="194" y="98" width="10" height="26" rx="5" fill="url(#waveGrad)" opacity="0.82"/>
+</svg>

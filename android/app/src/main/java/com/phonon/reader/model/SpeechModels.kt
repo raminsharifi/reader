@@ -1,5 +1,6 @@
 package com.phonon.reader.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -23,6 +24,7 @@ enum class SpeechEngineKind {
     FASTAPI
 }
 
+@Immutable
 @Serializable
 data class SpeechModelConfig(
     val repo: String = "",
@@ -33,6 +35,7 @@ data class SpeechModelConfig(
     val managed: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class CatalogModel(
     val id: String,
@@ -40,17 +43,20 @@ data class CatalogModel(
     val installed: Boolean
 )
 
+@Immutable
 data class ServerHealth(
     val backend: String,
     val version: String,
     val uiManagement: Boolean
 )
 
+@Immutable
 data class ModelInstallProgress(
     val phase: String, // "downloading", "loading", "testing"
     val percent: Int   // -1 when indeterminate, 0..100 when downloading
 )
 
+@Immutable
 @Serializable
 data class ReaderPreferences(
     val speechBackendUrl: String = "",
@@ -65,6 +71,7 @@ data class ReaderPreferences(
     val pdfViewMode: PdfViewMode = PdfViewMode.TEXT
 )
 
+@Immutable
 @Serializable
 data class LibraryStorePayload(
     val preferences: ReaderPreferences = ReaderPreferences(),

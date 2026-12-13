@@ -3,6 +3,8 @@ import Foundation
 /// Stable accessibility identifiers for the unified macOS application shell (`ReaderShellUI`).
 public enum ShellAccessibilityID {
     public static let windowRoot = "reader.shell.window.root"
+    public static let skipLaunchIntro = "reader.shell.launch.skip"
+    public static let launchStatus = "reader.shell.launch.status"
     public static let detailColumn = "reader.shell.detail.column"
     public static let headerBar = "reader.shell.header.bar"
     public static let headerTitle = "reader.shell.header.title"
@@ -17,4 +19,16 @@ public enum ShellAccessibilityID {
     public static let workerRetryButton = "reader.shell.banners.workerError.retry"
     public static let queueInspector = "reader.shell.queue.inspector"
     public static let dropOverlay = "reader.shell.drop.overlay"
+    public static let computeHeaderButton = "reader.shell.header.compute"
+    public static let cudaSheetRoot = "reader.shell.cuda.sheet"
+    public static let cudaSheetTitle = "reader.shell.cuda.title"
+    public static let cudaAddressField = "reader.shell.cuda.addressField"
+    public static let cudaAddressValidation = "reader.shell.cuda.addressValidation"
+    public static let cudaConnectButton = "reader.shell.cuda.connectButton"
+    public static let cudaDisconnectButton = "reader.shell.cuda.disconnectButton"
+    public static let cudaUseMacHardwareButton = "reader.shell.cuda.useMacHardwareButton"
+    public static let cudaDoneButton = "reader.shell.cuda.doneButton"
+    public static let cudaProgressCard = "reader.shell.cuda.progressCard"
+    public static let cudaErrorBanner = "reader.shell.cuda.errorBanner"
+    public static let cudaActiveStatusCard = "reader.shell.cuda.activeStatusCard"
 }

@@ -412,7 +412,7 @@ public struct DocumentSearchView: View {
             return .ignored
         }
         focusedHit = ScopedSearchHitFocus(documentID: documentID, hitID: nextID)
-        if let animation = style.accessibility.transitionAnimation {
+        if let animation = $style.scroll {
             withAnimation(animation) {
                 proxy.scrollTo(nextID, anchor: .center)
             }

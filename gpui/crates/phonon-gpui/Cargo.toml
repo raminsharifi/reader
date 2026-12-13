@@ -1,0 +1,36 @@
+[package]
+name = "phonon-gpui"
+version = "0.1.0"
+edition = "2024"
+description = "Phonon Document Reader — GPU-accelerated all-in-one EPUB & PDF desktop reader powered by GPUI"
+license = "Apache-2.0"
+
+[lib]
+name = "phonon_gpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "phonon-reader"
+path = "src/main.rs"
+
+[[bin]]
+name = "phonon-engine-worker"
+path = "src/bin/phonon_engine_worker.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "runtime_shaders"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+phonon-cuda-ssh = { path = "../phonon-cuda-ssh" }
+phonon-engine = { path = "../phonon-engine" }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = "1"
+tempfile = "3"
+unicode-segmentation = "1.12"
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }

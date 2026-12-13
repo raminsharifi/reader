@@ -36,3 +36,8 @@ android/.idea/
 *.apk
 *.aab
 
+# GPUI Rust Workspace
+/gpui/target/
+/gpui/dist/
+
+

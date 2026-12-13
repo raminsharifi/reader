@@ -109,15 +109,15 @@ class DocumentLoader(private val context: Context) {
         LoadedDocument(parsePlainText(trimmed, uriString, effectiveTitle), file)
     }
 
-    fun deleteCachedCopy(uriString: String) {
+    suspend fun deleteCachedCopy(uriString: String): Unit = withContext(Dispatchers.IO) {
         if (uriString.startsWith("text://")) {
-            File(docsCacheDir, "${uriString.removePrefix("text://")}.txt").delete()
-            return
+            runCatching { File(docsCacheDir, "${uriString.removePrefix("text://")}.txt").delete() }
+            return@withContext
         }
         val cacheKey = sha256Short(uriString)
-        File(docsCacheDir, "$cacheKey.epub").delete()
-        File(docsCacheDir, "$cacheKey.pdf").delete()
-        File(docsCacheDir, "$cacheKey.txt").delete()
+        runCatching { File(docsCacheDir, "$cacheKey.epub").delete() }
+        runCatching { File(docsCacheDir, "$cacheKey.pdf").delete() }
+        runCatching { File(docsCacheDir, "$cacheKey.txt").delete() }
     }
 
     private fun parsePlainText(rawText: String, uriString: String, title: String): ParsedDocument {

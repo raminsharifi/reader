@@ -24,6 +24,13 @@ import numpy as np
 
 from app.config import Settings, get_settings
 
+try:
+    from app import _wsola_accel as _wsola_accel_mod
+except ImportError:  # pragma: no cover - optional native C99 / Accelerate extension
+    _wsola_accel: Any = None
+else:
+    _wsola_accel = _wsola_accel_mod
+
 SAMPLE_RATE = 24000
 CHANNELS = 1
 SAMPLE_WIDTH_BYTES = 2  # 16-bit PCM
@@ -467,16 +474,23 @@ def _coerce_float32_chunk(chunk: Any) -> np.ndarray:
     return arr.reshape(-1)
 
 
-def adjust_speed_wsola(
+@functools.lru_cache(maxsize=8)
+def _wsola_hann_window(frame_len: int) -> np.ndarray:
+    """Return a cached, read-only float32 Hann window of length `frame_len`."""
+    window = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(frame_len) / frame_len)).astype(
+        np.float32
+    )
+    window.flags.writeable = False
+    return window
+
+
+def _adjust_speed_wsola_numpy(
     audio: np.ndarray,
     *,
     speed: float,
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
-    """Adjust speech speed while preserving pitch via Hann-windowed WSOLA.
-
-    Falls back to clean linear interpolation for very short audio clips.
-    """
+    """Pure-NumPy Hann-windowed WSOLA reference and fallback implementation."""
     if speed <= 0 or abs(speed - 1.0) <= 1e-3 or audio.size == 0:
         return audio
 
@@ -491,9 +505,7 @@ def adjust_speed_wsola(
         new_idx = np.linspace(0.0, audio_f32.size - 1, num=target_len, dtype=np.float64)
         return np.interp(new_idx, old_idx, audio_f32).astype(np.float32)
 
-    window = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(frame_len) / frame_len)).astype(
-        np.float32
-    )
+    window = _wsola_hann_window(frame_len)
 
     target_len = max(frame_len, int(round(audio_f32.size / speed)))
     out = np.zeros(target_len + frame_len, dtype=np.float32)
@@ -542,7 +554,11 @@ def adjust_speed_wsola(
 
     max_start = audio_f32.size - frame_len
     hop_idx = 0
-    while out_pos < target_len and int(round(ana_pos_f)) <= max_start:
+    while (
+        out_pos < target_len
+        and 0.0 <= ana_pos_f <= max_start + 1.0
+        and int(round(ana_pos_f)) <= max_start
+    ):
         expected = int(round(ana_pos_f))
         low = max(0, expected - search_radius)
         high = min(max_start, expected + search_radius)
@@ -589,6 +605,44 @@ def adjust_speed_wsola(
     final_len = min(target_len, out_pos + frame_len - syn_hop)
     result = out[:final_len] / np.maximum(weights[:final_len], 1e-6)
     return np.clip(result, -1.0, 1.0).astype(np.float32)
+
+
+def adjust_speed_wsola(
+    audio: np.ndarray,
+    *,
+    speed: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Adjust speech speed while preserving pitch via Hann-windowed WSOLA.
+
+    Uses the GIL-released C99 / Apple Accelerate kernel when available for
+    `audio_f32.size >= frame_len * 2`, falling back gracefully to pure NumPy.
+    """
+    if speed <= 0 or abs(speed - 1.0) <= 1e-3 or audio.size == 0:
+        return audio
+
+    frame_len = max(256, int(sample_rate * 0.04))  # 40 ms
+    audio_f32 = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
+    accel = _wsola_accel
+    if accel is not None and audio_f32.size >= frame_len * 2:
+        syn_hop = frame_len // 4  # 10 ms (75% overlap)
+        search_radius = max(32, frame_len // 8)  # 5 ms
+        window = _wsola_hann_window(frame_len)
+        speed_f = float(speed)
+        target_len = max(frame_len, int(round(audio_f32.size / speed_f)))
+        out_result = np.empty(target_len, dtype=np.float32)
+        final_len = accel.wsola_stretch(
+            audio_f32,
+            window,
+            speed_f,
+            target_len,
+            syn_hop,
+            search_radius,
+            out_result,
+        )
+        return out_result[:final_len]
+
+    return _adjust_speed_wsola_numpy(audio_f32, speed=speed, sample_rate=sample_rate)
 
 
 def encode_pcm_to_wav(audio: np.ndarray, *, sample_rate: int = SAMPLE_RATE) -> bytes:

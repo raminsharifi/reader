@@ -49,8 +49,11 @@ public enum SpeechPrivacyRoute: Hashable, Sendable {
         }
 
         do {
-            let normalized = try SpeechTarget.normalizeBackendURL(trimmedBackend)
-            let isLoopback = isLoopbackServerURL(normalized)
+            let normalized = try SpeechTarget.normalizeComputeBackend(trimmedBackend)
+            let lower = normalized.lowercased()
+            let isLoopback = (lower.hasPrefix("http://") || lower.hasPrefix("https://"))
+                ? isLoopbackServerURL(normalized)
+                : false
             return .configuredServer(
                 normalizedURL: normalized,
                 modelRepo: nonEmptyRepo,
@@ -328,7 +331,7 @@ public struct SpeechDraftValidation: Hashable, Sendable {
         let normalizedBackend: String?
         let backendError: ReaderError?
         do {
-            normalizedBackend = try SpeechTarget.normalizeBackendURL(trimmedBackend)
+            normalizedBackend = try SpeechTarget.normalizeComputeBackend(trimmedBackend)
             backendError = nil
         } catch {
             normalizedBackend = nil

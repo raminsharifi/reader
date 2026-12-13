@@ -87,6 +87,7 @@ public struct PlaybackTransportBar: View {
             accessibilityLabelText: label,
             accessibilityValueText: value
         )
+        .resetProgressMotion(for: state)
     }
 
     // MARK: - Responsive Layouts
@@ -373,22 +374,20 @@ public struct PlaybackTransportBar: View {
     private func playPauseButton(isCompact: Bool) -> some View {
         Button(action: actions.onPlayPause) {
             HStack(spacing: 6) {
-                if state.isBuffering {
-                    if style.accessibility.reduceMotion {
-                        Image(systemName: "pause.circle.fill")
-                            .accessibilityHidden(true)
-                    } else {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(style.palette.accentForeground.color)
-                            .accessibilityHidden(true)
-                    }
-                } else {
-                    Image(systemName: state.playPauseSymbolName)
-                        .accessibilityHidden(true)
-                }
+                PlaybackActionIcon(
+                    state: state.playbackState,
+                    size: (16 * min(style.typography.dynamicTypeScale, 1.4)).rounded(),
+                    reduceMotion: style.accessibility.reduceMotion
+                )
 
-                Text(state.playPauseTitle)
+                // Reserve the longer title's width even when the action is Play.
+                Text(verbatim: "Pause")
+                    .hidden()
+                    .overlay(alignment: .leading) {
+                        Text(state.playPauseTitle)
+                            .contentTransition(style.accessibility.reduceMotion ? .identity : .opacity)
+                            .animation(style.accessibility.transitionAnimation, value: state.playPauseTitle)
+                    }
                     .lineLimit(1)
             }
         }
@@ -408,9 +407,7 @@ public struct PlaybackTransportBar: View {
 
         return VStack(alignment: alignment, spacing: 2) {
             HStack(spacing: 6) {
-                if state.availability.isLoading || state.isBuffering {
-                    bufferingBadge
-                }
+                statusWave
 
                 if state.selection.isPresent {
                     ActiveSelectionIndicator(selection: state.selection)
@@ -431,6 +428,11 @@ public struct PlaybackTransportBar: View {
                 Text(positionSummary)
                     .font(style.typography.uiBadgeFont)
                     .monospacedDigit()
+                    .playbackNumber(
+                        Double(state.selection.clampedCurrentIndex ?? state.currentChunkIndex),
+                        reduceMotion: style.accessibility.reduceMotion
+                    )
+                    .resetProgressMotion(for: state)
                     .foregroundStyle(palette.textMuted.color.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -443,20 +445,19 @@ public struct PlaybackTransportBar: View {
     }
 
     @ViewBuilder
-    private var bufferingBadge: some View {
-        Group {
-            if style.accessibility.reduceMotion {
-                Image(systemName: "ellipsis.circle")
-                    .font(style.typography.uiBadgeFont)
-                    .foregroundStyle(style.palette.accent.color)
-            } else {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(style.palette.accent.color)
-            }
+    private var statusWave: some View {
+        let wave = PlaybackWave(state: state)
+        let indicator = PlaybackWaveView(wave: wave, reduceMotion: style.accessibility.reduceMotion)
+            .foregroundStyle(wave == .resting ? style.palette.textMuted.color : style.palette.accent.color)
+
+        if wave == .waiting {
+            indicator
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(state.availability.isLoading ? "Loading" : "Generating narration")
+                .accessibilityIdentifier(ControlsAccessibilityID.bufferingIndicator)
+        } else if state.availability.isReady {
+            indicator.accessibilityHidden(true)
         }
-        .accessibilityLabel(state.isBuffering ? "Generating narration" : "Loading")
-        .accessibilityIdentifier(ControlsAccessibilityID.bufferingIndicator)
     }
 
     private var formattedPositionSummary: String? {

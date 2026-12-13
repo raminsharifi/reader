@@ -9,8 +9,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -45,22 +47,24 @@ class AudioPrefetcher(
         }
     }
 
-    suspend fun getOrSynthesize(key: SynthesisKey): File {
+    suspend fun getOrSynthesize(key: SynthesisKey): File = withContext(Dispatchers.IO) {
         val id = key.cacheId()
         val cached = File(cacheDir, "$id.wav")
-        if (cached.exists() && cached.length() >= 44) {
-            cached.setLastModified(System.currentTimeMillis())
-            return cached
+        if (cached.exists() && cached.length() >= 44L) {
+            runCatching { cached.setLastModified(System.currentTimeMillis()) }
+            return@withContext cached
         }
         val deferred = getOrStartJob(id, key, cached)
-        return deferred.await()
+        deferred.await()
     }
 
     fun prefetch(key: SynthesisKey) {
-        val id = key.cacheId()
-        val cached = File(cacheDir, "$id.wav")
-        if (cached.exists() && cached.length() >= 44) return
-        getOrStartJob(id, key, cached)
+        scope.launch {
+            val id = key.cacheId()
+            val cached = File(cacheDir, "$id.wav")
+            if (cached.exists() && cached.length() >= 44L) return@launch
+            getOrStartJob(id, key, cached)
+        }
     }
 
     @Synchronized
@@ -74,7 +78,9 @@ class AudioPrefetcher(
 
     fun clearDiskCache() {
         cancelInflight()
-        cacheDir.listFiles()?.forEach { it.delete() }
+        scope.launch {
+            cacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
     }
 
     @Synchronized

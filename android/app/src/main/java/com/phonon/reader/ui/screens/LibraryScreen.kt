@@ -1,69 +1,114 @@
 package com.phonon.reader.ui.screens
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.font.FontFamily
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.sin
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.phonon.reader.model.DocumentFormat
 import com.phonon.reader.model.LibraryEntry
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
+import com.phonon.reader.ui.motion.Book3DCard
+import com.phonon.reader.ui.motion.CoverVisualAsset
+import com.phonon.reader.ui.motion.Spatial3DMath
+import com.phonon.reader.ui.motion.SpatialParallaxState
+import com.phonon.reader.ui.motion.rememberCoverVisualAsset
+import com.phonon.reader.ui.motion.rememberSpatialParallaxState
+import com.phonon.reader.ui.motion.tactile3DPress
+import com.phonon.reader.ui.shaders.AcousticOrbMode
+import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderTimeSource
+import com.phonon.reader.ui.shaders.SpeechProsodyEnvelope
+import com.phonon.reader.ui.shaders.acousticNebulaBackdrop
+import com.phonon.reader.ui.shaders.harmonicAcousticOrb
+import com.phonon.reader.ui.shaders.opticalGlassBevel
+import com.phonon.reader.ui.shaders.rememberPhononShaderClock
+import com.phonon.reader.ui.shaders.rememberSpeechProsodyEnvelope
 import com.phonon.reader.ui.theme.LocalReaderPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun LibraryScreen(
@@ -78,235 +123,1484 @@ fun LibraryScreen(
     onOpenServerSettings: () -> Unit,
     onOpenEntry: (LibraryEntry) -> Unit,
     onDeleteEntry: (LibraryEntry) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    shaderClock: ShaderTimeSource? = null,
+    parallaxState: SpatialParallaxState? = null,
+    isSpeaking: Boolean = false,
+    prosodyEnvelope: SpeechProsodyEnvelope? = null,
+    onVisualActivityChanged: (Boolean) -> Unit = {}
 ) {
     val palette = LocalReaderPalette.current
-    val serverConfigured = preferences.speechBackendUrl.isNotBlank()
-
+    val motionScale = LocalSystemMotionScale.current
+    val reducedMotion = motionScale == 0f
+    val haptic = LocalHapticFeedback.current
+    val vaultListState = rememberLazyListState()
+    val coverFlowListState = rememberLazyListState()
+    val coverFlowSnapFling = rememberSnapFlingBehavior(lazyListState = coverFlowListState)
     var removal by remember { mutableStateOf<LibraryEntry?>(null) }
+    var isHeroOrbiting by remember { mutableStateOf(false) }
+
+    // Bounded initial entrance wake (2.5s) + 1.2s post-interaction settle wake -> 0 fps at rest!
+    var isEntranceAwake by remember { mutableStateOf(!reducedMotion) }
+    LaunchedEffect(reducedMotion) {
+        if (!reducedMotion) {
+            isEntranceAwake = true
+            delay(2500L)
+            isEntranceAwake = false
+        } else {
+            isEntranceAwake = false
+        }
+    }
+
+    val isActivelyInteracting = vaultListState.isScrollInProgress ||
+        coverFlowListState.isScrollInProgress ||
+        isHeroOrbiting
+    var isInteractionSettleAwake by remember { mutableStateOf(false) }
+    var wasInteracting by remember { mutableStateOf(false) }
+    LaunchedEffect(isActivelyInteracting, reducedMotion) {
+        if (reducedMotion) {
+            wasInteracting = false
+            isInteractionSettleAwake = false
+        } else if (isActivelyInteracting) {
+            wasInteracting = true
+            isInteractionSettleAwake = true
+        } else if (wasInteracting) {
+            wasInteracting = false
+            isInteractionSettleAwake = true
+            delay(1200L)
+            isInteractionSettleAwake = false
+        }
+    }
+
+    var isModalSettleAwake by remember { mutableStateOf(false) }
+    LaunchedEffect(removal != null, reducedMotion) {
+        if (!reducedMotion && removal != null) {
+            isModalSettleAwake = true
+            delay(1200L)
+            isModalSettleAwake = false
+        } else {
+            isModalSettleAwake = false
+        }
+    }
+
+    val libraryClockActive = !reducedMotion && (
+        isEntranceAwake ||
+            isActivelyInteracting ||
+            isInteractionSettleAwake ||
+            isModalSettleAwake ||
+            isLoadingDocument ||
+            isSpeaking
+        )
+    val latestOnVisualActivity by rememberUpdatedState(onVisualActivityChanged)
+    LaunchedEffect(libraryClockActive) {
+        latestOnVisualActivity(libraryClockActive)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnVisualActivity(false) }
+    }
+
+    val clock = shaderClock ?: rememberPhononShaderClock(active = libraryClockActive)
+    val parallax = parallaxState ?: rememberSpatialParallaxState(enabled = !reducedMotion)
+    val prosody = prosodyEnvelope ?: rememberSpeechProsodyEnvelope(
+        shaderClock = clock,
+        isSpeaking = isSpeaking,
+        speed = preferences.speed,
+        reducedMotion = reducedMotion
+    )
+
+    val serverConfigured = preferences.speechBackendUrl.isNotBlank()
+    val homelabConnected = serverConfigured && serverState.vpnActive
+
     removal?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { removal = null },
-            title = { Text("Remove from library?") },
-            text = { Text("This deletes the app’s copy of “${entry.title}”, its saved position and bookmarks.") },
-            confirmButton = {
-                TextButton(onClick = { removal = null; onDeleteEntry(entry) }) {
-                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                }
+        Spatial3DConfirmRemovalModal(
+            entry = entry,
+            coverFile = coverFileProvider(entry),
+            shaderClock = clock,
+            parallaxState = parallax,
+            reducedMotion = reducedMotion,
+            onConfirmRemove = {
+                removal = null
+                onDeleteEntry(entry)
             },
-            dismissButton = { TextButton(onClick = { removal = null }) { Text("Cancel") } }
+            onDismiss = { removal = null }
         )
     }
 
-    Box(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding(),
+    // Magnetic center-crossing detent haptics without per-frame recompositions or Iterator allocations!
+    LaunchedEffect(coverFlowListState) {
+        var lastCenteredIndex = -1
+        snapshotFlow {
+            val info = coverFlowListState.layoutInfo
+            val visible = info.visibleItemsInfo
+            if (visible.isEmpty()) {
+                -1 to false
+            } else {
+                val center = (info.viewportStartOffset + info.viewportEndOffset) * 0.5f
+                var closestIdx = -1
+                var minDist = Float.MAX_VALUE
+                for (i in 0 until visible.size) {
+                    val item = visible[i]
+                    val dist = abs((item.offset + item.size * 0.5f) - center)
+                    if (dist < minDist) {
+                        minDist = dist
+                        closestIdx = item.index
+                    }
+                }
+                closestIdx to coverFlowListState.isScrollInProgress
+            }
+        }
+            .distinctUntilChanged()
+            .collect { (idx, isScrolling) ->
+                if (idx >= 0 && lastCenteredIndex >= 0 && idx != lastCenteredIndex && isScrolling) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                if (idx >= 0) {
+                    lastCenteredIndex = idx
+                }
+            }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .acousticNebulaBackdrop(
+                palette = palette,
+                timeProvider = clock::timeSeconds,
+                speakingEnergyProvider = prosody::energy,
+                tiltXProvider = parallax::tiltX,
+                tiltYProvider = parallax::tiltY
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            state = vaultListState,
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.GraphicEq, null, tint = palette.accent)
-                            Text(" PHONON", color = palette.accent, fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        }
-                        Text("Library", fontFamily = FontFamily.Serif, fontSize = 38.sp,
-                            color = palette.text)
-                    }
-                    IconButton(onClick = onOpenServerSettings,
-                        modifier = Modifier.background(palette.surfaceAlt, CircleShape)) {
-                        Icon(Icons.Rounded.Settings, "Server settings", tint = palette.text)
+            // 1. Floating Glassmorphic Top Studio Bar with Optical Glass Fresnel Rim
+            item(key = "studio-top-bar", contentType = "studio_header") {
+                FloatingGlassStudioBar(
+                    preferences = preferences,
+                    homelabConnected = homelabConnected,
+                    serverConfigured = serverConfigured,
+                    vpnActive = serverState.vpnActive,
+                    shaderClock = clock,
+                    parallaxState = parallax,
+                    reducedMotion = reducedMotion,
+                    onOpenFilePicker = onOpenFilePicker,
+                    onOpenQuickRead = onOpenQuickRead,
+                    onOpenServerSettings = onOpenServerSettings
+                )
+            }
+
+            // Optional Banner / Error Strip
+            if (!bannerMessage.isNullOrBlank()) {
+                item(key = "library-banner", contentType = "banner") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.badgeWarnBg)
+                            .border(1.dp, palette.badgeWarnFg.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                            .tactile3DPress(onClick = onDismissBanner)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = bannerMessage,
+                            color = palette.badgeWarnFg,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
                     }
                 }
             }
-            item {
+
+            // 2. 3D Levitating Hero Resume Stage over Foreshortened Glass Turntable Plinth
+            item(key = "hero-resume-stage", contentType = "hero_stage") {
                 val featured = recentEntries.firstOrNull()
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                        .background(Brush.linearGradient(listOf(palette.highlightBg, palette.surface)))
-                        .clickable {
-                            if (featured == null) onOpenFilePicker() else onOpenEntry(featured)
-                        }.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (featured == null) "GET STARTED" else "CONTINUE READING",
-                            modifier = Modifier.weight(1f), letterSpacing = 1.4.sp,
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.highlightFg)
-                        Canvas(Modifier.size(88.dp, 34.dp)) {
-                            val step = size.width / 23
-                            repeat(23) { i ->
-                                val h = size.height * (0.06f + 0.39f * kotlin.math.abs(
-                                    sin(i * 0.48f) * sin(i * 0.21f)))
-                                val x = (i + 0.5f) * step
-                                drawLine(palette.highlightFg, Offset(x, center.y - h),
-                                    Offset(x, center.y + h), step * 0.55f, StrokeCap.Round)
+                HeroLevitatingResumeStage(
+                    featured = featured,
+                    coverFile = featured?.let(coverFileProvider),
+                    shaderClock = clock,
+                    parallaxState = parallax,
+                    reducedMotion = reducedMotion,
+                    onOrbitActiveChange = { isHeroOrbiting = it },
+                    onResumeOrStart = {
+                        if (featured != null) onOpenEntry(featured) else onOpenFilePicker()
+                    }
+                )
+            }
+
+            // 3. Empty-Library 3D Spatial Capabilities Triptych OR Magnetic Cover-Flow + Reading Vault
+            if (recentEntries.isEmpty()) {
+                item(key = "empty-capabilities-triptych", contentType = "capabilities_triptych") {
+                    SpatialCapabilities3DTriptych(
+                        shaderClock = clock,
+                        parallaxState = parallax,
+                        reducedMotion = reducedMotion,
+                        onOpenFilePicker = onOpenFilePicker,
+                        onOpenQuickRead = onOpenQuickRead,
+                        onOpenServerSettings = onOpenServerSettings
+                    )
+                }
+            } else {
+                item(key = "coverflow-header", contentType = "section_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Spatial Shelf",
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text
+                            )
+                            Text(
+                                text = "Magnetic 3D cover-flow · ${recentEntries.size} ${if (recentEntries.size == 1) "edition" else "editions"}",
+                                fontSize = 12.sp,
+                                color = palette.textMuted
+                            )
+                        }
+                    }
+                }
+
+                item(key = "coverflow-carousel", contentType = "coverflow_row") {
+                    val featuredCoverAsset = rememberCoverVisualAsset(
+                        recentEntries.firstOrNull()?.let(coverFileProvider),
+                        palette.playbackAccent
+                    )
+                    val reflectionTint = featuredCoverAsset?.dominantColor ?: palette.playbackAccent
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            // Perspective-Foreshortened Frosted Glass Bookshelf Ledge (ZERO allocations in onDrawBehind!)
+                            .drawWithCache {
+                                val w = size.width
+                                val h = size.height
+                                val ledgeTopY = (h - 54.dp.toPx()).coerceAtLeast(h * 0.68f)
+                                val ledgeFrontTopY = h - 13.dp.toPx()
+                                val ledgeFrontBotY = h - 4.dp.toPx()
+                                val backInset = 24.dp.toPx()
+                                val frontInset = 4.dp.toPx()
+
+                                val deckPath = Path().apply {
+                                    moveTo(backInset, ledgeTopY)
+                                    lineTo(w - backInset, ledgeTopY)
+                                    lineTo(w - frontInset, ledgeFrontTopY)
+                                    lineTo(frontInset, ledgeFrontTopY)
+                                    close()
+                                }
+                                val deckPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    shader = LinearGradient(
+                                        0f,
+                                        ledgeTopY,
+                                        0f,
+                                        ledgeFrontTopY,
+                                        intArrayOf(
+                                            palette.glassSurface.copy(alpha = if (palette.isDark) 0.24f else 0.44f).toArgb(),
+                                            palette.glassSurface.copy(alpha = if (palette.isDark) 0.58f else 0.78f).toArgb()
+                                        ),
+                                        null,
+                                        Shader.TileMode.CLAMP
+                                    )
+                                }
+                                val reflectionMatrix = Matrix()
+                                val reflectionGrad = RadialGradient(
+                                    0f,
+                                    0f,
+                                    w * 0.42f,
+                                    intArrayOf(
+                                        reflectionTint.copy(alpha = if (palette.isDark) 0.34f else 0.22f).toArgb(),
+                                        palette.auroraSecondary.copy(alpha = if (palette.isDark) 0.18f else 0.12f).toArgb(),
+                                        Color.Transparent.toArgb()
+                                    ),
+                                    floatArrayOf(0f, 0.55f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                                val reflectionPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    shader = reflectionGrad
+                                }
+                                val frontEdgeRect = RectF(frontInset, ledgeFrontTopY, w - frontInset, ledgeFrontBotY)
+                                val frontEdgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    shader = LinearGradient(
+                                        frontInset,
+                                        ledgeFrontTopY,
+                                        w - frontInset,
+                                        ledgeFrontBotY,
+                                        intArrayOf(
+                                            palette.surfaceAlt.copy(alpha = 0.92f).toArgb(),
+                                            reflectionTint.copy(alpha = 0.36f).toArgb(),
+                                            palette.surface.copy(alpha = 0.94f).toArgb()
+                                        ),
+                                        floatArrayOf(0f, 0.5f, 1f),
+                                        Shader.TileMode.CLAMP
+                                    )
+                                }
+                                val fresnelCrestPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = Color.White.copy(alpha = if (palette.isDark) 0.45f else 0.72f).toArgb()
+                                    strokeWidth = 1.3.dp.toPx()
+                                }
+                                val underShadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    shader = LinearGradient(
+                                        0f,
+                                        ledgeFrontBotY,
+                                        0f,
+                                        h,
+                                        intArrayOf(
+                                            Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.14f).toArgb(),
+                                            Color.Transparent.toArgb()
+                                        ),
+                                        null,
+                                        Shader.TileMode.CLAMP
+                                    )
+                                }
+
+                                onDrawBehind {
+                                    val native = drawContext.canvas.nativeCanvas
+                                    val tx = parallax.tiltX()
+                                    // Under-ledge grounding shadow
+                                    native.drawRect(frontInset + 8.dp.toPx(), ledgeFrontBotY, w - frontInset - 8.dp.toPx(), h, underShadowPaint)
+
+                                    // Perspective trapezoidal frosted glass deck
+                                    native.drawPath(deckPath, deckPaint)
+
+                                    // Chromatic downward reflections across the glass shelf deck
+                                    val save = native.save()
+                                    native.clipPath(deckPath)
+                                    reflectionMatrix.reset()
+                                    reflectionMatrix.setScale(1.1f, 0.36f)
+                                    reflectionMatrix.postTranslate(w * 0.5f - tx * 18.dp.toPx(), (ledgeTopY + ledgeFrontTopY) * 0.52f)
+                                    reflectionGrad.setLocalMatrix(reflectionMatrix)
+                                    native.drawRect(0f, ledgeTopY, w, ledgeFrontTopY, reflectionPaint)
+                                    native.restoreToCount(save)
+
+                                    // Machined front glass bevel lip + Fresnel crest line
+                                    val r = 4.5.dp.toPx()
+                                    native.drawRoundRect(frontEdgeRect, r, r, frontEdgePaint)
+                                    native.drawLine(
+                                        frontInset + r,
+                                        ledgeFrontTopY + 0.6.dp.toPx(),
+                                        w - frontInset - r,
+                                        ledgeFrontTopY + 0.6.dp.toPx(),
+                                        fresnelCrestPaint
+                                    )
+                                }
+                            }
+                    ) {
+                        LazyRow(
+                            state = coverFlowListState,
+                            flingBehavior = coverFlowSnapFling,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp)
+                        ) {
+                            itemsIndexed(
+                                items = recentEntries,
+                                key = { _, entry -> "cf_${entry.uriString}" },
+                                contentType = { _, _ -> "coverflow_book_3d" }
+                            ) { _, entry ->
+                                val itemKey = "cf_${entry.uriString}"
+                                CoverFlow3DShelfItem(
+                                    itemKey = itemKey,
+                                    entry = entry,
+                                    coverFile = coverFileProvider(entry),
+                                    listState = coverFlowListState,
+                                    shaderClock = clock,
+                                    parallaxState = parallax,
+                                    reducedMotion = reducedMotion,
+                                    onClick = { onOpenEntry(entry) }
+                                )
                             }
                         }
                     }
-                    if (featured == null) {
-                        Text("What would you like to hear?", fontSize = 28.sp, lineHeight = 34.sp,
-                            fontFamily = FontFamily.Serif, color = palette.text)
-                        Text("Open a book, paste text, or share an article to Phonon.",
-                            fontSize = 15.sp, lineHeight = 22.sp, color = palette.text)
-                    } else {
-                        LibraryItemCard(featured, coverFileProvider(featured),
-                            { onOpenEntry(featured) }, { removal = featured }, featured = true)
-                    }
                 }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ActionTile("Open file", "EPUB or PDF", Icons.Rounded.FolderOpen,
-                        palette.accent, onOpenFilePicker, Modifier.weight(1f), primary = true)
-                    ActionTile("Quick read", "Paste text", Icons.AutoMirrored.Rounded.Notes,
-                        palette.accent, onOpenQuickRead, Modifier.weight(1f))
+
+                // 4. Spatial Vault Cards (scroll-reactive 3D vertical perspective list with miniature 3D hardcovers)
+                item(key = "vault-header", contentType = "section_header") {
+                    Text(
+                        text = "Reading Vault",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
                 }
-            }
-            item {
-                val warning = !serverConfigured || !serverState.vpnActive
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(if (warning) palette.badgeWarnBg else palette.badgeOkBg)
-                    .clickable(onClick = onOpenServerSettings).heightIn(min = 48.dp).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val ink = if (warning) palette.badgeWarnFg else palette.badgeOkFg
-                    Box(Modifier.size(8.dp).background(ink, CircleShape))
-                    Text(when {
-                        !serverConfigured -> "Set up Tailscale for narration"
-                        !serverState.vpnActive -> "Check your Tailscale connection"
-                        else -> preferences.speechModel.repo.ifBlank { "Speech server configured" }
-                    }, Modifier.weight(1f), color = ink, fontSize = 13.sp)
-                    Text("Edit", color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            if (!bannerMessage.isNullOrBlank()) item {
-                Text(bannerMessage, Modifier.fillMaxWidth().background(palette.badgeWarnBg,
-                    RoundedCornerShape(12.dp)).clickable(onClick = onDismissBanner).padding(14.dp),
-                    color = palette.badgeWarnFg)
-            }
-            if (recentEntries.size > 1) {
-                item { Text("Recently opened", fontSize = 21.sp, color = palette.text,
-                    fontFamily = FontFamily.Serif) }
-                items(recentEntries.drop(1), key = { it.uriString }) { entry ->
-                    LibraryItemCard(entry, coverFileProvider(entry), { onOpenEntry(entry) }, { removal = entry })
+
+                itemsIndexed(
+                    items = recentEntries,
+                    key = { _, entry -> entry.uriString },
+                    contentType = { _, _ -> "library_vault_card" }
+                ) { _, entry ->
+                    SpatialVaultBookCard(
+                        itemKey = entry.uriString,
+                        entry = entry,
+                        coverFile = coverFileProvider(entry),
+                        listState = vaultListState,
+                        reducedMotion = reducedMotion,
+                        onClick = { onOpenEntry(entry) },
+                        onDelete = { removal = entry }
+                    )
                 }
             }
         }
+
         if (isLoadingDocument) {
-            androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
-                Row(Modifier.background(palette.surface, RoundedCornerShape(20.dp)).padding(24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CircularProgressIndicator(Modifier.size(24.dp))
-                    Text("Opening document…", color = palette.text)
-                }
-            }
+            Spatial3DUnfoldingLoadingModal(
+                shaderClock = clock,
+                parallaxState = parallax,
+                reducedMotion = reducedMotion
+            )
         }
     }
 }
 
 @Composable
-private fun ActionTile(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentTint: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false
+private fun FloatingGlassStudioBar(
+    preferences: ReaderPreferences,
+    homelabConnected: Boolean,
+    serverConfigured: Boolean,
+    vpnActive: Boolean,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onOpenFilePicker: () -> Unit,
+    onOpenQuickRead: () -> Unit,
+    onOpenServerSettings: () -> Unit
 ) {
     val palette = LocalReaderPalette.current
+    val shape = RoundedCornerShape(26.dp)
+
     Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    cameraDistance = 16f * density
+                    rotationX = -parallaxState.tiltY() * 2.5f
+                    rotationY = parallaxState.tiltX() * 2.5f
+                }
+            }
+            .clip(shape)
+            .background(palette.glassSurface)
+            .border(1.dp, palette.glassBorder, shape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 26.dp,
+                timeProvider = shaderClock::timeSeconds,
+                tiltXProvider = parallaxState::tiltX,
+                tiltYProvider = parallaxState::tiltY
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "PHONON · SPATIAL STUDIO",
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp
+                    )
+                }
+                Text(
+                    text = "Library",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text
+                )
+            }
+
+            // Live Tailscale Homelab 3D Status Beacon Orb
+            val beaconPrimary = if (homelabConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
+            val beaconSecondary = if (homelabConnected) Color(0xFF38BDF8) else Color(0xFFFDE68A)
+            val statusLabel = when {
+                !serverConfigured -> "Setup TTS"
+                !vpnActive -> "VPN Idle"
+                else -> preferences.speechModel.repo.substringAfterLast('/').ifBlank { "Homelab Live" }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt.copy(alpha = 0.85f))
+                    .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
+                    .tactile3DPress(onClick = onOpenServerSettings)
+                    .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .harmonicAcousticOrb(
+                            primaryColor = beaconPrimary,
+                            secondaryColor = beaconSecondary,
+                            timeProvider = shaderClock::timeSeconds,
+                            speakingEnergyProvider = { if (homelabConnected) 0.72f else 0.25f },
+                            modeProvider = {
+                                if (homelabConnected) AcousticOrbMode.SPEAKING else AcousticOrbMode.PAUSED
+                            }
+                        )
+                )
+                Text(
+                    text = statusLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 118.dp)
+                )
+            }
+        }
+
+        // Tactile 3D Studio Pill Buttons: Open Book, Paste Web/Text, Homelab Server
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Studio3DPillButton(
+                label = "Open Book",
+                icon = Icons.Rounded.FolderOpen,
+                primary = true,
+                tiltDirectionY = -8f,
+                onClick = onOpenFilePicker,
+                modifier = Modifier.weight(1.08f)
+            )
+            Studio3DPillButton(
+                label = "Paste Web/Text",
+                icon = Icons.AutoMirrored.Rounded.Notes,
+                primary = false,
+                tiltDirectionY = 0f,
+                onClick = onOpenQuickRead,
+                modifier = Modifier.weight(1.18f)
+            )
+            Studio3DPillButton(
+                label = "Homelab Server",
+                icon = Icons.Rounded.Dns,
+                primary = false,
+                tiltDirectionY = 8f,
+                onClick = onOpenServerSettings,
+                modifier = Modifier.weight(1.18f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun Studio3DPillButton(
+    label: String,
+    icon: ImageVector,
+    primary: Boolean,
+    tiltDirectionY: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalReaderPalette.current
+    val pillShape = RoundedCornerShape(16.dp)
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (primary) palette.accent else palette.surfaceAlt)
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .heightIn(min = 46.dp)
+            .tactile3DPress(
+                directionalTiltYDeg = tiltDirectionY,
+                pressPitchXDeg = 8f,
+                pressedScale = 0.93f,
+                onClick = onClick
+            )
+            .clip(pillShape)
+            .background(if (primary) palette.accent else palette.surfaceAlt.copy(alpha = 0.9f))
+            .border(
+                width = 1.dp,
+                color = if (primary) Color.White.copy(alpha = 0.25f) else palette.glassBorder,
+                shape = pillShape
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (primary) palette.accentFg else accentTint,
-            modifier = Modifier.size(24.dp)
+            tint = if (primary) palette.accentFg else palette.accent,
+            modifier = Modifier.size(16.dp)
         )
-        Column {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (primary) palette.accentFg else palette.text)
-            Text(subtitle, fontSize = 12.sp, color = if (primary) palette.accentFg else palette.textMuted)
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (primary) palette.accentFg else palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * 3D Levitating Hero Resume Stage:
+ * - Perspective-tilted elliptical optical glass turntable plinth + illuminated Fresnel rim bevel
+ * - Upward volumetric cover-tinted spotlight cone
+ * - Grounding shadow whose scale and opacity breathe inversely with the book's levitation sine wave
+ * - Drag-to-orbit 3D hardcover inspection + frosted glass progress dial with glowing 3D jewel tip cap
+ */
+@Composable
+private fun HeroLevitatingResumeStage(
+    featured: LibraryEntry?,
+    coverFile: File?,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onOrbitActiveChange: (Boolean) -> Unit = {},
+    onResumeOrStart: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val coverAsset = rememberCoverVisualAsset(coverFile, palette.playbackAccent)
+    val pedestalColor = coverAsset?.dominantColor ?: palette.playbackAccent
+
+    val targetProgress = remember(featured) {
+        if (featured != null && featured.totalSections > 0) {
+            ((featured.lastSectionIndex + 1).toFloat() / featured.totalSections.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    }
+    val animatedArc = remember { Animatable(0f) }
+    LaunchedEffect(targetProgress, reducedMotion) {
+        if (reducedMotion) {
+            animatedArc.snapTo(targetProgress)
+        } else {
+            animatedArc.animateTo(
+                targetValue = targetProgress,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 180f)
+            )
+        }
+    }
+
+    val cardShape = RoundedCornerShape(28.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(palette.glassSurface)
+            .border(1.dp, palette.glassBorder, cardShape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 28.dp,
+                timeProvider = shaderClock::timeSeconds,
+                tiltXProvider = parallaxState::tiltX,
+                tiltYProvider = parallaxState::tiltY,
+                accentOverride = pedestalColor
+            )
+            // 3D Foreshortened Glass Turntable Plinth + Volumetric Spotlight Cone + Inverse-Breathing Shadow
+            .drawWithCache {
+                val stageGlow = RadialGradient(
+                    size.width * 0.28f,
+                    size.height * 0.56f,
+                    maxOf(size.width, size.height) * 0.65f,
+                    intArrayOf(
+                        pedestalColor.copy(alpha = if (palette.isDark) 0.30f else 0.18f).toArgb(),
+                        palette.highlightBg.copy(alpha = if (palette.isDark) 0.20f else 0.14f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val stagePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = stageGlow
+                }
+
+                val conePath = Path()
+                val coneMatrix = Matrix()
+                val coneGrad = LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    -165.dp.toPx(),
+                    intArrayOf(
+                        pedestalColor.copy(alpha = if (palette.isDark) 0.30f else 0.18f).toArgb(),
+                        palette.auroraSecondary.copy(alpha = if (palette.isDark) 0.11f else 0.06f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val conePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = coneGrad
+                }
+
+                val discRx = 66.dp.toPx()
+                val discRy = 16.5.dp.toPx()
+                val discThickness = 6.dp.toPx()
+                val bottomOval = RectF()
+                val topOval = RectF()
+                val grooveOval = RectF()
+
+                val discWallPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = pedestalColor.copy(alpha = if (palette.isDark) 0.32f else 0.24f).toArgb()
+                }
+                val discFaceMatrix = Matrix()
+                val discFaceGrad = RadialGradient(
+                    0f,
+                    0f,
+                    discRx,
+                    intArrayOf(
+                        palette.surface.copy(alpha = if (palette.isDark) 0.78f else 0.90f).toArgb(),
+                        pedestalColor.copy(alpha = if (palette.isDark) 0.34f else 0.22f).toArgb(),
+                        palette.surfaceAlt.copy(alpha = if (palette.isDark) 0.88f else 0.94f).toArgb()
+                    ),
+                    floatArrayOf(0f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val discFacePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = discFaceGrad
+                }
+
+                val rimMatrix = Matrix()
+                val rimGrad = LinearGradient(
+                    -discRx,
+                    -discRy,
+                    discRx,
+                    discRy,
+                    intArrayOf(
+                        Color.White.copy(alpha = 0.86f).toArgb(),
+                        pedestalColor.copy(alpha = 0.75f).toArgb(),
+                        palette.auroraSecondary.copy(alpha = 0.65f).toArgb(),
+                        Color.White.copy(alpha = 0.45f).toArgb()
+                    ),
+                    floatArrayOf(0f, 0.4f, 0.75f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val discRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.6.dp.toPx()
+                    shader = rimGrad
+                }
+                val groovePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.dp.toPx()
+                    color = pedestalColor.copy(alpha = 0.38f).toArgb()
+                }
+
+                val shadowMatrix = Matrix()
+                val shadowGrad = RadialGradient(
+                    0f,
+                    0f,
+                    discRx * 0.78f,
+                    intArrayOf(
+                        Color.Black.copy(alpha = if (palette.isDark) 0.74f else 0.36f).toArgb(),
+                        pedestalColor.copy(alpha = if (palette.isDark) 0.28f else 0.14f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val shadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = shadowGrad
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    native.drawRect(0f, 0f, size.width, size.height, stagePaint)
+
+                    val t = shaderClock.timeSeconds()
+                    val tx = parallaxState.tiltX()
+                    val ty = parallaxState.tiltY()
+                    val pedCx = 90.dp.toPx() + tx * 8.dp.toPx()
+                    val pedCy = (size.height - 24.dp.toPx()).coerceAtLeast(152.dp.toPx())
+                    val tiltRy = (discRy * (1f - ty * 0.16f)).coerceAtLeast(9.dp.toPx())
+
+                    // 1. Upward Volumetric Cover-Tinted Spotlight Cone rising from turntable plinth
+                    conePath.rewind()
+                    conePath.moveTo(pedCx - discRx * 0.78f, pedCy)
+                    conePath.lineTo(pedCx + discRx * 0.78f, pedCy)
+                    conePath.lineTo(pedCx + discRx * 1.16f - tx * 10.dp.toPx(), (pedCy - 165.dp.toPx()).coerceAtLeast(18.dp.toPx()))
+                    conePath.lineTo(pedCx - discRx * 1.16f - tx * 10.dp.toPx(), (pedCy - 165.dp.toPx()).coerceAtLeast(18.dp.toPx()))
+                    conePath.close()
+                    coneMatrix.reset()
+                    coneMatrix.setTranslate(pedCx, pedCy)
+                    coneGrad.setLocalMatrix(coneMatrix)
+                    native.drawPath(conePath, conePaint)
+
+                    // 2. 3D Foreshortened Optical Glass Turntable Disc (machined wall + top glass face + Fresnel rim)
+                    bottomOval.set(
+                        pedCx - discRx,
+                        pedCy - tiltRy + discThickness,
+                        pedCx + discRx,
+                        pedCy + tiltRy + discThickness
+                    )
+                    topOval.set(
+                        pedCx - discRx,
+                        pedCy - tiltRy,
+                        pedCx + discRx,
+                        pedCy + tiltRy
+                    )
+                    native.drawOval(bottomOval, discWallPaint)
+
+                    discFaceMatrix.reset()
+                    discFaceMatrix.setScale(1f, tiltRy / discRx)
+                    discFaceMatrix.postTranslate(pedCx, pedCy)
+                    discFaceGrad.setLocalMatrix(discFaceMatrix)
+                    native.drawOval(topOval, discFacePaint)
+
+                    // Inner concentric turntable groove ring
+                    grooveOval.set(
+                        pedCx - discRx * 0.68f,
+                        pedCy - tiltRy * 0.68f,
+                        pedCx + discRx * 0.68f,
+                        pedCy + tiltRy * 0.68f
+                    )
+                    native.drawOval(grooveOval, groovePaint)
+
+                    // Illuminated rotating/tilt-reactive Fresnel rim bevel
+                    rimMatrix.reset()
+                    rimMatrix.setRotate(tx * 40f + t * 22f)
+                    rimMatrix.postTranslate(pedCx, pedCy)
+                    rimGrad.setLocalMatrix(rimMatrix)
+                    native.drawOval(topOval, discRimPaint)
+
+                    // 3. Inverse-Breathing Levitation Grounding Shadow on the glass disc
+                    val levShadow = Spatial3DMath.computePlinthLevitationShadow(t, reducedMotion)
+                    shadowMatrix.reset()
+                    shadowMatrix.setScale(
+                        levShadow.shadowScaleFactor,
+                        (tiltRy / discRx) * levShadow.shadowScaleFactor * 0.92f
+                    )
+                    shadowMatrix.postTranslate(pedCx - tx * 4.dp.toPx(), pedCy - 1.dp.toPx())
+                    shadowGrad.setLocalMatrix(shadowMatrix)
+                    shadowPaint.alpha = (levShadow.shadowAlphaFactor * 255f).toInt().coerceIn(0, 255)
+                    native.drawOval(topOval, shadowPaint)
+                }
+            }
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (featured == null) "SPATIAL READING STAGE" else "CONTINUE READING · DRAG BOOK TO ORBIT",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                color = palette.accent,
+                modifier = Modifier.weight(1f)
+            )
+            if (featured != null) {
+                Text(
+                    text = featured.format.name,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                    color = palette.highlightFg,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.highlightBg)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Levitating Interactive 3D Hardcover Book
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 18.dp)
+                    .graphicsLayer {
+                        if (!reducedMotion) {
+                            val t = shaderClock.timeSeconds()
+                            translationY = sin(t * 1.65f) * 5.dp.toPx()
+                        }
+                    }
+            ) {
+                Book3DCard(
+                    title = featured?.title ?: "Phonon Spatial Reader",
+                    author = featured?.author ?: "Homelab Neural TTS",
+                    format = featured?.format ?: DocumentFormat.EPUB,
+                    coverFile = coverFile,
+                    shaderClock = shaderClock,
+                    parallaxState = parallaxState,
+                    onClick = onResumeOrStart,
+                    width = 132.dp,
+                    height = 192.dp,
+                    enableDragOrbit = true,
+                    onOrbitActiveChange = onOrbitActiveChange
+                )
+            }
+
+            // Metadata + Frosted Optical Glass Progress Dial + Magnetic Resume Capsule
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (featured == null) {
+                    Text(
+                        text = "Hear any book in lifelike neural voice.",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 23.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text
+                    )
+                    Text(
+                        text = "Open an EPUB or PDF, run offline OCR on scanned pages, and stream neural speech from your Tailscale homelab.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = palette.textMuted
+                    )
+                } else {
+                    Text(
+                        text = featured.title,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (featured.author.isNotBlank() && featured.author != "Unknown Author") {
+                        Text(
+                            text = featured.author,
+                            fontSize = 13.sp,
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Frosted Glass Progress Arc Dial with Glowing 3D Jewel Tip Cap
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .drawWithCache {
+                                    val cx = size.width * 0.5f
+                                    val cy = size.height * 0.5f
+                                    val stroke = 4.5.dp.toPx()
+                                    val inset = stroke * 0.5f + 4.dp.toPx()
+                                    val arcRadius = (minOf(size.width, size.height) * 0.5f) - inset
+                                    val arcBounds = RectF(cx - arcRadius, cy - arcRadius, cx + arcRadius, cy + arcRadius)
+                                    val innerDialRadius = (arcRadius - stroke * 0.85f).coerceAtLeast(6f)
+
+                                    val dialFacePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        shader = RadialGradient(
+                                            cx - innerDialRadius * 0.3f,
+                                            cy - innerDialRadius * 0.3f,
+                                            innerDialRadius * 1.4f,
+                                            intArrayOf(
+                                                Color.White.copy(alpha = if (palette.isDark) 0.14f else 0.65f).toArgb(),
+                                                palette.surfaceAlt.copy(alpha = 0.82f).toArgb(),
+                                                palette.surface.copy(alpha = 0.94f).toArgb()
+                                            ),
+                                            floatArrayOf(0f, 0.6f, 1f),
+                                            Shader.TileMode.CLAMP
+                                        )
+                                    }
+                                    val dialRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = 0.9.dp.toPx()
+                                        color = palette.glassBorder.toArgb()
+                                    }
+                                    val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = stroke
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        color = palette.border.toArgb()
+                                    }
+                                    val progressPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = stroke
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        color = pedestalColor.toArgb()
+                                    }
+                                    val jewelHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = pedestalColor.copy(alpha = 0.38f).toArgb()
+                                    }
+                                    val jewelCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = pedestalColor.toArgb()
+                                    }
+                                    val jewelSpecPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = Color.White.toArgb()
+                                    }
+
+                                    onDrawBehind {
+                                        val native = drawContext.canvas.nativeCanvas
+                                        // Inner frosted optical glass dial face
+                                        native.drawCircle(cx, cy, innerDialRadius, dialFacePaint)
+                                        native.drawCircle(cx, cy, innerDialRadius, dialRimPaint)
+
+                                        native.drawArc(arcBounds, 135f, 270f, false, trackPaint)
+                                        val frac = animatedArc.value.coerceIn(0f, 1f)
+                                        val sweep = 270f * frac
+                                        native.drawArc(arcBounds, 135f, sweep, false, progressPaint)
+
+                                        // Glowing 3D Jewel Tip Cap riding the active arc tip
+                                        val tipRad = (135f + sweep) * (PI.toFloat() / 180f)
+                                        val jx = cx + cos(tipRad) * arcRadius
+                                        val jy = cy + sin(tipRad) * arcRadius
+                                        native.drawCircle(jx, jy, 6.2.dp.toPx(), jewelHaloPaint)
+                                        native.drawCircle(jx, jy, 3.6.dp.toPx(), jewelCorePaint)
+                                        native.drawCircle(jx - 0.8.dp.toPx(), jy - 0.8.dp.toPx(), 1.3.dp.toPx(), jewelSpecPaint)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${(targetProgress * 100f).roundToInt()}%",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.text
+                            )
+                        }
+
+                        val unit = if (featured.format == DocumentFormat.PDF) "Page" else "Chapter"
+                        Column {
+                            Text(
+                                text = "$unit ${featured.lastSectionIndex + 1} of ${featured.totalSections.coerceAtLeast(1)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Sentence ${featured.lastChunkIndex + 1}")
+                                    if (featured.bookmarks.isNotEmpty()) {
+                                        append(" · ${featured.bookmarks.size} saved")
+                                    }
+                                },
+                                fontSize = 11.5.sp,
+                                color = palette.textMuted
+                            )
+                        }
+                    }
+                }
+
+                // Tactile Magnetic Resume Reading Capsule Button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .tactile3DPress(
+                            directionalTiltYDeg = 6f,
+                            pressPitchXDeg = 8f,
+                            pressedScale = 0.94f,
+                            onClick = onResumeOrStart
+                        )
+                        .clip(CircleShape)
+                        .background(palette.playbackAccent)
+                        .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = palette.accentFg,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (featured == null) "Open First Book" else "Resume Reading",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentFg
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Empty-Library 3D Spatial Capabilities Triptych:
+ * Three subtly angled, tilt-reactive optical glass cards for:
+ * 1) 3D EPUB & PDF Editions
+ * 2) Offline ML Kit Laser OCR
+ * 3) Tailscale Homelab Neural Voice
+ */
+@Composable
+private fun SpatialCapabilities3DTriptych(
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onOpenFilePicker: () -> Unit,
+    onOpenQuickRead: () -> Unit,
+    onOpenServerSettings: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Spatial Studio Capabilities",
+            fontFamily = FontFamily.Serif,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            TriptychCapability3DCard(
+                title = "3D EPUB & PDF Editions",
+                subtitle = "Hardcover physics, dual-leaf page curl & serif studio.",
+                actionLabel = "Import Book",
+                icon = Icons.Rounded.AutoStories,
+                baseYawDeg = 7.5f,
+                elevatedCenter = false,
+                accent = palette.playbackAccent,
+                shaderClock = shaderClock,
+                parallaxState = parallaxState,
+                reducedMotion = reducedMotion,
+                onClick = onOpenFilePicker,
+                modifier = Modifier.weight(1f)
+            )
+            TriptychCapability3DCard(
+                title = "Offline ML Kit Laser OCR",
+                subtitle = "On-device neural text scan & manuscript composer.",
+                actionLabel = "Compose Text",
+                icon = Icons.Rounded.DocumentScanner,
+                baseYawDeg = 0f,
+                elevatedCenter = true,
+                accent = palette.auroraSecondary,
+                shaderClock = shaderClock,
+                parallaxState = parallaxState,
+                reducedMotion = reducedMotion,
+                onClick = onOpenQuickRead,
+                modifier = Modifier.weight(1f)
+            )
+            TriptychCapability3DCard(
+                title = "Tailscale Homelab Voice",
+                subtitle = "Stream audio.cpp GGUF speech privately over VPN.",
+                actionLabel = "Link Server",
+                icon = Icons.Rounded.Dns,
+                baseYawDeg = -7.5f,
+                elevatedCenter = false,
+                accent = palette.accent,
+                shaderClock = shaderClock,
+                parallaxState = parallaxState,
+                reducedMotion = reducedMotion,
+                onClick = onOpenServerSettings,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
 @Composable
-private fun LibraryItemCard(
-    entry: LibraryEntry,
-    coverFile: File?,
+private fun TriptychCapability3DCard(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    icon: ImageVector,
+    baseYawDeg: Float,
+    elevatedCenter: Boolean,
+    accent: Color,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
-    featured: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalReaderPalette.current
-    val coverBitmap = key(coverFile) {
-        produceState<ImageBitmap?>(null) {
-            val path = coverFile?.absolutePath ?: return@produceState
-            value = withContext(Dispatchers.IO) {
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, options)
-                options.inJustDecodeBounds = false
-                while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 640) {
-                    options.inSampleSize *= 2
+    val shape = RoundedCornerShape(22.dp)
+
+    Column(
+        modifier = modifier
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    cameraDistance = 14f * density
+                    rotationY = baseYawDeg + parallaxState.tiltX() * 4.5f
+                    rotationX = -parallaxState.tiltY() * 3.8f + (if (elevatedCenter) -1.5f else 1.5f)
+                    val s = if (elevatedCenter) 1.025f else 0.985f
+                    scaleX = s
+                    scaleY = s
+                    translationY = if (elevatedCenter) -3.dp.toPx() else 2.dp.toPx()
                 }
-                BitmapFactory.decodeFile(path, options)?.asImageBitmap()
             }
-        }.value
+            .tactile3DPress(
+                directionalTiltYDeg = -baseYawDeg,
+                pressPitchXDeg = 8f,
+                pressedScale = 0.94f,
+                onClick = onClick
+            )
+            .clip(shape)
+            .background(palette.glassSurface)
+            .border(1.dp, accent.copy(alpha = 0.36f), shape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 22.dp,
+                timeProvider = shaderClock::timeSeconds,
+                tiltXProvider = parallaxState::tiltX,
+                tiltYProvider = parallaxState::tiltY,
+                accentOverride = accent
+            )
+            .padding(horizontal = 11.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(accent.copy(alpha = 0.16f))
+                .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Text(
+            text = title,
+            fontFamily = FontFamily.Serif,
+            fontSize = 13.sp,
+            lineHeight = 16.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.text,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            fontSize = 11.sp,
+            lineHeight = 14.5.sp,
+            color = palette.textMuted,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(palette.surfaceAlt.copy(alpha = 0.9f))
+                .border(0.9.dp, accent.copy(alpha = 0.45f), CircleShape)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = actionLabel,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
+}
+
+/** Zero-allocation indexed lookup on `visibleItemsInfo` for 120fps `graphicsLayer` / `onDraw` blocks. */
+private fun findVisibleItemByKey(items: List<LazyListItemInfo>, targetKey: Any): LazyListItemInfo? {
+    for (i in 0 until items.size) {
+        val candidate = items[i]
+        if (candidate.key == targetKey) return candidate
+    }
+    return null
+}
+
+/**
+ * Scroll-reactive 3D Cover-Flow book card inside `LazyRow` with boosted focal Z-scale & foil sheen.
+ * Computes 3D rotationY, rotationX, Z-scale, and vertical arch strictly inside
+ * `Modifier.graphicsLayer` from `LazyListState.layoutInfo` — ZERO recompositions during 120fps flings!
+ */
+@Composable
+private fun CoverFlow3DShelfItem(
+    itemKey: String,
+    entry: LibraryEntry,
+    coverFile: File?,
+    listState: LazyListState,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+
+    val currentCoverFlowTransform: () -> com.phonon.reader.ui.motion.CoverFlowTransform? = {
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = findVisibleItemByKey(layoutInfo.visibleItemsInfo, itemKey)
+        if (itemInfo == null) {
+            null
+        } else {
+            val viewportSpan = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
+                .toFloat()
+                .coerceAtLeast(1f)
+            val viewportCenter = layoutInfo.viewportStartOffset + viewportSpan * 0.5f
+            val itemCenter = itemInfo.offset + itemInfo.size * 0.5f
+            Spatial3DMath.computeCoverFlowTransform(
+                itemCenterPx = itemCenter,
+                viewportCenterPx = viewportCenter,
+                viewportSpanPx = viewportSpan,
+                reducedMotion = reducedMotion
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .width(138.dp)
+            .graphicsLayer {
+                val tf = currentCoverFlowTransform()
+                if (tf != null) {
+                    cameraDistance = 14f * density
+                    transformOrigin = TransformOrigin(0.5f, 0.55f)
+                    rotationY = tf.rotationYDeg
+                    rotationX = tf.rotationXDeg
+                    val focalScale = tf.scale * (1f + if (reducedMotion) 0f else 0.055f * tf.focalElevation)
+                    scaleX = focalScale
+                    scaleY = focalScale
+                    translationY = tf.verticalArchPx - (if (reducedMotion) 0f else tf.focalElevation * 4.dp.toPx())
+                    translationX = tf.parallaxShiftPx
+                    alpha = tf.alpha
+                }
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Book3DCard(
+            title = entry.title,
+            author = entry.author,
+            format = entry.format,
+            coverFile = coverFile,
+            shaderClock = shaderClock,
+            parallaxState = parallaxState,
+            onClick = onClick,
+            width = 118.dp,
+            height = 172.dp,
+            enableDragOrbit = false,
+            foilIntensityBoostProvider = { currentCoverFlowTransform()?.focalSheenBoost ?: 0f }
+        )
+        Text(
+            text = entry.title,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/**
+ * Scroll-reactive Spatial Vault row card inside `LazyColumn` featuring a genuine
+ * Miniature 3D Hardcover (spine groove, 3.5dp cream paper fore-edge, cover-tinted rim glow)
+ * and a Tactile 3D Recessed Glass Delete Pill.
+ */
+@Composable
+private fun SpatialVaultBookCard(
+    itemKey: String,
+    entry: LibraryEntry,
+    coverFile: File?,
+    listState: LazyListState,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val coverAsset = rememberCoverVisualAsset(coverFile, palette.accent)
+    val accentGlow = coverAsset?.dominantColor ?: palette.playbackAccent
+    val spineColor = coverAsset?.spineColor ?: palette.highlightBg
 
     val progress = if (entry.totalSections > 0) {
         ((entry.lastSectionIndex + 1).toFloat() / entry.totalSections.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    } else {
+        0f
+    }
 
+    val cardShape = RoundedCornerShape(18.dp)
     Row(
-        modifier = if (featured) Modifier.fillMaxWidth() else Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surface)
-            .clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val layoutInfo = listState.layoutInfo
+                val itemInfo = findVisibleItemByKey(layoutInfo.visibleItemsInfo, itemKey)
+                if (itemInfo != null) {
+                    val viewportH = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
+                        .toFloat()
+                        .coerceAtLeast(1f)
+                    val itemCenter = (itemInfo.offset - layoutInfo.viewportStartOffset) + itemInfo.size * 0.5f
+                    val tf = Spatial3DMath.computeVaultScrollTransform(
+                        itemCenterPx = itemCenter,
+                        viewportHeightPx = viewportH,
+                        reducedMotion = reducedMotion
+                    )
+                    cameraDistance = 15f * density
+                    rotationX = tf.rotationXDeg
+                    scaleX = tf.scale
+                    scaleY = tf.scale
+                    alpha = tf.alpha
+                }
+            }
+            .tactile3DPress(
+                pressPitchXDeg = 5f,
+                pressedScale = 0.97f,
+                onClick = onClick
+            )
+            .clip(cardShape)
+            .background(palette.glassSurface)
+            .border(1.dp, palette.glassBorder, cardShape)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Cover thumbnail or format icon
-        Box(
-            modifier = Modifier
-                .size(width = if (featured) 68.dp else 50.dp, height = if (featured) 100.dp else 72.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(palette.surfaceAlt),
-            contentAlignment = Alignment.Center
-        ) {
-            if (coverBitmap != null) {
-                Image(
-                    bitmap = coverBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = when (entry.format) {
-                        DocumentFormat.EPUB -> Icons.Rounded.AutoStories
-                        DocumentFormat.PDF -> Icons.Rounded.PictureAsPdf
-                        DocumentFormat.TEXT -> Icons.Rounded.Description
-                    },
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
+        Miniature3DHardcoverThumbnail(
+            format = entry.format,
+            coverAsset = coverAsset,
+            accentGlow = accentGlow,
+            spineColor = spineColor,
+            reducedMotion = reducedMotion
+        )
 
         Column(
             modifier = Modifier.weight(1f),
@@ -314,46 +1608,508 @@ private fun LibraryItemCard(
         ) {
             Text(
                 text = entry.title,
-                fontSize = if (featured) 20.sp else 16.sp,
-                fontFamily = if (featured) FontFamily.Serif else FontFamily.Default,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (entry.author.isNotBlank() && entry.author != "Unknown Author") Text(
-                text = entry.author,
-                fontSize = 12.sp,
-                color = palette.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (entry.author.isNotBlank() && entry.author != "Unknown Author") {
+                Text(
+                    text = entry.author,
+                    fontSize = 12.sp,
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             val unit = if (entry.format == DocumentFormat.PDF) "Page" else "Ch."
             Text(
                 text = buildString {
                     append(entry.format.name)
-                    if (entry.totalSections > 1) append("  ·  $unit ${entry.lastSectionIndex + 1}/${entry.totalSections}")
-                    if (entry.bookmarks.isNotEmpty()) append("  ·  ${entry.bookmarks.size} saved")
+                    if (entry.totalSections > 1) {
+                        append("  ·  $unit ${entry.lastSectionIndex + 1}/${entry.totalSections}")
+                    }
+                    if (entry.bookmarks.isNotEmpty()) {
+                        append("  ·  ${entry.bookmarks.size} saved")
+                    }
                 },
-                fontSize = 12.sp, lineHeight = 17.sp, color = palette.textMuted
+                fontSize = 11.5.sp,
+                color = palette.textMuted
             )
-            if (entry.totalSections > 1) LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = palette.playbackAccent,
-                trackColor = palette.border
-            )
+
+            if (entry.totalSections > 1) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.border)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(accentGlow)
+                    )
+                }
+            }
         }
 
-        IconButton(onClick = onDelete) {
+        // Tactile 3D Recessed Glass Delete Pill
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .tactile3DPress(
+                    directionalTiltYDeg = 12f,
+                    pressPitchXDeg = 8f,
+                    pressedScale = 0.90f,
+                    onClick = onDelete
+                )
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.surfaceAlt.copy(alpha = 0.86f))
+                .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = Icons.Rounded.DeleteOutline,
                 contentDescription = "Remove from library",
-                tint = palette.textMuted
+                tint = palette.textMuted,
+                modifier = Modifier.size(19.dp)
             )
+        }
+    }
+}
+
+/**
+ * Genuine Miniature 3D Hardcover Thumbnail with French-joint spine groove,
+ * 3.5dp striated cream paper fore-edge, rear board overhang, and cover-tinted rim glow.
+ */
+@Composable
+private fun Miniature3DHardcoverThumbnail(
+    format: DocumentFormat,
+    coverAsset: CoverVisualAsset?,
+    accentGlow: Color,
+    spineColor: Color,
+    reducedMotion: Boolean
+) {
+    val palette = LocalReaderPalette.current
+    val coverW = 50.dp
+    val coverH = 74.dp
+    val foreEdge = 3.5.dp
+    val coverShape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 7.dp, bottomEnd = 7.dp)
+
+    Box(
+        modifier = Modifier
+            .size(width = coverW + foreEdge + 2.dp, height = coverH + 4.dp)
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    cameraDistance = 12f * density
+                    rotationY = -8f
+                    rotationX = 2.5f
+                }
+            }
+            .drawWithCache {
+                val cw = coverW.toPx()
+                val ch = coverH.toPx()
+                val fw = foreEdge.toPx()
+                val bh = 3.dp.toPx()
+                val r = 6.dp.toPx()
+
+                val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cw * 0.52f,
+                        ch * 0.56f,
+                        ch * 0.72f,
+                        intArrayOf(
+                            accentGlow.copy(alpha = if (palette.isDark) 0.42f else 0.24f).toArgb(),
+                            Color.Transparent.toArgb()
+                        ),
+                        null,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val rearBoardPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = spineColor.copy(alpha = 0.92f).toArgb()
+                }
+                val paperPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        cw - 1.dp.toPx(),
+                        0f,
+                        cw + fw,
+                        ch,
+                        intArrayOf(
+                            Color(0xFFF8F2E6).toArgb(),
+                            Color(0xFFDDD2BF).toArgb(),
+                            Color(0xFFC2B49C).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val striationPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color(0x55847664).toArgb()
+                    strokeWidth = 0.85f
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    native.drawRect(0f, 0f, size.width, size.height, glowPaint)
+                    // Rear hardcover board lip
+                    native.drawRoundRect(2.dp.toPx(), 3.dp.toPx(), cw + fw + 1.dp.toPx(), ch + bh + 1.dp.toPx(), r, r, rearBoardPaint)
+                    // 3.5dp cream paper fore-edge & bottom stack
+                    native.drawRoundRect(2.dp.toPx(), 1.8.dp.toPx(), cw + fw, ch + bh, r * 0.8f, r * 0.8f, paperPaint)
+                    var y = 6.dp.toPx()
+                    val step = 4.dp.toPx()
+                    while (y < ch - 3.dp.toPx()) {
+                        native.drawLine(cw, y, cw + fw - 0.6.dp.toPx(), y + 1.dp.toPx(), striationPaint)
+                        y += step
+                    }
+                }
+            },
+        contentAlignment = Alignment.TopStart
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = coverW, height = coverH)
+                .clip(coverShape)
+                .background(palette.surfaceAlt)
+                .border(1.dp, accentGlow.copy(alpha = 0.48f), coverShape)
+                .drawWithCache {
+                    val spineW = 6.5.dp.toPx()
+                    val grooveX = 5.2.dp.toPx()
+                    val ridgeX = 6.2.dp.toPx()
+                    val spinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f,
+                            0f,
+                            spineW,
+                            0f,
+                            intArrayOf(
+                                Color(0x66000000).toArgb(),
+                                Color(0x38FFFFFF).toArgb(),
+                                Color(0x8E000000).toArgb(),
+                                Color.Transparent.toArgb()
+                            ),
+                            floatArrayOf(0f, 0.35f, 0.80f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val groovePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color(0x77000000).toArgb()
+                        strokeWidth = 1.dp.toPx()
+                    }
+                    val ridgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color(0x88FFF6E5).toArgb()
+                        strokeWidth = 0.8.dp.toPx()
+                    }
+                    onDrawWithContent {
+                        drawContent()
+                        val native = drawContext.canvas.nativeCanvas
+                        native.drawRect(0f, 0f, spineW, size.height, spinePaint)
+                        native.drawLine(grooveX, 0f, grooveX, size.height, groovePaint)
+                        native.drawLine(ridgeX, 1.dp.toPx(), ridgeX, size.height - 1.dp.toPx(), ridgePaint)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (coverAsset != null) {
+                Image(
+                    bitmap = coverAsset.bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = when (format) {
+                        DocumentFormat.EPUB -> Icons.Rounded.AutoStories
+                        DocumentFormat.PDF -> Icons.Rounded.PictureAsPdf
+                        DocumentFormat.TEXT -> Icons.Rounded.Description
+                    },
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Custom 3D Spatial Glass Confirmation Modal replacing stock Material `AlertDialog`.
+ */
+@Composable
+private fun Spatial3DConfirmRemovalModal(
+    entry: LibraryEntry,
+    coverFile: File?,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onConfirmRemove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val coverAsset = rememberCoverVisualAsset(coverFile, palette.accent)
+    val accentGlow = coverAsset?.dominantColor ?: palette.playbackAccent
+    val spineColor = coverAsset?.spineColor ?: palette.highlightBg
+    val dangerColor = MaterialTheme.colorScheme.error
+
+    val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entrance.snapTo(1f)
+        } else {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 300f)
+            )
+        }
+    }
+
+    val shape = RoundedCornerShape(28.dp)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val p = entrance.value
+                    alpha = p.coerceIn(0f, 1f)
+                    if (!reducedMotion) {
+                        cameraDistance = 15f * density
+                        val inv = 1f - p
+                        rotationX = inv * 14f - parallaxState.tiltY() * 2.5f
+                        rotationY = parallaxState.tiltX() * 2.5f
+                        val s = 0.91f + 0.09f * p
+                        scaleX = s
+                        scaleY = s
+                        translationY = inv * 20.dp.toPx()
+                    }
+                }
+                .clip(shape)
+                .background(palette.glassSurface)
+                .border(1.dp, palette.glassBorder, shape)
+                .opticalGlassBevel(
+                    palette = palette,
+                    cornerRadius = 28.dp,
+                    timeProvider = shaderClock::timeSeconds,
+                    tiltXProvider = parallaxState::tiltX,
+                    tiltYProvider = parallaxState::tiltY,
+                    accentOverride = dangerColor
+                )
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Miniature3DHardcoverThumbnail(
+                    format = entry.format,
+                    coverAsset = coverAsset,
+                    accentGlow = accentGlow,
+                    spineColor = spineColor,
+                    reducedMotion = reducedMotion
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Remove from Vault?",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text
+                    )
+                    Text(
+                        text = "Deletes the cached edition of “${entry.title}”, saved reading position, and ${entry.bookmarks.size} bookmark${if (entry.bookmarks.size == 1) "" else "s"}.",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = palette.textMuted
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp)
+                        .tactile3DPress(
+                            directionalTiltYDeg = -8f,
+                            pressedScale = 0.94f,
+                            onClick = onDismiss
+                        )
+                        .clip(CircleShape)
+                        .background(palette.surfaceAlt)
+                        .border(1.dp, palette.glassBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Keep Book",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp)
+                        .tactile3DPress(
+                            directionalTiltYDeg = 8f,
+                            pressedScale = 0.94f,
+                            onClick = onConfirmRemove
+                        )
+                        .clip(CircleShape)
+                        .background(dangerColor.copy(alpha = 0.18f))
+                        .border(1.2.dp, dangerColor.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Remove Edition",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = dangerColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Custom 3D Spatial Glass Loading Modal with a 3D Fanning-Pages & Harmonic Acoustic Orb Emblem
+ * while unfolding and chunking an edition.
+ */
+@Composable
+private fun Spatial3DUnfoldingLoadingModal(
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean
+) {
+    val palette = LocalReaderPalette.current
+    val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entrance.snapTo(1f)
+        } else {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 300f)
+            )
+        }
+    }
+
+    val shape = RoundedCornerShape(28.dp)
+    Dialog(onDismissRequest = {}) {
+        Row(
+            modifier = Modifier
+                .graphicsLayer {
+                    val p = entrance.value
+                    alpha = p.coerceIn(0f, 1f)
+                    if (!reducedMotion) {
+                        cameraDistance = 15f * density
+                        val inv = 1f - p
+                        rotationX = inv * 14f - parallaxState.tiltY() * 2.5f
+                        rotationY = parallaxState.tiltX() * 2.5f
+                        val s = 0.90f + 0.10f * p
+                        scaleX = s
+                        scaleY = s
+                    }
+                }
+                .clip(shape)
+                .background(palette.glassSurface)
+                .border(1.dp, palette.glassBorder, shape)
+                .opticalGlassBevel(
+                    palette = palette,
+                    cornerRadius = 28.dp,
+                    timeProvider = shaderClock::timeSeconds,
+                    tiltXProvider = parallaxState::tiltX,
+                    tiltYProvider = parallaxState::tiltY
+                )
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // 3D Fanning-Pages + Harmonic Acoustic Orb Emblem (ZERO allocations in onDrawWithContent!)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .harmonicAcousticOrb(
+                        primaryColor = palette.playbackAccent,
+                        secondaryColor = palette.auroraSecondary,
+                        timeProvider = shaderClock::timeSeconds,
+                        speakingEnergyProvider = { 0.65f },
+                        modeProvider = { AcousticOrbMode.BUFFERING }
+                    )
+                    .drawWithCache {
+                        val pagePath = Path()
+                        val pageFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color(0xFFF9F3E7).toArgb()
+                        }
+                        val pageStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = 1.dp.toPx()
+                            color = palette.accentFg.copy(alpha = 0.45f).toArgb()
+                        }
+                        onDrawWithContent {
+                            drawContent()
+                            val native = drawContext.canvas.nativeCanvas
+                            val t = if (reducedMotion) 0.4f else shaderClock.timeSeconds()
+                            val spineX = size.width * 0.5f
+                            val spineBotY = size.height * 0.72f
+                            val pageLen = size.width * 0.30f
+                            val pageH = size.height * 0.34f
+
+                            // 4 animated 3D perspective fanning leaves oscillating from central spine
+                            for (i in 0 until 4) {
+                                val norm = (i / 3f) * 2f - 1f // -1 .. +1
+                                val breathe = if (reducedMotion) 1f else (0.72f + 0.28f * sin(t * 3.2f + i * 0.7f))
+                                val spreadAngle = norm * 0.92f * breathe
+                                val tipX = spineX + sin(spreadAngle) * pageLen
+                                val tipY = spineBotY - cos(spreadAngle) * (pageLen * 0.48f)
+
+                                pagePath.rewind()
+                                pagePath.moveTo(spineX, spineBotY)
+                                pagePath.lineTo(spineX, spineBotY - pageH)
+                                pagePath.lineTo(tipX, tipY - pageH * 0.92f)
+                                pagePath.lineTo(tipX, tipY)
+                                pagePath.close()
+
+                                pageFillPaint.alpha = (165 + i * 20).coerceIn(0, 235)
+                                native.drawPath(pagePath, pageFillPaint)
+                                native.drawPath(pagePath, pageStrokePaint)
+                            }
+                        }
+                    }
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Unfolding 3D Edition…",
+                    fontFamily = FontFamily.Serif,
+                    color = palette.text,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = "Binding chapters & neural speech prosody",
+                    color = palette.textMuted,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }

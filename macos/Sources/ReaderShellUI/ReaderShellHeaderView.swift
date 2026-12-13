@@ -35,7 +35,7 @@ public struct ReaderShellHeaderView: View {
     }
 
     private var appearanceAvailableWidth: CGFloat {
-        let baseReserved: CGFloat = (shellModel.canToggleQueuePanel ? 540 : 420) * dynamicTypeScale
+        let baseReserved: CGFloat = (shellModel.canToggleQueuePanel ? 630 : 510) * dynamicTypeScale
         let effectiveWidth: CGFloat = measuredHeaderWidth > 0 ? measuredHeaderWidth : 520
         return max(160, effectiveWidth - baseReserved)
     }
@@ -107,6 +107,9 @@ public struct ReaderShellHeaderView: View {
                 SpeechStatusBadgeView(appModel: shellModel.appModel)
                     .fixedSize(horizontal: true, vertical: false)
 
+                computeHeaderButton(isCompact: false)
+                    .fixedSize(horizontal: true, vertical: false)
+
                 primaryActionButton(isCompact: false)
                     .fixedSize(horizontal: true, vertical: false)
 
@@ -138,6 +141,9 @@ public struct ReaderShellHeaderView: View {
 
             HStack(spacing: 8) {
                 SpeechStatusBadgeView(appModel: shellModel.appModel)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                computeHeaderButton(isCompact: true)
                     .fixedSize(horizontal: true, vertical: false)
 
                 primaryActionButton(isCompact: true)
@@ -180,6 +186,9 @@ public struct ReaderShellHeaderView: View {
                         SpeechStatusBadgeView(appModel: shellModel.appModel)
                             .fixedSize(horizontal: true, vertical: false)
 
+                        computeHeaderButton(isCompact: true)
+                            .fixedSize(horizontal: true, vertical: false)
+
                         primaryActionButton(isCompact: true)
                             .fixedSize(horizontal: true, vertical: false)
 
@@ -200,6 +209,9 @@ public struct ReaderShellHeaderView: View {
                             SpeechStatusBadgeView(appModel: shellModel.appModel)
                                 .fixedSize(horizontal: true, vertical: false)
 
+                            computeHeaderButton(isCompact: true)
+                                .fixedSize(horizontal: true, vertical: false)
+
                             primaryActionButton(isCompact: true)
                                 .fixedSize(horizontal: true, vertical: false)
 
@@ -208,6 +220,9 @@ public struct ReaderShellHeaderView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             SpeechStatusBadgeView(appModel: shellModel.appModel)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            computeHeaderButton(isCompact: true)
                                 .fixedSize(horizontal: true, vertical: false)
 
                             primaryActionButton(isCompact: true)
@@ -275,6 +290,41 @@ public struct ReaderShellHeaderView: View {
                 .truncationMode(.middle)
                 .accessibilityIdentifier(ShellAccessibilityID.headerSubtitle)
         }
+    }
+
+    private func computeHeaderButton(isCompact: Bool) -> some View {
+        let labelTitle = isCompact
+            ? shellModel.computeHeaderCompactTitle
+            : shellModel.computeHeaderButtonTitle
+        let tooltip = shellModel.isRemoteCudaSSHActive
+            ? "Connected to remote CUDA machine (\(shellModel.activeComputeAddress)) over SSH"
+            : (shellModel.isRemoteComputeActive
+                ? "Connected to remote speech server (\(shellModel.activeComputeAddress))"
+                : "Configure remote CUDA SSH acceleration or local Mac hardware")
+
+        return Button {
+            shellModel.presentCudaComputeSheet()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: shellModel.computeHeaderSymbolName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
+
+                Text(labelTitle)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(
+            ReaderButtonStyle(
+                variant: .secondary,
+                isChecked: shellModel.isRemoteComputeActive
+            )
+        )
+        .disabled(!shellModel.canPresentCudaComputeSheet)
+        .help(tooltip)
+        .accessibilityLabel("Compute acceleration")
+        .accessibilityValue(shellModel.isRemoteComputeActive ? shellModel.activeComputeAddress : "This Mac")
+        .accessibilityIdentifier(ShellAccessibilityID.computeHeaderButton)
     }
 
     @ViewBuilder

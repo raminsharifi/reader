@@ -538,4 +538,244 @@ struct LaunchAndIntakeTests {
         #expect(session.appModel.document.activeDocument?.path == "/tmp/released-provider.epub")
         #expect(weakProvider == nil)
     }
+
+    // MARK: - Embedded Rust Worker Auto-Discovery in Standalone .app Bundle
+
+    @Test("Bundled Contents/MacOS/phonon-engine-worker is auto-discovered standalone with zero Python dependency unless Python/explicit overrides are requested")
+    func embeddedWorkerAutoDiscoveryAndOverridePrecedence() throws {
+        let workspace = try TemporaryAppSupportWorkspace(prefix: "EmbeddedWorkerBundle")
+        defer { workspace.cleanup() }
+
+        let appBundleURL = workspace.rootURL.appendingPathComponent("phonon-reader.app", isDirectory: true)
+        let contentsURL = appBundleURL.appendingPathComponent("Contents", isDirectory: true)
+        let macOSDir = contentsURL.appendingPathComponent("MacOS", isDirectory: true)
+        try FileManager.default.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+
+        let infoPlistURL = contentsURL.appendingPathComponent("Info.plist")
+        let plistXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>local.phonon.test-standalone</string>
+            <key>CFBundleExecutable</key>
+            <string>phonon-reader</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+        </dict>
+        </plist>
+        """
+        try plistXML.write(to: infoPlistURL, atomically: true, encoding: .utf8)
+
+        let mainExecURL = macOSDir.appendingPathComponent("phonon-reader")
+        let embeddedWorkerURL = macOSDir.appendingPathComponent(WorkerConfiguration.embeddedWorkerExecutableName)
+        for binURL in [mainExecURL, embeddedWorkerURL] {
+            try "#!/bin/sh\nexit 0\n".write(to: binURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binURL.path)
+        }
+
+        // 1. Standalone bundle without Python/backend resolves embedded phonon-engine-worker directly!
+        let standaloneContext = ReaderLaunchResolver.resolve(
+            options: ReaderLaunchOptions(
+                arguments: [mainExecURL.path],
+                environment: [:],
+                currentDirectoryURL: URL(fileURLWithPath: "/tmp", isDirectory: true),
+                bundleURL: appBundleURL
+            ),
+            validator: SyntacticDocumentIntakeValidator()
+        )
+        #expect(standaloneContext.workerConfiguration.backendDirectory == macOSDir.standardizedFileURL)
+        #expect(standaloneContext.workerConfiguration.pythonExecutable == embeddedWorkerURL.standardizedFileURL)
+        #expect(standaloneContext.workerConfiguration.arguments == WorkerConfiguration.embeddedWorkerArguments)
+        #expect(standaloneContext.discoveredBackendDirectory == macOSDir.standardizedFileURL)
+        #expect(standaloneContext.workerConfiguration.gracefulShutdownTimeout >= .seconds(6))
+        #expect(standaloneContext.workerConfiguration.terminateEscalationTimeout >= .seconds(3))
+
+        // Explicit caller-supplied test timeouts on ReaderLaunchOptions are still respected verbatim
+        let customTimeoutContext = ReaderLaunchResolver.resolve(
+            options: ReaderLaunchOptions(
+                arguments: [mainExecURL.path],
+                environment: [:],
+                currentDirectoryURL: URL(fileURLWithPath: "/tmp", isDirectory: true),
+                gracefulShutdownTimeout: .milliseconds(220),
+                terminateEscalationTimeout: .milliseconds(180),
+                bundleURL: appBundleURL
+            ),
+            validator: SyntacticDocumentIntakeValidator()
+        )
+        #expect(customTimeoutContext.workerConfiguration.pythonExecutable == embeddedWorkerURL.standardizedFileURL)
+        #expect(customTimeoutContext.workerConfiguration.gracefulShutdownTimeout == .milliseconds(220))
+        #expect(customTimeoutContext.workerConfiguration.terminateEscalationTimeout == .milliseconds(180))
+
+        // Verify BackendLocator.resolveLaunch succeeds with zero Python/.venv/worker.py on disk!
+        let resolvedLaunch = try BackendLocator.resolveLaunch(
+            configuration: standaloneContext.workerConfiguration,
+            processEnvironment: [:]
+        )
+        #expect(resolvedLaunch.backendDirectory == macOSDir.standardizedFileURL)
+        #expect(resolvedLaunch.pythonExecutable == embeddedWorkerURL.standardizedFileURL)
+        #expect(resolvedLaunch.arguments == ["--worker"])
+        #expect(resolvedLaunch.environment[BackendLocator.binaryIPCEnvironmentKey] == "1")
+
+        // 2. Explicit PHONON_USE_PYTHON_BACKEND=1 or custom searchAnchors or PHONON_BACKEND_DIR bypasses embedded worker
+        let fakePythonBackend = workspace.rootURL.appendingPathComponent("python-backend", isDirectory: true)
+        let fakeWorkerModuleDir = fakePythonBackend.appendingPathComponent("desktop_reader", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeWorkerModuleDir, withIntermediateDirectories: true)
+        try "# python worker".write(
+            to: fakeWorkerModuleDir.appendingPathComponent("worker.py"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let envDirOverrideContext = ReaderLaunchResolver.resolve(
+            options: ReaderLaunchOptions(
+                arguments: [mainExecURL.path],
+                environment: [BackendLocator.backendDirEnvironmentKey: fakePythonBackend.path],
+                bundleURL: appBundleURL
+            ),
+            validator: SyntacticDocumentIntakeValidator()
+        )
+        #expect(envDirOverrideContext.workerConfiguration.backendDirectory == fakePythonBackend.standardizedFileURL)
+        #expect(envDirOverrideContext.workerConfiguration.arguments == WorkerConfiguration.defaultArguments)
+
+        let customAnchorsContext = ReaderLaunchResolver.resolve(
+            options: ReaderLaunchOptions(
+                arguments: [mainExecURL.path],
+                environment: [:],
+                searchAnchors: [fakePythonBackend],
+                bundleURL: appBundleURL
+            ),
+            validator: SyntacticDocumentIntakeValidator()
+        )
+        #expect(customAnchorsContext.workerConfiguration.backendDirectory == fakePythonBackend.standardizedFileURL)
+        #expect(customAnchorsContext.workerConfiguration.arguments == WorkerConfiguration.defaultArguments)
+
+        let optInPythonContext = ReaderLaunchResolver.resolve(
+            options: ReaderLaunchOptions(
+                arguments: [mainExecURL.path],
+                environment: [BackendLocator.usePythonBackendEnvironmentKey: "1"],
+                bundleURL: appBundleURL
+            ),
+            validator: SyntacticDocumentIntakeValidator()
+        )
+        #expect(optInPythonContext.workerConfiguration.arguments == WorkerConfiguration.defaultArguments)
+        #expect(optInPythonContext.workerConfiguration.pythonExecutable != embeddedWorkerURL.standardizedFileURL)
+    }
+
+    @Test("Bundled phonon-engine-worker grants >= 6s graceful shutdown budget and completes 1.2s remote SSH CUDA teardown cleanly on session.shutdown()")
+    @MainActor
+    func bundledEmbeddedWorkerCompletesSlowRemoteSshTeardownOnShutdown() async throws {
+        let workspace = try TemporaryAppSupportWorkspace(prefix: "EmbeddedSlowSshShutdown")
+        defer { workspace.cleanup() }
+
+        let appBundleURL = workspace.rootURL.appendingPathComponent("phonon-reader.app", isDirectory: true)
+        let contentsURL = appBundleURL.appendingPathComponent("Contents", isDirectory: true)
+        let macOSDir = contentsURL.appendingPathComponent("MacOS", isDirectory: true)
+        try FileManager.default.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+
+        let plistXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>local.phonon.test-slow-ssh-shutdown</string>
+            <key>CFBundleExecutable</key>
+            <string>phonon-reader</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+        </dict>
+        </plist>
+        """
+        try plistXML.write(
+            to: contentsURL.appendingPathComponent("Info.plist"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let mainExecURL = macOSDir.appendingPathComponent("phonon-reader")
+        try "#!/bin/sh\nexit 0\n".write(to: mainExecURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mainExecURL.path)
+
+        // Simulate a remote CUDA session directory whose SSH teardown over WAN takes 1.2s (> 500ms) on stdin EOF.
+        let simulatedRemoteDir = workspace.rootURL.appendingPathComponent("remote-cuda-session-1200ms", isDirectory: true)
+        try FileManager.default.createDirectory(at: simulatedRemoteDir, withIntermediateDirectories: true)
+        try Data("ephemeral".utf8).write(to: simulatedRemoteDir.appendingPathComponent("server.pid"))
+
+        let cleanupMarkerURL = workspace.fileURL("ssh-cleanup-completed.marker")
+        let embeddedWorkerURL = macOSDir.appendingPathComponent(WorkerConfiguration.embeddedWorkerExecutableName)
+        let workerScript = """
+        #!/usr/bin/env python3
+        import json, shutil, sys, time
+
+        REMOTE_DIR = \(String(reflecting: simulatedRemoteDir.path))
+        CLEANUP_MARKER = \(String(reflecting: cleanupMarkerURL.path))
+
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            req = json.loads(line)
+            req_id = req["id"]
+            op = req["op"]
+            if op == "init":
+                reply = {
+                    "id": req_id,
+                    "result": {
+                        "preferences": {
+                            "theme": "dark",
+                            "font_size": 16,
+                            "voice": "Easton",
+                            "speed": 1.0,
+                            "volume": 1.0,
+                            "auto_advance_sections": True,
+                            "auto_ocr_scanned_pdf": False,
+                            "pdf_view_mode": "split",
+                        },
+                        "recent": [],
+                        "ocr_engines": ["macos_vision"],
+                        "weights_ready": True,
+                        "selected_model_cached": True,
+                    },
+                }
+            else:
+                reply = {"id": req_id, "result": {}}
+            sys.stdout.write(json.dumps(reply) + "\\n")
+            sys.stdout.flush()
+
+        # Simulate 1.2s WAN SSH teardown after stdin EOF (> old 500ms default timeout).
+        time.sleep(1.2)
+        shutil.rmtree(REMOTE_DIR, ignore_errors=True)
+        with open(CLEANUP_MARKER, "w", encoding="utf-8") as handle:
+            handle.write("PHONON_CUDA_CLEANED\\n")
+        """
+        try workerScript.write(to: embeddedWorkerURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: embeddedWorkerURL.path)
+
+        let launchOptions = ReaderLaunchOptions(
+            arguments: [mainExecURL.path],
+            environment: [
+                BackendLocator.libraryPathEnvironmentKey: workspace.libraryURL.path,
+            ],
+            currentDirectoryURL: URL(fileURLWithPath: "/tmp", isDirectory: true),
+            bundleURL: appBundleURL
+        )
+
+        let session = ReaderAppSession(
+            launchOptions: launchOptions,
+            audioOutput: SilentTestAudioOutput()
+        )
+        #expect(session.launchContext.workerConfiguration.gracefulShutdownTimeout >= .seconds(6))
+        #expect(session.launchContext.workerConfiguration.terminateEscalationTimeout >= .seconds(3))
+
+        await session.start()
+        #expect(session.appModel.isWorkerReady == true)
+        #expect(FileManager.default.fileExists(atPath: simulatedRemoteDir.path))
+
+        let outcome = await session.shutdown()
+        #expect(outcome == .completed(abortedActiveExport: false))
+        #expect(!FileManager.default.fileExists(atPath: simulatedRemoteDir.path))
+        #expect(FileManager.default.fileExists(atPath: cleanupMarkerURL.path))
+    }
 }

@@ -83,16 +83,26 @@ public final class SpeechSettingsModel {
         guard let progress = configurationProgress else {
             return "Preparing speech model…"
         }
-        if progress.phase == .downloading {
+        switch progress.phase {
+        case .sshHandshake:
+            return "Connecting to CUDA machine over SSH…"
+        case .verifyingCudaGPU:
+            return "Verifying NVIDIA CUDA GPU on remote machine…"
+        case .startingRemoteServer:
+            return "Bootstrapping remote CUDA speech server…"
+        case .forwardingTunnel:
+            return "Forwarding encrypted SSH localhost tunnel…"
+        case .downloading:
             return "Downloading model on the server…"
+        default:
+            return "Loading speech model…"
         }
-        return "Loading speech model…"
     }
 
     static func normalizedBackendKey(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if let normalized = try? SpeechTarget.normalizeBackendURL(trimmed) {
+        if let normalized = try? SpeechTarget.normalizeComputeBackend(trimmed) {
             return normalized
         }
         return trimmed

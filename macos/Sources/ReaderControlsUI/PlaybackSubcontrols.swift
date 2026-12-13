@@ -55,7 +55,10 @@ public struct PlaybackProgressIndicator: View {
                     .fill(fillColor)
                     .frame(width: max(fillWidth, fraction > 0 || isIndeterminate ? barHeight : 0))
                     .opacity(isIndeterminate ? 0.72 : 1.0)
-                    .animation(style.accessibility.transitionAnimation, value: fraction)
+                    .animation(
+                        style.accessibility.reduceMotion || isIndeterminate ? nil : .smooth(duration: 0.32),
+                        value: fraction
+                    )
             }
         }
         .frame(height: barHeight)
@@ -99,6 +102,10 @@ public struct ActiveSelectionIndicator: View {
                 Text(badgeTitle)
                     .font(style.typography.uiBadgeFont)
                     .monospacedDigit()
+                    .playbackNumber(
+                        Double(selection.clampedCurrentIndex ?? 0),
+                        reduceMotion: style.accessibility.reduceMotion
+                    )
                     .lineLimit(1)
             }
             .foregroundStyle(foreground.color)
@@ -248,6 +255,10 @@ public struct PlaybackSpeedControl: View {
                 Text(PlaybackControlFormatting.formattedSpeed(displayedSpeed))
                     .font(style.typography.uiMutedFont)
                     .monospacedDigit()
+                    .playbackNumber(
+                        displayedSpeed * 100,
+                        reduceMotion: style.accessibility.reduceMotion || tracker.isDragging
+                    )
                     .foregroundStyle(isEnabled ? palette.text.color : palette.textMuted.color)
                     .frame(minWidth: 42, alignment: .trailing)
             }
@@ -400,6 +411,10 @@ public struct PlaybackVolumeControl: View {
             ))
             .font(style.typography.uiMutedFont)
             .monospacedDigit()
+            .playbackNumber(
+                isDisplayedMuted ? 0 : displayedVolume * 100,
+                reduceMotion: style.accessibility.reduceMotion || tracker.isDragging
+            )
             .lineLimit(1)
             .foregroundStyle(palette.textMuted.color)
             .frame(minWidth: 36, alignment: .trailing)

@@ -3,6 +3,8 @@ package com.phonon.reader.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.phonon.reader.PhononReaderApp
@@ -36,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@Immutable
 data class ServerUiState(
     val isTesting: Boolean = false,
     val isConfiguringModel: Boolean = false,
@@ -47,12 +50,14 @@ data class ServerUiState(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class ExportUiState(
     val isExporting: Boolean = false,
     val done: Int = 0,
     val total: Int = 0
 )
 
+@Stable
 data class ReaderUiState(
     val document: ParsedDocument? = null,
     val isLoadingDocument: Boolean = false,
@@ -188,7 +193,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             closeDocument()
         }
         libraryRepository.removeEntry(entry.uriString)
-        documentLoader.deleteCachedCopy(entry.uriString)
+        viewModelScope.launch(Dispatchers.IO) {
+            documentLoader.deleteCachedCopy(entry.uriString)
+        }
     }
 
     fun getCoverFile(entry: LibraryEntry): File? = libraryRepository.getCoverFile(entry.coverCacheFileName)
@@ -502,10 +509,26 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         playbackController.clearError()
     }
 
-    private fun activateLoadedDocument(doc: ParsedDocument, file: File?) {
-        require(doc.sections.isNotEmpty()) { "This document has no readable sections." }
+    private suspend fun activateLoadedDocument(rawDoc: ParsedDocument, file: File?) {
+        require(rawDoc.sections.isNotEmpty()) { "This document has no readable sections." }
+        val (doc, entry) = withContext(Dispatchers.IO) {
+            val savedCoverName = libraryRepository.saveCoverBytes(
+                rawDoc.metadata.uriString,
+                rawDoc.metadata.coverImageBytes
+            )
+            // Drop multi-megabyte compressed cover bytes once persisted on Dispatchers.IO
+            val strippedDoc = if (rawDoc.metadata.coverImageBytes != null) {
+                rawDoc.copy(metadata = rawDoc.metadata.copy(coverImageBytes = null))
+            } else {
+                rawDoc
+            }
+            val upserted = libraryRepository.upsertDocument(
+                document = strippedDoc,
+                preSavedCoverFileName = savedCoverName
+            )
+            strippedDoc to upserted
+        }
         searchJob?.cancel()
-        val entry = libraryRepository.upsertDocument(doc)
         cachedDocumentFile = file
         playbackController.bindDocument(doc, entry.lastSectionIndex, entry.lastChunkIndex)
         _uiState.update {

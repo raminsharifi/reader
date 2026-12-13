@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APPDIR="${APPDIR:-$HERE}"
+
+export PATH="${APPDIR}/usr/bin:${PATH:-}"
+
+if [[ -d "${APPDIR}/usr/lib" ]]; then
+    export LD_LIBRARY_PATH="${APPDIR}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+fi
+
+# Automatically wire bundled audio.cpp runtime or Phonon weights when shipped inside AppDir.
+if [[ -z "${AUDIOCPP_HOME:-}" ]]; then
+    if [[ -d "${APPDIR}/usr/share/phonon-reader/audiocpp" ]]; then
+        export AUDIOCPP_HOME="${APPDIR}/usr/share/phonon-reader/audiocpp"
+    elif [[ -d "${APPDIR}/usr/bin/audiocpp" ]]; then
+        export AUDIOCPP_HOME="${APPDIR}/usr/bin/audiocpp"
+    fi
+fi
+
+if [[ -z "${PHONON_MODEL_DIR:-}" && -d "${APPDIR}/usr/share/phonon-reader/models" ]]; then
+    export PHONON_MODEL_DIR="${APPDIR}/usr/share/phonon-reader/models"
+fi
+
+exec "${APPDIR}/usr/bin/phonon-reader" "$@"

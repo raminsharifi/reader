@@ -336,7 +336,7 @@ public struct DocumentBookmarksView: View {
             return .ignored
         }
         focusedItem = ScopedBookmarkFocus(documentID: documentID, itemID: nextID)
-        if let animation = style.accessibility.transitionAnimation {
+        if let animation = $style.scroll {
             withAnimation(animation) {
                 proxy.scrollTo(nextID, anchor: .center)
             }

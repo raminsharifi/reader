@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import com.phonon.reader.model.BookmarkEntry
@@ -41,12 +42,14 @@ class LibraryRepository(context: Context) {
     private val _recent = MutableStateFlow(payload.recent)
     val recent: StateFlow<List<LibraryEntry>> = _recent.asStateFlow()
 
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     // One app-scoped writer preserves ordering. During slider drags only the newest
     // pending snapshot matters, since every snapshot includes all earlier edits.
     private val pendingWrites = Channel<LibraryStorePayload>(Channel.CONFLATED)
 
     init {
-        CoroutineScope(Dispatchers.IO).launch {
+        ioScope.launch {
             val temp = File(storeFile.parentFile, ".library.json.tmp")
             for (snapshot in pendingWrites) {
                 try {
@@ -79,39 +82,73 @@ class LibraryRepository(context: Context) {
         updated
     }
 
-    fun upsertDocument(document: ParsedDocument): LibraryEntry = synchronized(lock) {
-        val meta = document.metadata
-        val existing = payload.recent.firstOrNull { it.uriString == meta.uriString }
-        val coverName = saveCoverIfPresent(meta.uriString, meta.coverImageBytes) ?: existing?.coverCacheFileName
+    /**
+     * Writes cover bytes synchronously on the caller's `Dispatchers.IO` worker thread
+     * outside `lock` so main-thread transitions perform zero synchronous disk writes.
+     */
+    fun saveCoverBytes(uriString: String, bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty()) return null
+        val name = computeCoverFileName(uriString)
+        val file = File(coversDir, name)
+        runCatching { file.writeBytes(bytes) }
+        return name
+    }
 
-        val maxSection = (document.totalSections - 1).coerceAtLeast(0)
-        val preservedSection = (existing?.lastSectionIndex ?: 0).coerceIn(0, maxSection)
-        val maxChunk = (document.sections.getOrNull(preservedSection)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
-        val preservedChunk = (existing?.lastChunkIndex ?: 0).coerceIn(0, maxChunk)
+    fun upsertDocument(
+        document: ParsedDocument,
+        preSavedCoverFileName: String? = null
+    ): LibraryEntry {
+        var asyncCoverWrite: Pair<File, ByteArray>? = null
+        val entry = synchronized(lock) {
+            val meta = document.metadata
+            val existing = payload.recent.firstOrNull { it.uriString == meta.uriString }
+            val coverBytes = meta.coverImageBytes
+            val coverName = when {
+                !preSavedCoverFileName.isNullOrBlank() -> preSavedCoverFileName
+                coverBytes != null && coverBytes.isNotEmpty() -> {
+                    val computed = computeCoverFileName(meta.uriString)
+                    asyncCoverWrite = File(coversDir, computed) to coverBytes
+                    computed
+                }
+                else -> existing?.coverCacheFileName
+            }
 
-        val entry = LibraryEntry(
-            uriString = meta.uriString,
-            title = meta.title,
-            author = meta.author,
-            format = meta.format,
-            lastSectionIndex = preservedSection,
-            lastChunkIndex = preservedChunk,
-            totalSections = document.totalSections,
-            voice = existing?.voice ?: payload.preferences.voice,
-            speed = existing?.speed ?: payload.preferences.speed,
-            lastOpenedEpochMs = System.currentTimeMillis(),
-            bookmarks = existing?.bookmarks ?: emptyList(),
-            coverCacheFileName = coverName
-        )
+            val maxSection = (document.totalSections - 1).coerceAtLeast(0)
+            val preservedSection = (existing?.lastSectionIndex ?: 0).coerceIn(0, maxSection)
+            val maxChunk = (document.sections.getOrNull(preservedSection)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
+            val preservedChunk = (existing?.lastChunkIndex ?: 0).coerceIn(0, maxChunk)
 
-        val nextRecent = buildList {
-            add(entry)
-            addAll(payload.recent.filterNot { it.uriString == meta.uriString }.take(49))
+            val created = LibraryEntry(
+                uriString = meta.uriString,
+                title = meta.title,
+                author = meta.author,
+                format = meta.format,
+                lastSectionIndex = preservedSection,
+                lastChunkIndex = preservedChunk,
+                totalSections = document.totalSections,
+                voice = existing?.voice ?: payload.preferences.voice,
+                speed = existing?.speed ?: payload.preferences.speed,
+                lastOpenedEpochMs = System.currentTimeMillis(),
+                bookmarks = existing?.bookmarks ?: emptyList(),
+                coverCacheFileName = coverName
+            )
+
+            val nextRecent = buildList {
+                add(created)
+                addAll(payload.recent.filterNot { it.uriString == meta.uriString }.take(49))
+            }
+            payload = payload.copy(recent = nextRecent)
+            persistLocked()
+            _recent.value = nextRecent
+            created
         }
-        payload = payload.copy(recent = nextRecent)
-        persistLocked()
-        _recent.value = nextRecent
-        entry
+
+        asyncCoverWrite?.let { (targetFile, bytes) ->
+            ioScope.launch {
+                runCatching { targetFile.writeBytes(bytes) }
+            }
+        }
+        return entry
     }
 
     fun updatePosition(uriString: String, sectionIndex: Int, chunkIndex: Int) = synchronized(lock) {
@@ -171,22 +208,25 @@ class LibraryRepository(context: Context) {
             updatedBookmarks
         }
 
-    fun removeEntry(uriString: String) = synchronized(lock) {
-        val removed = payload.recent.firstOrNull { it.uriString == uriString }
-        removed?.coverCacheFileName?.let { File(coversDir, it).delete() }
-        val nextRecent = payload.recent.filterNot { it.uriString == uriString }
-        payload = payload.copy(recent = nextRecent)
-        persistLocked()
-        _recent.value = nextRecent
+    fun removeEntry(uriString: String) {
+        val coverFileToDelete = synchronized(lock) {
+            val removed = payload.recent.firstOrNull { it.uriString == uriString }
+            val nextRecent = payload.recent.filterNot { it.uriString == uriString }
+            payload = payload.copy(recent = nextRecent)
+            persistLocked()
+            _recent.value = nextRecent
+            removed?.coverCacheFileName?.let { File(coversDir, it) }
+        }
+        if (coverFileToDelete != null) {
+            ioScope.launch {
+                runCatching { coverFileToDelete.delete() }
+            }
+        }
     }
 
-    private fun saveCoverIfPresent(uriString: String, bytes: ByteArray?): String? {
-        if (bytes == null || bytes.isEmpty()) return null
+    private fun computeCoverFileName(uriString: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(uriString.toByteArray(Charsets.UTF_8))
-        val name = digest.take(12).joinToString("") { "%02x".format(it) } + ".img"
-        val file = File(coversDir, name)
-        runCatching { file.writeBytes(bytes) }
-        return name
+        return digest.take(12).joinToString("") { "%02x".format(it) } + ".img"
     }
 
     private fun loadFromDisk(): LibraryStorePayload {

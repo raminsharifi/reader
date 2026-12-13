@@ -156,6 +156,15 @@ public struct SpeechTarget: Hashable, Codable, Sendable {
         !backend.isEmpty
     }
 
+    /// True when `backend` targets a remote CUDA machine over SSH (e.g. `user@gpu-host` or
+    /// `ssh://user@host:2222`) rather than local hardware (`""`) or a direct `http(s)://` server.
+    public var isRemoteCudaSSH: Bool {
+        let trimmed = backend.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        return !lower.hasPrefix("http://") && !lower.hasPrefix("https://")
+    }
+
     public var usesBundledModel: Bool {
         backend.isEmpty && model == nil
     }
@@ -254,6 +263,189 @@ public struct SpeechTarget: Hashable, Codable, Sendable {
             throw .invalidBackendURL(rawValue)
         }
         return result
+    }
+
+    /// Normalizes a compute/speech backend target supporting empty local hardware (`""`),
+    /// HTTP/HTTPS speech server URLs (`https://...`), and SSH CUDA machine addresses
+    /// (`user@gpu-host`, `gpu-host:2222`, `ssh://user@host:2222`, or `~/.ssh/config` host aliases).
+    public static func normalizeComputeBackend(_ rawValue: String) throws(ReaderError) -> String {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return ""
+        }
+        if trimmed.contains(where: \.isWhitespace)
+            || trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            || trimmed.hasPrefix("-")
+        {
+            throw .invalidBackendURL(rawValue)
+        }
+
+        if let schemeRange = trimmed.range(of: "://") {
+            let scheme = trimmed[..<schemeRange.lowerBound].lowercased()
+            if scheme == "http" || scheme == "https" {
+                return try normalizeBackendURL(trimmed)
+            }
+            guard scheme == "ssh", let components = URLComponents(string: trimmed) else {
+                throw .invalidBackendURL(rawValue)
+            }
+            guard components.password == nil,
+                  components.percentEncodedQuery == nil,
+                  components.percentEncodedFragment == nil
+            else {
+                throw .invalidBackendURL(rawValue)
+            }
+            let path = components.percentEncodedPath
+            guard path.isEmpty || path == "/" else {
+                throw .invalidBackendURL(rawValue)
+            }
+            guard let host = components.host, !host.isEmpty, isValidSSHHost(host) else {
+                throw .invalidBackendURL(rawValue)
+            }
+            if let user = components.user {
+                guard !user.isEmpty, isValidSSHUser(user) else {
+                    throw .invalidBackendURL(rawValue)
+                }
+            }
+            if let port = components.port, !(1...65535).contains(port) {
+                throw .invalidBackendURL(rawValue)
+            }
+
+            var out = "ssh://"
+            if let user = components.user, !user.isEmpty {
+                out += "\(user)@"
+            }
+            out += components.percentEncodedHost ?? host
+            if let port = components.port {
+                out += ":\(port)"
+            }
+            return out
+        }
+
+        let forbiddenCharacters = CharacterSet(charactersIn: ";|&$`<>()\\'\"*?!~{}#/")
+        if trimmed.unicodeScalars.contains(where: { forbiddenCharacters.contains($0) }) {
+            throw .invalidBackendURL(rawValue)
+        }
+
+        let strippedBody: String
+        if trimmed.lowercased().hasPrefix("ssh:") {
+            strippedBody = String(trimmed.dropFirst(4))
+        } else {
+            strippedBody = trimmed
+        }
+        guard !strippedBody.isEmpty, !strippedBody.hasPrefix("-") else {
+            throw .invalidBackendURL(rawValue)
+        }
+
+        let remainder: String
+        if let atIndex = strippedBody.firstIndex(of: "@") {
+            let user = String(strippedBody[..<atIndex])
+            let afterAt = String(strippedBody[strippedBody.index(after: atIndex)...])
+            guard !user.isEmpty, !afterAt.isEmpty, !afterAt.contains("@"), isValidSSHUser(user) else {
+                throw .invalidBackendURL(rawValue)
+            }
+            remainder = afterAt
+        } else {
+            remainder = strippedBody
+        }
+
+        if remainder.hasPrefix("[") {
+            guard let closeIndex = remainder.firstIndex(of: "]") else {
+                throw .invalidBackendURL(rawValue)
+            }
+            let ipv6Inner = String(remainder[remainder.index(after: remainder.startIndex)..<closeIndex])
+            guard !ipv6Inner.isEmpty, ipv6Inner.contains(":"), isValidIPv6Literal(ipv6Inner) else {
+                throw .invalidBackendURL(rawValue)
+            }
+            let tail = String(remainder[remainder.index(after: closeIndex)...])
+            if !tail.isEmpty {
+                guard tail.hasPrefix(":"),
+                      let port = Int(tail.dropFirst()),
+                      (1...65535).contains(port)
+                else {
+                    throw .invalidBackendURL(rawValue)
+                }
+            }
+        } else if let lastColon = remainder.lastIndex(of: ":") {
+            if remainder.firstIndex(of: ":") != lastColon {
+                guard isValidIPv6Literal(remainder) else {
+                    throw .invalidBackendURL(rawValue)
+                }
+            } else {
+                let hostPart = String(remainder[..<lastColon])
+                let portPart = String(remainder[remainder.index(after: lastColon)...])
+                guard isValidSSHHost(hostPart),
+                      let port = Int(portPart),
+                      (1...65535).contains(port)
+                else {
+                    throw .invalidBackendURL(rawValue)
+                }
+            }
+        } else {
+            guard isValidSSHHost(remainder) else {
+                throw .invalidBackendURL(rawValue)
+            }
+        }
+
+        return strippedBody
+    }
+
+    private static func isValidSSHUser(_ user: String) -> Bool {
+        let scalars = Array(user.unicodeScalars)
+        guard !scalars.isEmpty, scalars.count <= 128, !user.hasPrefix("-") else {
+            return false
+        }
+        return scalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F, 0x2B:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    private static func isValidSSHHost(_ rawHost: String) -> Bool {
+        var host = rawHost
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+            return isValidIPv6Literal(host)
+        }
+        if host.contains(":") {
+            return isValidIPv6Literal(host)
+        }
+        let scalars = Array(host.unicodeScalars)
+        guard !scalars.isEmpty,
+              scalars.count <= 253,
+              !host.hasPrefix("-"),
+              !host.hasPrefix("."),
+              !host.hasSuffix("-"),
+              !host.contains("..")
+        else {
+            return false
+        }
+        return scalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    private static func isValidIPv6Literal(_ literal: String) -> Bool {
+        let scalars = Array(literal.unicodeScalars)
+        guard !scalars.isEmpty, scalars.count <= 64, literal.contains(":") else {
+            return false
+        }
+        return scalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, 0x41...0x46, 0x61...0x66, 0x3A, 0x2E:
+                true
+            default:
+                false
+            }
+        }
     }
 
     /// Normalizes a Hugging Face repo ID, `hf://` URI, or model page URL matching `app.speech_models.normalize_repo`.
@@ -378,7 +570,7 @@ public struct SpeechPreferencesUpdate: Hashable, Codable, Sendable {
         speechModel: SpeechModel?,
         speechModelVoice: String = ReaderPreferences.defaultModelVoice
     ) throws(ReaderError) {
-        let normalizedBackend = try SpeechTarget.normalizeBackendURL(speechBackend)
+        let normalizedBackend = try SpeechTarget.normalizeComputeBackend(speechBackend)
         if normalizedBackend.isEmpty {
             if let speechModel, !speechModel.isCompatibleWithLocalBackend {
                 throw .modelConfigurationFailed(
@@ -411,7 +603,7 @@ public struct SpeechPreferencesUpdate: Hashable, Codable, Sendable {
         let rawBackend = try container.decodeIfPresent(String.self, forKey: .speechBackend) ?? ""
         let normalizedBackend: String
         do {
-            normalizedBackend = try SpeechTarget.normalizeBackendURL(rawBackend)
+            normalizedBackend = try SpeechTarget.normalizeComputeBackend(rawBackend)
         } catch {
             throw DecodingError.dataCorruptedError(
                 forKey: .speechBackend,

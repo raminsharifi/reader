@@ -100,6 +100,13 @@ struct WorkspaceHostedViewTests {
                 && HostedWorkspaceHelpers.findTextViews(in: hosting).first?.highlightedChunkIndex == 0
         }
         #expect(sectionTwoLoaded)
+        // The turn cue belongs to the header. Navigating must retain the same text view,
+        // and the accessible position must reflect the destination immediately.
+        #expect(HostedWorkspaceHelpers.findTextViews(in: hosting).first === textView)
+        let position = try #require(
+            HostedWorkspaceHelpers.findElement(in: hosting, identifier: WorkspaceAccessibilityID.sectionProgress)
+        )
+        #expect(HostedWorkspaceHelpers.accessibilityLabel(of: position) == "Chapter 2 of 2")
 
         await appModel.shutdown()
     }

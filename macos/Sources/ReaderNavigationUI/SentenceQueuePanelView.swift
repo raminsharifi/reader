@@ -93,7 +93,7 @@ public struct SentenceQueuePanelView: View {
                             scrollToItem(
                                 targetID,
                                 proxy: proxy,
-                                animated: !style.accessibility.reduceMotion
+                                animated: !$style.reduced
                             )
                         }
                     }
@@ -253,11 +253,8 @@ public struct SentenceQueuePanelView: View {
             SentenceQueueBuilder.activate(item: item, actions: actions)
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(item.isActive ? palette.playbackAccent.color : .clear)
-                    .frame(width: style.metrics.highlightGutterIndicatorWidth)
+                NavigationLocationIndicator(isActive: item.isActive)
                     .frame(minHeight: 18)
-                    .accessibilityHidden(true)
 
                 leadingBadge(for: item, palette: palette)
 
@@ -382,7 +379,7 @@ public struct SentenceQueuePanelView: View {
         proxy: ScrollViewProxy,
         animated: Bool
     ) {
-        if animated, let animation = style.accessibility.transitionAnimation {
+        if animated, let animation = $style.scroll {
             withAnimation(animation) {
                 proxy.scrollTo(targetID, anchor: .center)
             }
@@ -418,7 +415,7 @@ public struct SentenceQueuePanelView: View {
         }
         let nextID = rows[nextIndex].id
         focusedItemID = nextID
-        scrollToItem(nextID, proxy: proxy, animated: !style.accessibility.reduceMotion)
+        scrollToItem(nextID, proxy: proxy, animated: !$style.reduced)
         return .handled
     }
 

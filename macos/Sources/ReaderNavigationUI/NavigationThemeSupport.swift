@@ -78,6 +78,11 @@ struct ResolvedNavigationThemeStyle: DynamicProperty {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.legibilityWeight) private var legibilityWeight
 
+    /// Motion is disabled when either the live system setting or the injected theme requests it.
+    var projectedValue: NavigationMotion {
+        NavigationMotion(preferences: injectedStyle?.accessibility ?? .standard, systemReduceMotion: reduceMotion)
+    }
+
     var wrappedValue: ReaderThemeStyle {
         let liveAccessibility = ReaderAccessibilityPreferences(
             contrast: ReaderContrastMode(colorSchemeContrast),
@@ -90,6 +95,37 @@ struct ResolvedNavigationThemeStyle: DynamicProperty {
             injected: injectedStyle,
             liveAccessibility: liveAccessibility
         )
+    }
+}
+
+struct NavigationMotion {
+    let reduced: Bool
+    let scroll: Animation?
+
+    init(preferences: ReaderAccessibilityPreferences, systemReduceMotion: Bool) {
+        reduced = systemReduceMotion || preferences.reduceMotion
+        scroll = systemReduceMotion ? nil : preferences.transitionAnimation
+    }
+
+    var glide: Animation? { reduced ? nil : .spring(duration: 0.32, bounce: 0.06) }
+    var response: Animation? { reduced ? nil : .spring(duration: 0.24, bounce: 0.14) }
+}
+
+/// Keep a fixed gutter even while the accent grows or recedes. Lazy rows can appear
+/// out of order during scrolling, so each indicator settles within its own bounds.
+struct NavigationLocationIndicator: View {
+    let isActive: Bool
+    @ResolvedNavigationThemeStyle private var style
+
+    var body: some View {
+        Capsule()
+            .fill(style.palette.playbackAccent.color)
+            .frame(width: style.metrics.highlightGutterIndicatorWidth)
+            .scaleEffect(x: 1, y: isActive ? 1 : 0.24)
+            .opacity(isActive ? 1 : 0)
+            .animation($style.response, value: isActive)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

@@ -55,7 +55,7 @@ public final class ReaderAppSession {
     @ObservationIgnored private let services: ReaderServices
     @ObservationIgnored private let managedBackend: ManagedReaderWorkerBackend?
     @ObservationIgnored private let validator: any DocumentIntakeValidating
-    @ObservationIgnored private let shutdownTimeout: Duration
+    @ObservationIgnored private let explicitShutdownTimeout: Duration?
     @ObservationIgnored private var activeExportTerminationHandler: ActiveExportTerminationHandler
 
     @ObservationIgnored private let securityScopes = SecurityScopedAccessTracker()
@@ -94,7 +94,7 @@ public final class ReaderAppSession {
         audioOutput: (any AudioPlaybackOutput)? = nil,
         validator: any DocumentIntakeValidating = FileSystemDocumentIntakeValidator(),
         timeProvider: any TimeProviding = SystemTimeProvider(),
-        shutdownTimeout: Duration = ReaderAppSession.defaultShutdownTimeout,
+        shutdownTimeout: Duration? = nil,
         activeExportTerminationHandler: @escaping ActiveExportTerminationHandler = { _ in .cancelTermination },
         onWorkerStderr: (@Sendable (String) -> Void)? = nil
     ) {
@@ -120,7 +120,7 @@ public final class ReaderAppSession {
             managedBackend: managedBackend,
             launchContext: context,
             validator: validator,
-            shutdownTimeout: shutdownTimeout,
+            explicitShutdownTimeout: shutdownTimeout,
             activeExportTerminationHandler: activeExportTerminationHandler
         )
     }
@@ -130,7 +130,7 @@ public final class ReaderAppSession {
         services: ReaderServices,
         launchContext: ReaderLaunchContext = ReaderLaunchContext(),
         validator: any DocumentIntakeValidating = FileSystemDocumentIntakeValidator(),
-        shutdownTimeout: Duration = ReaderAppSession.defaultShutdownTimeout,
+        shutdownTimeout: Duration? = nil,
         activeExportTerminationHandler: @escaping ActiveExportTerminationHandler = { _ in .cancelTermination }
     ) {
         self.init(
@@ -138,7 +138,7 @@ public final class ReaderAppSession {
             managedBackend: nil,
             launchContext: launchContext,
             validator: validator,
-            shutdownTimeout: shutdownTimeout,
+            explicitShutdownTimeout: shutdownTimeout,
             activeExportTerminationHandler: activeExportTerminationHandler
         )
     }
@@ -148,14 +148,14 @@ public final class ReaderAppSession {
         managedBackend: ManagedReaderWorkerBackend?,
         launchContext: ReaderLaunchContext,
         validator: any DocumentIntakeValidating,
-        shutdownTimeout: Duration,
+        explicitShutdownTimeout: Duration?,
         activeExportTerminationHandler: @escaping ActiveExportTerminationHandler
     ) {
         self.services = services
         self.managedBackend = managedBackend
         self.launchContext = launchContext
         self.validator = validator
-        self.shutdownTimeout = shutdownTimeout
+        self.explicitShutdownTimeout = explicitShutdownTimeout
         self.activeExportTerminationHandler = activeExportTerminationHandler
 
         let sessionHook = WeakSessionHook()
@@ -1032,7 +1032,7 @@ public final class ReaderAppSession {
 
         let primaryResult = await Self.raceTask(
             shutdownTask,
-            againstTimeout: shutdownTimeout,
+            againstTimeout: effectiveShutdownTimeout,
             sleep: { [time = services.time] duration in
                 try await time.sleep(for: duration)
             }
@@ -1078,6 +1078,17 @@ public final class ReaderAppSession {
             securityScopes.releaseAll()
             return .timedOut(abortedActiveExport: abortedActiveExport)
         }
+    }
+
+    private var effectiveShutdownTimeout: Duration {
+        if let explicitShutdownTimeout {
+            return explicitShutdownTimeout
+        }
+        let workerGraceful = launchContext.workerConfiguration.gracefulShutdownTimeout
+        if workerGraceful > .zero {
+            return max(Self.defaultShutdownTimeout, workerGraceful + .seconds(2))
+        }
+        return Self.defaultShutdownTimeout
     }
 
     private var fallbackWorkerStopTimeout: Duration {

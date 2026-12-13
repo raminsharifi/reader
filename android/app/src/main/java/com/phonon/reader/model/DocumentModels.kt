@@ -1,5 +1,7 @@
 package com.phonon.reader.model
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -19,6 +21,7 @@ enum class BlockKind {
     OCR
 }
 
+@Immutable
 data class SpeechChunk(
     val chunkIndex: Int,
     val text: String,
@@ -27,6 +30,7 @@ data class SpeechChunk(
     val isOcr: Boolean = false
 )
 
+@Immutable
 data class ParagraphBlock(
     val index: Int,
     val text: String,
@@ -35,6 +39,7 @@ data class ParagraphBlock(
     val chunkIndices: List<Int> = emptyList()
 )
 
+@Immutable
 data class TocEntry(
     val title: String,
     val sectionIndex: Int,
@@ -42,6 +47,7 @@ data class TocEntry(
     val children: List<TocEntry> = emptyList()
 )
 
+@Immutable
 data class DocumentSection(
     val index: Int,
     val title: String,
@@ -55,6 +61,7 @@ data class DocumentSection(
     val plainText: String get() = paragraphs.filter { it.text.isNotBlank() }.joinToString("\n\n") { it.text }
 }
 
+@Stable
 data class DocumentMetadata(
     val uriString: String,
     val title: String,
@@ -68,6 +75,7 @@ data class DocumentMetadata(
     val description: String = ""
 )
 
+@Immutable
 data class SearchHit(
     val sectionIndex: Int,
     val sectionTitle: String,
@@ -75,6 +83,7 @@ data class SearchHit(
     val snippet: String
 )
 
+@Immutable
 @Serializable
 data class BookmarkEntry(
     val sectionIndex: Int,
@@ -83,6 +92,7 @@ data class BookmarkEntry(
     val createdIso: String = ""
 )
 
+@Immutable
 @Serializable
 data class LibraryEntry(
     val uriString: String,
@@ -99,6 +109,7 @@ data class LibraryEntry(
     val coverCacheFileName: String? = null
 )
 
+@Immutable
 data class ParsedDocument(
     val metadata: DocumentMetadata,
     val sections: List<DocumentSection>,

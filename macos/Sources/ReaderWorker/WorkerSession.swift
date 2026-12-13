@@ -286,9 +286,24 @@ final class SerialNDJSONFramerBox: @unchecked Sendable {
     }
 }
 
+/// Exclusive-queue wrapper around `WorkerStreamFramer` so the stdout `PipeStreamReader`
+/// serial queue can frame interleaved NDJSON lines and `\0PHB` binary payloads without extra locks.
+final class SerialWorkerStreamFramerBox: @unchecked Sendable {
+    private var framer = WorkerStreamFramer()
+
+    func append(_ bytes: UnsafeBufferPointer<UInt8>) -> [WorkerStdoutFrame] {
+        framer.append(bytes)
+    }
+
+    func finish() -> WorkerStreamTrailingEOF {
+        framer.finish()
+    }
+}
+
 enum StdoutStreamEvent: Sendable {
-    case line(Data)
+    case frame(WorkerStdoutFrame)
     case trailingFragment(Data)
+    case truncatedBinaryEOF(Int)
     case readError(Int32)
 }
 
@@ -341,7 +356,7 @@ final class WorkerSession: @unchecked Sendable {
         self.process = process
 
         let (stdoutStream, stdoutContinuation) = AsyncStream<StdoutStreamEvent>.makeStream()
-        let framerBox = SerialNDJSONFramerBox()
+        let framerBox = SerialWorkerStreamFramerBox()
         let backpressure = StdoutBackpressureController(thresholds: backpressureThresholds)
 
         let constructedWriter: NonBlockingPipeWriter
@@ -362,21 +377,26 @@ final class WorkerSession: @unchecked Sendable {
                     fileHandle: stdoutPipe.fileHandleForReading,
                     label: "phonon.reader.worker.stdout.\(sessionID)",
                     onChunk: { bytes in
-                        let lines = framerBox.append(bytes)
-                        guard !lines.isEmpty else { return true }
-                        let totalBytes = lines.reduce(0) { $0 + $1.count }
+                        let frames = framerBox.append(bytes)
+                        guard !frames.isEmpty else { return true }
+                        let totalBytes = frames.reduce(0) { $0 + $1.accountedByteCount }
                         let shouldContinue = backpressure.willYield(
-                            eventCount: lines.count,
+                            eventCount: frames.count,
                             byteCount: totalBytes
                         )
-                        for line in lines {
-                            stdoutContinuation.yield(.line(line))
+                        for frame in frames {
+                            stdoutContinuation.yield(.frame(frame))
                         }
                         return shouldContinue
                     },
                     onEOF: { errorCode in
-                        if let trailing = framerBox.finish() {
+                        switch framerBox.finish() {
+                        case .none:
+                            break
+                        case let .ndjsonFragment(trailing):
                             stdoutContinuation.yield(.trailingFragment(trailing))
+                        case let .truncatedBinaryFrame(byteCount):
+                            stdoutContinuation.yield(.truncatedBinaryEOF(byteCount))
                         }
                         if let errorCode {
                             stdoutContinuation.yield(.readError(errorCode))
@@ -441,8 +461,8 @@ final class WorkerSession: @unchecked Sendable {
         let consumer = Task.detached(priority: .userInitiated) { [weak owner] in
             var readErrorCode: Int32?
             for await event in stdoutStream {
-                if case let .line(lineData) = event {
-                    if backpressure.didConsume(byteCount: lineData.count) {
+                if case let .frame(frame) = event {
+                    if backpressure.didConsume(byteCount: frame.accountedByteCount) {
                         stdoutReaderRef.resumeReading()
                     }
                 }
@@ -452,18 +472,38 @@ final class WorkerSession: @unchecked Sendable {
                 guard let owner else { return }
 
                 switch event {
-                case let .line(lineData):
-                    await Self.processCompleteLine(
-                        lineData,
-                        sessionID: sessionID,
-                        owner: owner
-                    )
+                case let .frame(frame):
+                    switch frame {
+                    case let .ndjsonLine(lineData):
+                        await Self.processCompleteLine(
+                            lineData,
+                            sessionID: sessionID,
+                            owner: owner
+                        )
+                    case let .binaryFrame(requestID, kind, payload):
+                        await Self.processBinaryFrame(
+                            id: requestID,
+                            kind: kind,
+                            payload: payload,
+                            sessionID: sessionID,
+                            owner: owner
+                        )
+                    case let .protocolViolation(detail):
+                        await owner.handleProtocolViolation(
+                            sessionID: sessionID,
+                            detail: detail
+                        )
+                    }
                 case let .trailingFragment(fragmentData):
                     await Self.processTrailingFragment(
                         fragmentData,
                         sessionID: sessionID,
                         owner: owner
                     )
+                case .truncatedBinaryEOF:
+                    // Ignore incomplete mid-crash binary frames at EOF so `handleStdoutEOF`
+                    // surfaces `ReaderError.workerTerminated` identically to truncated NDJSON.
+                    break
                 case let .readError(code):
                     readErrorCode = code
                 }
@@ -639,6 +679,65 @@ final class WorkerSession: @unchecked Sendable {
                     error: error,
                     isUnambiguousTerminal: false
                 )
+            }
+        }
+    }
+
+    private static func processBinaryFrame(
+        id requestID: Int,
+        kind: WorkerBinaryFrameKind,
+        payload: Data,
+        sessionID: UInt64,
+        owner: ReaderWorker
+    ) async {
+        switch await owner.lookupRequestTarget(sessionID: sessionID, id: requestID) {
+        case .unknown:
+            return
+        case .orphanedSynthesis:
+            if kind == .synthesizeWAV {
+                await owner.completeOrphanedSynthesis(sessionID: sessionID, id: requestID)
+            } else {
+                await owner.failOrphanedSynthesisProtocolViolation(
+                    sessionID: sessionID,
+                    id: requestID,
+                    error: .malformedPayload(
+                        detail: "Worker binary reply kind '\(kind.wireLabel)' did not match cancelled 'synthesize' (id \(requestID))."
+                    )
+                )
+            }
+            return
+        case let .pending(pending):
+            let decoded = WorkerErrorMapper.decodeBinaryFrame(
+                id: requestID,
+                kind: kind,
+                payload: payload,
+                operation: pending.operation
+            )
+            switch decoded {
+            case let .result(value):
+                await owner.completePendingRequest(
+                    sessionID: sessionID,
+                    id: requestID,
+                    value: value
+                )
+            case let .terminalFailure(error):
+                await owner.failPendingRequest(
+                    sessionID: sessionID,
+                    id: requestID,
+                    error: error,
+                    isUnambiguousTerminal: true
+                )
+            case let .nonTerminalMalformed(error):
+                await owner.failPendingRequest(
+                    sessionID: sessionID,
+                    id: requestID,
+                    error: error,
+                    isUnambiguousTerminal: false
+                )
+            case let .exportProgress(progress):
+                pending.deliverExportProgress(progress)
+            case let .modelProgress(progress):
+                pending.deliverModelProgress(progress)
             }
         }
     }

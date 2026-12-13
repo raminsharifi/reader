@@ -12,10 +12,18 @@ import tempfile
 import threading
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+
+try:
+    from pydantic_core import from_json as _pydantic_from_json
+    from pydantic_core import to_json as _pydantic_to_json
+except ImportError:  # pragma: no cover - graceful stdlib JSON fallback
+    _pydantic_from_json = None
+    _pydantic_to_json = None
 
 from app.firecrawl_ocr import detect_ocr_engines
 from app.text_chunker import chunk_text_strings
@@ -24,6 +32,53 @@ from desktop_reader.library_store import LibraryStore
 from desktop_reader.models import DocumentFormat, DocumentSection, EmbeddedImage, ParsedDocument, TocEntry
 from desktop_reader.parsers import open_document
 from desktop_reader.speech import ModelProgress, SpeechTarget, configure_speech, list_speech_catalog
+
+
+_BINARY_IPC_MAGIC = b"\x00PHB"
+_BINARY_KIND_SYNTHESIZE = 1
+_BINARY_KIND_RENDER = 2
+_BINARY_FRAME_HEADER = struct.Struct("<4sB3sqI")
+_MAX_BINARY_IPC_PAYLOAD = 134_217_728  # 128 MiB
+_INT64_MIN = -(1 << 63)
+_INT64_MAX_EXCL = 1 << 63
+
+
+def _json_fallback_default(obj: Any) -> Any:
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return asdict(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _to_json_bytes(value: Any) -> bytes:
+    """Serialize `value` to compact RFC 8259 UTF-8 JSON bytes via Rust `pydantic_core`."""
+    if _pydantic_to_json is not None:
+        try:
+            return _pydantic_to_json(value)
+        except (TypeError, ValueError):
+            pass
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=_json_fallback_default,
+    ).encode("utf-8")
+
+
+def _from_json(raw: bytes | str) -> Any:
+    """Deserialize UTF-8 JSON bytes or str via Rust `pydantic_core`."""
+    if _pydantic_from_json is not None:
+        return _pydantic_from_json(raw)
+    return json.loads(raw)
+
+
+def _can_emit_binary_frame(binary_ipc: bool, request_id: Any, payload: bytes) -> bool:
+    """Return True when a payload qualifies for a 20-byte `\\x00PHB` binary IPC frame."""
+    return (
+        binary_ipc
+        and type(request_id) is int
+        and _INT64_MIN <= request_id < _INT64_MAX_EXCL
+        and len(payload) <= _MAX_BINARY_IPC_PAYLOAD
+    )
 
 
 def encode(data: bytes | None) -> str:
@@ -195,20 +250,37 @@ class _Book:
     cover_b64: str
     section_payloads: list[dict]
     toc_payload: list[dict]
+    section_json_fragments: list[bytes] = field(default_factory=list)
+    toc_json_bytes: bytes = b"[]"
+    sections_json_bytes: bytes | None = None
     ocr_lock: threading.Lock = field(default_factory=threading.Lock)
     _retainable: bool | None = None
 
     @classmethod
     def from_document(cls, document: ParsedDocument, fingerprint: tuple) -> _Book:
-        """Precompute wire payloads once so book switches/reopens return in O(1)."""
+        """Precompute wire payloads and UTF-8 JSON fragments once so reopens return in O(1)."""
+        sec_payloads = [section_payload(section) for section in document.sections]
+        toc = _toc_payload(document.toc)
+        sec_fragments = [_to_json_bytes(payload) for payload in sec_payloads]
         return cls(
             document=document,
             fingerprint=fingerprint,
             ocr_text={},
             cover_b64=encode(document.metadata.cover_image),
-            section_payloads=[section_payload(section) for section in document.sections],
-            toc_payload=_toc_payload(document.toc),
+            section_payloads=sec_payloads,
+            toc_payload=toc,
+            section_json_fragments=sec_fragments,
+            toc_json_bytes=_to_json_bytes(toc),
+            sections_json_bytes=b"[" + b",".join(sec_fragments) + b"]",
         )
+
+    def get_sections_json_bytes(self) -> bytes:
+        """Return cached `[sec0,sec1,...]` UTF-8 JSON bytes, rebuilding lazily after OCR."""
+        cached = self.sections_json_bytes
+        if cached is None:
+            cached = b"[" + b",".join(self.section_json_fragments) + b"]"
+            self.sections_json_bytes = cached
+        return cached
 
     def can_retain(self) -> bool:
         """Bound inactive-book memory in a single short-circuiting pass (cached until OCR)."""
@@ -325,6 +397,90 @@ class DocumentService:
     def recent(self) -> list[dict]:
         return [asdict(entry) for entry in self.library.list_recent()]
 
+    def _activate_opened_book(self, args: dict) -> tuple[_Book, Any]:
+        book = self._load(args["path"])
+        document = book.document
+        preferences = self.library.get_preferences()
+        entry = self.library.upsert_document(
+            document,
+            voice=preferences["voice"],
+            speed=preferences["speed"],
+            preserve_position=True,
+        )
+        doc_id = args["document"]
+        with self._state_lock:
+            if self._active is not book:
+                old = self._active
+                self._previous = (
+                    old
+                    if old and old.fingerprint[0] != book.fingerprint[0] and old.can_retain()
+                    else None
+                )
+                self._active = book
+            self.document_id = doc_id
+        return book, entry
+
+    def open_wire_json(
+        self,
+        request_id: int,
+        args: dict,
+        *,
+        _open_prequeued: bool = False,
+    ) -> bytes:
+        """Return RFC 8259 UTF-8 JSON response bytes for `open` using pre-serialized fragments."""
+        if not _open_prequeued:
+            self.mark_open_queued()
+        try:
+            book, entry = self._activate_opened_book(args)
+            meta = book.document.metadata
+            with self._state_lock:
+                sections_bytes = book.get_sections_json_bytes()
+                toc_bytes = book.toc_json_bytes
+            header_bytes = _to_json_bytes({
+                "id": args["document"],
+                "path": str(meta.file_path),
+                "title": meta.title,
+                "author": meta.author,
+                "publisher": meta.publisher,
+                "format": meta.format.value,
+                "language": meta.language,
+                "cover": book.cover_b64,
+            })
+            footer_bytes = _to_json_bytes({
+                "entry": entry,
+                "recent": self.library.list_recent(),
+            })
+            return b"".join((
+                b'{"id":',
+                _to_json_bytes(request_id),
+                b',"result":',
+                header_bytes[:-1],
+                b',"sections":',
+                sections_bytes,
+                b',"toc":',
+                toc_bytes,
+                b",",
+                footer_bytes[1:],
+                b"}",
+            ))
+        finally:
+            self.mark_open_done()
+
+    def render_raw(self, args: dict) -> bytes:
+        """Render a PDF page directly to raw PNG bytes without Base64 encoding."""
+        # Wait only if an `open` is currently transitioning `document_id`, allowing
+        # page rendering to run concurrently with `ocr`, `chunk_selection`, and `position`.
+        self._open_idle.wait()
+        with self._state_lock:
+            active_book = self._active
+            active_doc_id = self.document_id
+        if active_book is None or active_doc_id != args.get("document"):
+            raise ValueError("The document has changed.")
+        path = active_book.document.metadata.file_path
+        from desktop_reader.parsers.pdf_parser import render_pdf_page_png
+
+        return render_pdf_page_png(path, args["section"], scale=args["scale"])
+
     def execute(
         self,
         op: str,
@@ -385,24 +541,9 @@ class DocumentService:
             if not _open_prequeued:
                 self.mark_open_queued()
             try:
-                book = self._load(args["path"])
-                document = book.document
-                preferences = self.library.get_preferences()
-                entry = self.library.upsert_document(
-                    document, voice=preferences["voice"], speed=preferences["speed"],
-                    preserve_position=True,
-                )
-                meta = document.metadata
+                book, entry = self._activate_opened_book(args)
+                meta = book.document.metadata
                 with self._state_lock:
-                    if self._active is not book:
-                        old = self._active
-                        self._previous = (
-                            old
-                            if old and old.fingerprint[0] != book.fingerprint[0] and old.can_retain()
-                            else None
-                        )
-                        self._active = book
-                    self.document_id = args["document"]
                     sections_snapshot = [_clone_section_payload(s) for s in book.section_payloads]
                     toc_snapshot = _clone_toc_payload(book.toc_payload)
                 return {
@@ -423,9 +564,7 @@ class DocumentService:
                 self.mark_open_done()
 
         if op == "render":
-            # Wait only if an `open` is currently transitioning `document_id`, allowing
-            # page rendering to run concurrently with `ocr`, `chunk_selection`, and `position`.
-            self._open_idle.wait()
+            return {"image": encode(self.render_raw(args))}
 
         with self._state_lock:
             active_book = self._active
@@ -441,10 +580,6 @@ class DocumentService:
             self.library.remove_bookmark(path, args["section"], args["chunk"])
         elif op == "search":
             return {"hits": [asdict(hit) for hit in document.search(args["query"])]}
-        elif op == "render":
-            from desktop_reader.parsers.pdf_parser import render_pdf_page_png
-
-            return {"image": encode(render_pdf_page_png(path, args["section"], scale=args["scale"]))}
         elif op == "ocr":
             index = args["section"]
             with active_book.ocr_lock:
@@ -467,9 +602,12 @@ class DocumentService:
                     working_section = ocr_epub_section_images(working_section)
                 working_section.invalidate_search_cache()
                 updated_payload = section_payload(working_section)
+                updated_fragment = _to_json_bytes(updated_payload)
                 with self._state_lock:
                     document.sections[index] = working_section
                     active_book.section_payloads[index] = updated_payload
+                    active_book.section_json_fragments[index] = updated_fragment
+                    active_book.sections_json_bytes = None
                     active_book._retainable = None
             return {"section": _clone_section_payload(updated_payload)}
         else:
@@ -481,15 +619,35 @@ class DocumentService:
 def main() -> None:
     os.environ.update(PHONON_OFFLINE="true", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     protocol = sys.stdout
+    protocol.flush()
+    protocol_buffer = getattr(protocol, "buffer", None)
+    binary_ipc = os.environ.get("PHONON_BINARY_IPC") == "1" and protocol_buffer is not None
     sys.stdout = sys.stderr
     output_lock = threading.Lock()
     library_path = os.environ.get("PHONON_LIBRARY_PATH")
     service = DocumentService(LibraryStore(Path(library_path) if library_path else None))
 
-    def emit(message: dict) -> None:
+    def emit_raw_line(line_bytes: bytes) -> None:
         with output_lock:
-            protocol.write(json.dumps(message, ensure_ascii=False) + "\n")
-            protocol.flush()
+            if protocol_buffer is not None:
+                protocol_buffer.write(line_bytes + b"\n")
+                protocol_buffer.flush()
+            else:
+                protocol.write(line_bytes.decode("utf-8") + "\n")
+                protocol.flush()
+
+    def emit(message: dict) -> None:
+        emit_raw_line(_to_json_bytes(message))
+
+    def emit_binary_frame(kind: int, request_id: int, payload: bytes) -> None:
+        header = _BINARY_FRAME_HEADER.pack(
+            _BINARY_IPC_MAGIC, kind, b"\x00\x00\x00", request_id, len(payload)
+        )
+        with output_lock:
+            assert protocol_buffer is not None
+            protocol_buffer.write(header)
+            protocol_buffer.write(payload)
+            protocol_buffer.flush()
 
     def execute(request: dict, open_prequeued: bool = False) -> None:
         request_id = None
@@ -500,9 +658,27 @@ def main() -> None:
             raw_args = request.get("args")
             args = raw_args if isinstance(raw_args, dict) else {}
             if op == "synthesize":
-                result = {"wav": encode(narration(
+                wav_bytes = narration(
                     args["text"], args["voice"], args["lang"], args["speed"], SpeechTarget.from_request(args),
-                ))}
+                )
+                if _can_emit_binary_frame(binary_ipc, request_id, wav_bytes):
+                    emit_binary_frame(_BINARY_KIND_SYNTHESIZE, request_id, wav_bytes)
+                    return
+                result = {"wav": encode(wav_bytes)}
+            elif op == "render":
+                png_bytes = service.render_raw(args)
+                if _can_emit_binary_frame(binary_ipc, request_id, png_bytes):
+                    emit_binary_frame(_BINARY_KIND_RENDER, request_id, png_bytes)
+                    return
+                result = {"image": encode(png_bytes)}
+            elif op == "open" and type(request_id) is int:
+                if open_prequeued:
+                    delegated_open_release = True
+                wire_bytes = service.open_wire_json(
+                    request_id, args, _open_prequeued=delegated_open_release
+                )
+                emit_raw_line(wire_bytes)
+                return
             elif op == "export":
                 result = export_wav(
                     args, lambda done, total: emit({"id": request_id, "progress": [done, total]}),
@@ -526,45 +702,49 @@ def main() -> None:
     # Why: Isolate stateless text chunking, fast library persistence, and PDF page
     # rendering from heavy `open`/`ocr` operations on `documents` to eliminate
     # head-of-line p99 latency spikes during active reading and OCR.
-    with (
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-doc") as documents,
-        ThreadPoolExecutor(max_workers=2, thread_name_prefix="reader-text") as text_ops,
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-lib") as library_ops,
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-render") as render_ops,
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-speech") as speech,
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-export") as exports,
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-model") as model_setup,
-    ):
-        lanes = {
-            "chunk_selection": text_ops,
-            "preferences": library_ops,
-            "position": library_ops,
-            "render": render_ops,
-            "synthesize": speech,
-            "export": exports,
-            "configure_speech": model_setup,
-            "list_speech_models": model_setup,
-        }
-        for line in sys.stdin:
-            if not line.strip():
-                continue
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(request, dict):
-                continue
-            op_name = request.get("op")
-            is_open = op_name == "open"
-            if is_open:
-                service.mark_open_queued()
-            lane = lanes.get(op_name, documents) if isinstance(op_name, str) else documents
-            try:
-                lane.submit(execute, request, is_open)
-            except BaseException:
+    try:
+        with (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-doc") as documents,
+            ThreadPoolExecutor(max_workers=2, thread_name_prefix="reader-text") as text_ops,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-lib") as library_ops,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-render") as render_ops,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-speech") as speech,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-export") as exports,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="reader-model") as model_setup,
+        ):
+            lanes = {
+                "chunk_selection": text_ops,
+                "preferences": library_ops,
+                "position": library_ops,
+                "render": render_ops,
+                "synthesize": speech,
+                "export": exports,
+                "configure_speech": model_setup,
+                "list_speech_models": model_setup,
+            }
+            stdin_stream = getattr(sys.stdin, "buffer", None) or sys.stdin
+            for line in stdin_stream:
+                if not line.strip():
+                    continue
+                try:
+                    request = _from_json(line)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(request, dict):
+                    continue
+                op_name = request.get("op")
+                is_open = op_name == "open"
                 if is_open:
-                    service.mark_open_done()
-                raise
+                    service.mark_open_queued()
+                lane = lanes.get(op_name, documents) if isinstance(op_name, str) else documents
+                try:
+                    lane.submit(execute, request, is_open)
+                except BaseException:
+                    if is_open:
+                        service.mark_open_done()
+                    raise
+    finally:
+        service.library.close()
 
 
 if __name__ == "__main__":

@@ -1,81 +1,119 @@
 package com.phonon.reader.ui.screens
 
 import android.graphics.Bitmap
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phonon.reader.model.BlockKind
@@ -86,9 +124,35 @@ import com.phonon.reader.model.ParagraphBlock
 import com.phonon.reader.model.ParsedDocument
 import com.phonon.reader.model.PdfViewMode
 import com.phonon.reader.model.ReaderPreferences
+import com.phonon.reader.model.SpeechChunk
 import com.phonon.reader.playback.PlaybackState
+import com.phonon.reader.ui.ExportUiState
+import com.phonon.reader.ui.motion.PageTurnTransform
+import com.phonon.reader.ui.motion.Spatial3DMath
+import com.phonon.reader.ui.motion.SpatialParallaxState
+import com.phonon.reader.ui.motion.rememberSpatialParallaxState
+import com.phonon.reader.ui.motion.tactile3DPress
+import com.phonon.reader.ui.shaders.AcousticOrbMode
+import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderTimeSource
+import com.phonon.reader.ui.shaders.SpeechProsodyEnvelope
+import com.phonon.reader.ui.shaders.harmonicAcousticOrb
+import com.phonon.reader.ui.shaders.opticalGlassBevel
+import com.phonon.reader.ui.shaders.rememberPhononShaderClock
+import com.phonon.reader.ui.shaders.rememberSpeechProsodyEnvelope
 import com.phonon.reader.ui.theme.LocalReaderPalette
+import com.phonon.reader.ui.theme.ReaderPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun ReaderScreen(
@@ -115,9 +179,56 @@ fun ReaderScreen(
     onOpenServerSettings: () -> Unit,
     onSetPdfViewMode: (PdfViewMode) -> Unit,
     onRunOcr: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    exportState: ExportUiState = ExportUiState(),
+    onSpeedChange: (Float) -> Unit = {},
+    onScrubChunk: (Int) -> Unit = onSentenceClick,
+    onOpenBookmarks: () -> Unit = onOpenToc,
+    onRequestExportWav: () -> Unit = onOpenAppearance,
+    shaderClock: ShaderTimeSource? = null,
+    parallaxState: SpatialParallaxState? = null,
+    prosodyEnvelope: SpeechProsodyEnvelope? = null
 ) {
     val palette = LocalReaderPalette.current
+    val motionScale = LocalSystemMotionScale.current
+    val reducedMotion = motionScale == 0f
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    // Standalone post-pause ring-down gate when hosted without an external clock
+    var localRingDown by remember { mutableStateOf(false) }
+    var wasPlayingLocal by remember { mutableStateOf(playbackState.isPlaying) }
+    LaunchedEffect(playbackState.isPlaying, reducedMotion) {
+        if (playbackState.isPlaying) {
+            wasPlayingLocal = true
+            localRingDown = false
+        } else if (wasPlayingLocal) {
+            wasPlayingLocal = false
+            if (!reducedMotion) {
+                localRingDown = true
+                delay(620L)
+                localRingDown = false
+            }
+        }
+    }
+
+    val clockActive = !reducedMotion && (
+        playbackState.isPlaying ||
+            playbackState.isBuffering ||
+            localRingDown ||
+            isRunningOcr ||
+            exportState.isExporting
+        )
+    val clock = shaderClock ?: rememberPhononShaderClock(active = clockActive)
+    val parallax = parallaxState ?: rememberSpatialParallaxState(enabled = !reducedMotion)
+    val prosody = prosodyEnvelope ?: rememberSpeechProsodyEnvelope(
+        shaderClock = clock,
+        isSpeaking = playbackState.isPlaying,
+        isBuffering = playbackState.isBuffering,
+        speed = preferences.speed,
+        reducedMotion = reducedMotion
+    )
+
     val section = document.sections.getOrNull(playbackState.sectionIndex) ?: document.sections.first()
     val isBookmarked = remember(bookmarks, playbackState.sectionIndex, playbackState.chunkIndex) {
         bookmarks.any {
@@ -127,211 +238,1167 @@ fun ReaderScreen(
 
     val errorOrBanner = playbackState.errorMessage ?: bannerMessage
 
-    Column(
+    // Interactive Dual-Leaf 3D Page-Turn Physics State (read strictly inside graphicsLayer / drawWithCache!)
+    val pageTurnProgress = remember { Animatable(0f) }
+    var isPdfZoomed by remember { mutableStateOf(false) }
+    var showInlineRotaryDial by remember { mutableStateOf(false) }
+
+    // Derived discrete turn direction (-1 = backward return, 0 = idle, +1 = forward curl) — zero per-frame recomps!
+    val turnDirection by remember {
+        derivedStateOf {
+            val p = pageTurnProgress.value
+            when {
+                p < -0.002f -> 1
+                p > 0.002f -> -1
+                else -> 0
+            }
+        }
+    }
+
+    val canGoPrevSection = playbackState.sectionIndex > 0
+    val canGoNextSection = playbackState.sectionIndex < document.totalSections - 1
+    val nextSection = document.sections.getOrNull(playbackState.sectionIndex + 1)
+    val prevSection = document.sections.getOrNull(playbackState.sectionIndex - 1)
+
+    val triggerAnimatedSectionTurn: (Int) -> Unit = { direction ->
+        // direction: +1 = next section (forward curl left), -1 = previous section (backward return right)
+        val allowed = (direction > 0 && canGoNextSection) || (direction < 0 && canGoPrevSection)
+        if (allowed) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (reducedMotion) {
+                if (direction > 0) onNextSection() else onPreviousSection()
+            } else {
+                scope.launch {
+                    val targetCurl = if (direction > 0) -0.94f else 0.94f
+                    pageTurnProgress.animateTo(
+                        targetValue = targetCurl,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                    )
+                    if (direction > 0) onNextSection() else onPreviousSection()
+                    pageTurnProgress.snapTo(0f)
+                }
+            }
+        }
+    }
+
+    // 3D Flip Animation + Spring-Sliding Glass Indicator Pill for PDF view modes
+    val isPdf = document.metadata.format == DocumentFormat.PDF
+    val effectiveMode = if (isPdf) preferences.pdfViewMode else PdfViewMode.TEXT
+    val modeFlipAngle = remember { Animatable(0f) }
+    val pdfModePillSlot = remember { Animatable(effectiveMode.ordinal.toFloat()) }
+    var previousPdfMode by remember { mutableStateOf(effectiveMode) }
+    LaunchedEffect(effectiveMode, reducedMotion) {
+        if (reducedMotion) {
+            pdfModePillSlot.snapTo(effectiveMode.ordinal.toFloat())
+            modeFlipAngle.snapTo(0f)
+            previousPdfMode = effectiveMode
+        } else {
+            launch {
+                pdfModePillSlot.animateTo(
+                    targetValue = effectiveMode.ordinal.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 320f)
+                )
+            }
+            if (previousPdfMode != effectiveMode) {
+                previousPdfMode = effectiveMode
+                modeFlipAngle.snapTo(-76f)
+                modeFlipAngle.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 290f)
+                )
+            }
+        }
+    }
+
+    val bookmarkPop = remember { Animatable(1f) }
+
+    // Generous top & bottom scroll padding so full-height Z-stack reading paper glides cleanly under capsules
+    val topOverlayClearance = 82.dp +
+        (if (isPdf) 48.dp else 0.dp) +
+        (if (!errorOrBanner.isNullOrBlank()) 52.dp else 0.dp)
+    val bottomOverlayClearance = 192.dp + (if (showInlineRotaryDial) 128.dp else 0.dp)
+
+    val latestCanPrev by rememberUpdatedState(canGoPrevSection)
+    val latestCanNext by rememberUpdatedState(canGoNextSection)
+    val latestNextSection by rememberUpdatedState(onNextSection)
+    val latestPrevSection by rememberUpdatedState(onPreviousSection)
+
+    // TRUE SPATIAL Z-STACK: Reading paper spans full height underneath levitating glass header & dock!
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.readerBg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        // Top App Bar
-        Row(
+        // Z-Plane 0: Full-Height Interactive Dual-Leaf 3D Page-Turn Reading Stage
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.surface)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .pointerInput(isPdfZoomed, document.totalSections) {
+                    if (isPdfZoomed || document.totalSections <= 1) return@pointerInput
+                    val velocityTracker = VelocityTracker()
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val deltaNorm = dragAmount / (size.width.coerceAtLeast(1) * 0.78f)
+                            val proposed = pageTurnProgress.value + deltaNorm
+                            val resisted = when {
+                                proposed < 0f && !latestCanNext -> proposed * 0.16f
+                                proposed > 0f && !latestCanPrev -> proposed * 0.16f
+                                else -> proposed.coerceIn(-1f, 1f)
+                            }
+                            scope.launch { pageTurnProgress.snapTo(resisted) }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                pageTurnProgress.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.80f, stiffness = 300f)
+                                )
+                            }
+                        },
+                        onDragEnd = {
+                            val velX = velocityTracker.calculateVelocity().x
+                            val decision = Spatial3DMath.shouldCompletePageTurn(
+                                dragProgress = pageTurnProgress.value,
+                                velocityPxPerSec = velX,
+                                containerWidthPx = size.width.toFloat()
+                            )
+                            scope.launch {
+                                if (decision > 0 && latestCanNext) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (!reducedMotion) {
+                                        pageTurnProgress.animateTo(
+                                            -0.96f,
+                                            spring(dampingRatio = 0.86f, stiffness = 360f)
+                                        )
+                                    }
+                                    latestNextSection()
+                                    pageTurnProgress.snapTo(0f)
+                                } else if (decision < 0 && latestCanPrev) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (!reducedMotion) {
+                                        pageTurnProgress.animateTo(
+                                            0.96f,
+                                            spring(dampingRatio = 0.86f, stiffness = 360f)
+                                        )
+                                    }
+                                    latestPrevSection()
+                                    pageTurnProgress.snapTo(0f)
+                                } else {
+                                    pageTurnProgress.animateTo(
+                                        0f,
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = palette.text)
+            // Sub-Plane 0A: Underneath Waiting Next-Chapter Typography Plane (revealed during forward-curl left)
+            if (turnDirection > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = pageTurnProgress.value
+                            if (p >= -0.002f) {
+                                alpha = 0f
+                            } else {
+                                val tf = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+                                scaleX = tf.underPageScale
+                                scaleY = tf.underPageScale
+                                alpha = tf.underPageAlpha
+                            }
+                        }
+                        .drawUnderneathPageShadowAndForeEdge(
+                            palette = palette,
+                            progressProvider = { pageTurnProgress.value },
+                            reducedMotion = reducedMotion
+                        )
+                ) {
+                    AdjacentSectionTypographyPreview(
+                        targetSection = nextSection,
+                        sectionIndexLabel = if (nextSection != null) {
+                            "${playbackState.sectionIndex + 2} / ${document.totalSections}"
+                        } else {
+                            "End of Edition"
+                        },
+                        preferences = preferences,
+                        topPadding = topOverlayClearance,
+                        bottomPadding = bottomOverlayClearance
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = document.metadata.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${section.title} · ${playbackState.sectionIndex + 1}/${document.totalSections}",
-                    fontSize = 11.sp,
-                    color = palette.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onOpenSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = palette.text)
-            }
-            IconButton(onClick = onToggleBookmark) {
-                Icon(
-                    imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                    contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                    tint = if (isBookmarked) palette.playbackAccent else palette.text
-                )
-            }
-            IconButton(onClick = onOpenToc) {
-                Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "Contents", tint = palette.text)
-            }
-            IconButton(onClick = onOpenAppearance) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Appearance & Tools", tint = palette.text)
-            }
-        }
 
-        // PDF View Mode Toggle (Text / Split / Page) when reading PDFs
-        if (document.metadata.format == DocumentFormat.PDF) {
-            Row(
+            // Sub-Plane 0B: Live Active Reading Stage
+            // - On forward-curl (`p < 0`): hinges around left spine (`0° -> -84°`) with Dual-Leaf Cylindrical Fold Optics!
+            // - On backward-return (`p > 0`): stays flat underneath receiving cast shadow while previous leaf returns on top!
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.surface)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = pageTurnProgress.value
+                        val flipDeg = modeFlipAngle.value
+                        cameraDistance = 18f * density
+                        if (abs(flipDeg) > 0.2f) {
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            rotationY = flipDeg
+                            scaleX = 1f
+                            scaleY = 1f
+                        } else if (p < -0.002f) {
+                            val turnTf = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            rotationY = turnTf.rotationYDeg
+                            scaleX = turnTf.activeStageScale
+                            scaleY = turnTf.activeStageScale
+                        } else if (p > 0.002f) {
+                            val turnTf = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            scaleX = turnTf.activeStageScale
+                            scaleY = turnTf.activeStageScale
+                            rotationY = 0f
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            rotationY = 0f
+                        }
+                    }
+                    .drawDualLeafCylindricalOptics(
+                        palette = palette,
+                        progressProvider = { pageTurnProgress.value },
+                        isTopCurlingLeafProvider = { pageTurnProgress.value < -0.002f },
+                        isUnderReceivingBackwardLeafProvider = { pageTurnProgress.value > 0.002f },
+                        reducedMotion = reducedMotion
+                    )
             ) {
-                PdfViewMode.entries.forEach { mode ->
-                    val selected = preferences.pdfViewMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) palette.accent else palette.surfaceAlt)
-                            .clickable { onSetPdfViewMode(mode) }
-                            .heightIn(min = 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = when (mode) {
-                                PdfViewMode.TEXT -> "Text"
-                                PdfViewMode.SPLIT -> "Split"
-                                PdfViewMode.PAGE -> "Page"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) palette.accentFg else palette.text
+                when (effectiveMode) {
+                    PdfViewMode.TEXT -> {
+                        LaunchedEffect(Unit) { isPdfZoomed = false }
+                        ReaderTextContent(
+                            section = section,
+                            activeChunkIndex = playbackState.chunkIndex,
+                            isPlaying = playbackState.isPlaying,
+                            preferences = preferences,
+                            isPdf = isPdf,
+                            isRunningOcr = isRunningOcr,
+                            shaderClock = clock,
+                            parallaxState = parallax,
+                            prosodyEnvelope = prosody,
+                            reducedMotion = reducedMotion,
+                            topOverlayPadding = topOverlayClearance,
+                            bottomOverlayPadding = bottomOverlayClearance,
+                            onSentenceClick = onSentenceClick,
+                            onRunOcr = onRunOcr,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
-            }
-        }
-
-        HorizontalDivider(color = palette.border)
-
-        // Banner / Error strip
-        if (!errorOrBanner.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.badgeWarnBg)
-                    .clickable(onClick = onDismissBanner)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = errorOrBanner,
-                    fontSize = 12.sp,
-                    color = palette.badgeWarnFg,
-                    modifier = Modifier.weight(1f)
-                )
-                if (preferences.speechBackendUrl.isBlank()) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Configure",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.accent,
-                        modifier = Modifier.clickable(onClick = onOpenServerSettings)
-                    )
-                }
-            }
-        }
-
-        // Main Content Region
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val effectiveMode = if (document.metadata.format == DocumentFormat.PDF) {
-                preferences.pdfViewMode
-            } else {
-                PdfViewMode.TEXT
-            }
-
-            when (effectiveMode) {
-                PdfViewMode.TEXT -> {
-                    ReaderTextContent(
-                        section = section,
-                        activeChunkIndex = playbackState.chunkIndex,
-                        preferences = preferences,
-                        isPdf = document.metadata.format == DocumentFormat.PDF,
-                        isRunningOcr = isRunningOcr,
-                        onSentenceClick = onSentenceClick,
-                        onRunOcr = onRunOcr,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                PdfViewMode.PAGE -> {
-                    PdfPageCanvas(
-                        bitmap = pdfBitmap,
-                        renderFailed = pdfRenderFailed,
-                        section = section,
-                        isRunningOcr = isRunningOcr,
-                        onRunOcr = onRunOcr,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                PdfViewMode.SPLIT -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    PdfViewMode.PAGE -> {
                         PdfPageCanvas(
                             bitmap = pdfBitmap,
                             renderFailed = pdfRenderFailed,
                             section = section,
                             isRunningOcr = isRunningOcr,
+                            shaderClock = clock,
+                            reducedMotion = reducedMotion,
+                            topOverlayPadding = topOverlayClearance,
+                            bottomOverlayPadding = bottomOverlayClearance,
+                            onZoomStateChanged = { zoomed -> isPdfZoomed = zoomed },
                             onRunOcr = onRunOcr,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(0.45f)
+                            modifier = Modifier.fillMaxSize()
                         )
-                        HorizontalDivider(color = palette.border)
-                        ReaderTextContent(
-                            section = section,
-                            activeChunkIndex = playbackState.chunkIndex,
-                            preferences = preferences,
-                            isPdf = true,
-                            isRunningOcr = isRunningOcr,
-                            onSentenceClick = onSentenceClick,
-                            onRunOcr = onRunOcr,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(0.55f)
+                    }
+                    PdfViewMode.SPLIT -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            PdfPageCanvas(
+                                bitmap = pdfBitmap,
+                                renderFailed = pdfRenderFailed,
+                                section = section,
+                                isRunningOcr = isRunningOcr,
+                                shaderClock = clock,
+                                reducedMotion = reducedMotion,
+                                topOverlayPadding = topOverlayClearance,
+                                bottomOverlayPadding = 10.dp,
+                                onZoomStateChanged = { zoomed -> isPdfZoomed = zoomed },
+                                onRunOcr = onRunOcr,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(0.46f)
+                            )
+                            HorizontalDivider(color = palette.border)
+                            ReaderTextContent(
+                                section = section,
+                                activeChunkIndex = playbackState.chunkIndex,
+                                isPlaying = playbackState.isPlaying,
+                                preferences = preferences,
+                                isPdf = true,
+                                isRunningOcr = isRunningOcr,
+                                shaderClock = clock,
+                                parallaxState = parallax,
+                                prosodyEnvelope = prosody,
+                                reducedMotion = reducedMotion,
+                                topOverlayPadding = 12.dp,
+                                bottomOverlayPadding = bottomOverlayClearance,
+                                onSentenceClick = onSentenceClick,
+                                onRunOcr = onRunOcr,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(0.54f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sub-Plane 0C: Backward-Returning Previous-Chapter 3D Leaf (pulled from left spine across current page)
+            if (turnDirection < 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = pageTurnProgress.value
+                            if (p <= 0.002f) {
+                                alpha = 0f
+                            } else {
+                                val tf = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+                                cameraDistance = 18f * density
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                rotationY = tf.rotationYDeg
+                                alpha = tf.returningLeafAlpha
+                            }
+                        }
+                        .drawDualLeafCylindricalOptics(
+                            palette = palette,
+                            progressProvider = { pageTurnProgress.value },
+                            isTopCurlingLeafProvider = { pageTurnProgress.value > 0.002f },
+                            isUnderReceivingBackwardLeafProvider = { false },
+                            reducedMotion = reducedMotion
                         )
+                ) {
+                    AdjacentSectionTypographyPreview(
+                        targetSection = prevSection,
+                        sectionIndexLabel = if (prevSection != null) {
+                            "${playbackState.sectionIndex} / ${document.totalSections}"
+                        } else {
+                            "Start of Edition"
+                        },
+                        preferences = preferences,
+                        topPadding = topOverlayClearance,
+                        bottomPadding = bottomOverlayClearance
+                    )
+                }
+            }
+        }
+
+        // Z-Plane 1: Soft Top & Bottom Atmospheric Edge-Fade Vignettes (pointer-transparent, ZERO allocations)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val topH = 98.dp.toPx()
+                    val botH = 148.dp.toPx()
+                    val topPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f,
+                            0f,
+                            0f,
+                            topH,
+                            intArrayOf(
+                                palette.readerBg.copy(alpha = 0.90f).toArgb(),
+                                palette.readerBg.copy(alpha = 0.42f).toArgb(),
+                                Color.Transparent.toArgb()
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val botPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f,
+                            size.height - botH,
+                            0f,
+                            size.height,
+                            intArrayOf(
+                                Color.Transparent.toArgb(),
+                                palette.readerBg.copy(alpha = 0.52f).toArgb(),
+                                palette.readerBg.copy(alpha = 0.94f).toArgb()
+                            ),
+                            floatArrayOf(0f, 0.48f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    onDrawBehind {
+                        val native = drawContext.canvas.nativeCanvas
+                        native.drawRect(0f, 0f, size.width, topH, topPaint)
+                        native.drawRect(0f, (size.height - botH).coerceAtLeast(0f), size.width, size.height, botPaint)
+                    }
+                }
+        )
+
+        // Z-Plane 2: Levitating Spatial Top Header Capsule + Spring-Sliding 3D PDF Mode Bar + Warning Banner
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .widthIn(max = 820.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val headerShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawLevitatingCapsuleShadow(
+                        accent = palette.playbackAccent,
+                        isDark = palette.isDark,
+                        cornerRadius = 22.dp
+                    )
+                    .graphicsLayer {
+                        if (!reducedMotion) {
+                            cameraDistance = 16f * density
+                            rotationX = -parallax.tiltY() * 1.8f
+                            rotationY = parallax.tiltX() * 1.8f
+                        }
+                    }
+                    .clip(headerShape)
+                    .background(palette.glassSurface)
+                    .border(1.dp, palette.glassBorder, headerShape)
+                    .opticalGlassBevel(
+                        palette = palette,
+                        cornerRadius = 22.dp,
+                        timeProvider = clock::timeSeconds,
+                        tiltXProvider = parallax::tiltX,
+                        tiltYProvider = parallax::tiltY
+                    )
+            ) {
+                // Pointer-consuming surface barrier behind header buttons so taps/drags on title readout never bleed through
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .glassCapsulePointerBarrier()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to library",
+                        tint = palette.text,
+                        tiltYDeg = -12f,
+                        onClick = onBack
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = document.metadata.title,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${section.title} · ${playbackState.sectionIndex + 1}/${document.totalSections}",
+                            fontSize = 11.sp,
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = palette.text,
+                        tiltYDeg = -4f,
+                        onClick = onOpenSearch
+                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            val s = bookmarkPop.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                    ) {
+                        Spatial3DHeaderIconButton(
+                            icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                            tint = if (isBookmarked) palette.playbackAccent else palette.text,
+                            tiltYDeg = 0f,
+                            onClick = {
+                                if (!reducedMotion) {
+                                    scope.launch {
+                                        bookmarkPop.snapTo(1.32f)
+                                        bookmarkPop.animateTo(
+                                            1f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )
+                                    }
+                                }
+                                onToggleBookmark()
+                            }
+                        )
+                    }
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.AutoMirrored.Rounded.List,
+                        contentDescription = "Contents",
+                        tint = palette.text,
+                        tiltYDeg = 6f,
+                        onClick = onOpenToc
+                    )
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = "Appearance & Tools",
+                        tint = palette.text,
+                        tiltYDeg = 12f,
+                        onClick = onOpenAppearance
+                    )
+                }
+            }
+
+            // Spring-Sliding 3D Glass Indicator Pill behind PDF View Mode Switcher
+            if (isPdf) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(palette.glassSurface)
+                        .border(1.dp, palette.glassBorder, RoundedCornerShape(15.dp))
+                        .padding(3.dp)
+                ) {
+                    val slotWidth = maxWidth / PdfViewMode.entries.size
+                    val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }
+                    val pillShape = RoundedCornerShape(12.dp)
+
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassCapsulePointerBarrier()
+                    )
+
+                    // Sliding 3D Glass Pill
+                    Box(
+                        modifier = Modifier
+                            .width(slotWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                translationX = slotWidthPx * pdfModePillSlot.value
+                            }
+                            .clip(pillShape)
+                            .background(palette.accent)
+                            .border(1.dp, Color.White.copy(alpha = 0.30f), pillShape)
+                            .opticalGlassBevel(
+                                palette = palette,
+                                cornerRadius = 12.dp,
+                                timeProvider = clock::timeSeconds,
+                                tiltXProvider = parallax::tiltX,
+                                tiltYProvider = parallax::tiltY
+                            )
+                    )
+
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        PdfViewMode.entries.forEach { mode ->
+                            val selected = preferences.pdfViewMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .tactile3DPress(
+                                        directionalTiltYDeg = when (mode) {
+                                            PdfViewMode.TEXT -> -10f
+                                            PdfViewMode.SPLIT -> 0f
+                                            PdfViewMode.PAGE -> 10f
+                                        },
+                                        onClick = { onSetPdfViewMode(mode) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (mode) {
+                                        PdfViewMode.TEXT -> "Text"
+                                        PdfViewMode.SPLIT -> "Split 3D"
+                                        PdfViewMode.PAGE -> "Visual Page"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) palette.accentFg else palette.text
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Levitating Banner / Error Strip with pointer barrier & sculpted 3D Configure capsule
+            if (!errorOrBanner.isNullOrBlank()) {
+                val bannerShape = RoundedCornerShape(16.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .clip(bannerShape)
+                        .background(palette.badgeWarnBg.copy(alpha = 0.94f))
+                        .border(1.dp, palette.badgeWarnFg.copy(alpha = 0.36f), bannerShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassCapsulePointerBarrier()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tactile3DPress(onClick = onDismissBanner)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errorOrBanner,
+                            fontSize = 12.sp,
+                            color = palette.badgeWarnFg,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (preferences.speechBackendUrl.isBlank()) {
+                            Spacer(Modifier.width(10.dp))
+                            val configShape = CircleShape
+                            Box(
+                                modifier = Modifier
+                                    .tactile3DPress(
+                                        directionalTiltYDeg = 8f,
+                                        pressedScale = 0.92f,
+                                        onClick = onOpenServerSettings
+                                    )
+                                    .clip(configShape)
+                                    .background(palette.accent)
+                                    .border(1.dp, Color.White.copy(alpha = 0.30f), configShape)
+                                    .opticalGlassBevel(
+                                        palette = palette,
+                                        cornerRadius = 16.dp,
+                                        timeProvider = clock::timeSeconds,
+                                        tiltXProvider = parallax::tiltX,
+                                        tiltYProvider = parallax::tiltY
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Configure",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.accentFg
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Ergonomic Bottom Playback Dock (S26 Ultra one-handed layout)
-        PlaybackDock(
-            section = section,
-            preferences = preferences,
-            playbackState = playbackState,
-            onTogglePlayPause = onTogglePlayPause,
-            onPreviousSentence = onPreviousSentence,
-            onNextSentence = onNextSentence,
-            onPreviousSection = onPreviousSection,
-            onNextSection = onNextSection,
-            onOpenSpeed = onOpenSpeed,
-            onOpenServerSettings = onOpenServerSettings
+        // Z-Plane 3: Levitating Bottom 3D Spatial Glass Transport Dock
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .widthIn(max = 820.dp)
+                .fillMaxWidth()
+        ) {
+            SpatialGlassTransportDock(
+                section = section,
+                preferences = preferences,
+                playbackState = playbackState,
+                exportState = exportState,
+                showInlineRotaryDial = showInlineRotaryDial,
+                onToggleInlineRotaryDial = { showInlineRotaryDial = !showInlineRotaryDial },
+                shaderClock = clock,
+                parallaxState = parallax,
+                prosodyEnvelope = prosody,
+                reducedMotion = reducedMotion,
+                onTogglePlayPause = onTogglePlayPause,
+                onPreviousSentence = onPreviousSentence,
+                onNextSentence = onNextSentence,
+                onPreviousSection = { triggerAnimatedSectionTurn(-1) },
+                onNextSection = { triggerAnimatedSectionTurn(1) },
+                onSpeedChange = onSpeedChange,
+                onScrubChunk = onScrubChunk,
+                onOpenToc = onOpenToc,
+                onOpenBookmarks = onOpenBookmarks,
+                onOpenSearch = onOpenSearch,
+                onOpenAppearance = onOpenAppearance,
+                onOpenSpeedSheet = onOpenSpeed,
+                onOpenServerSettings = onOpenServerSettings,
+                onRequestExportWav = onRequestExportWav
+            )
+        }
+    }
+}
+
+/**
+ * Absorbs any unconsumed tap or drag landing on non-button glass padding/readouts of a levitating
+ * Z-stack capsule when attached to a behind-content `Box(Modifier.matchParentSize())`.
+ * Child controls receive pointer events normally while zero touches or horizontal drags bleed
+ * through into occluded sentences or the horizontal page-curl stage underneath!
+ */
+private fun Modifier.glassCapsulePointerBarrier(): Modifier =
+    this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            down.consume()
+            var anyPressed: Boolean
+            do {
+                val event = awaitPointerEvent()
+                val changes = event.changes
+                anyPressed = false
+                for (i in 0 until changes.size) {
+                    val change = changes[i]
+                    change.consume()
+                    if (change.pressed) anyPressed = true
+                }
+            } while (anyPressed)
+        }
+    }
+
+@Composable
+private fun Spatial3DHeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    tiltYDeg: Float,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .tactile3DPress(
+                directionalTiltYDeg = tiltYDeg,
+                pressPitchXDeg = 8f,
+                pressedScale = 0.89f,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
         )
     }
+}
+
+/**
+ * Zero-allocation elevation drop-shadow + subtle accent under-glow for levitating Z-stack capsules.
+ */
+private fun Modifier.drawLevitatingCapsuleShadow(
+    accent: Color,
+    isDark: Boolean,
+    cornerRadius: Dp
+): Modifier = this.drawWithCache {
+    val rPx = cornerRadius.toPx()
+    val spread = 8.dp.toPx()
+    val shadowRect = RectF(-2.dp.toPx(), 4.dp.toPx(), size.width + 2.dp.toPx(), size.height + spread)
+    val shadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.12f).toArgb()
+    }
+    val underGlowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            size.width * 0.5f,
+            size.height * 0.85f,
+            maxOf(size.width * 0.55f, 40f),
+            intArrayOf(
+                accent.copy(alpha = if (isDark) 0.20f else 0.11f).toArgb(),
+                Color.Transparent.toArgb()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+    }
+    onDrawBehind {
+        val native = drawContext.canvas.nativeCanvas
+        native.drawRoundRect(shadowRect, rPx + 4.dp.toPx(), rPx + 4.dp.toPx(), shadowPaint)
+        native.drawRoundRect(shadowRect, rPx + 4.dp.toPx(), rPx + 4.dp.toPx(), underGlowPaint)
+    }
+}
+
+/**
+ * Dual-Leaf Cylindrical Paper Fold Optics:
+ * - Anisotropic specular fold crest along the rolling cylindrical bend
+ * - Curved back-of-leaf reverse paper strip (warm paper-back tint + ghost-ink lines + curled rim)
+ * - Spine hinge crease & curved cast shadow onto the underneath sheet
+ * Zero allocations inside `onDrawWithContent`!
+ */
+private fun Modifier.drawDualLeafCylindricalOptics(
+    palette: ReaderPalette,
+    progressProvider: () -> Float,
+    isTopCurlingLeafProvider: () -> Boolean,
+    isUnderReceivingBackwardLeafProvider: () -> Boolean,
+    reducedMotion: Boolean
+): Modifier = this.drawWithCache {
+    val spineW = 42.dp.toPx()
+    val castW = 104.dp.toPx()
+    val crestW = 58.dp.toPx()
+    val maxReverseW = size.width * 0.18f
+
+    val castMatrix = Matrix()
+    val crestMatrix = Matrix()
+    val reverseMatrix = Matrix()
+
+    val reversePaperLight = lerp(Color(0xFFF4ECDC), palette.surfaceAlt, if (palette.isDark) 0.58f else 0.22f)
+    val reversePaperShade = lerp(Color(0xFFD9CBB3), palette.bg, if (palette.isDark) 0.68f else 0.28f)
+
+    val spineGrad = LinearGradient(
+        0f,
+        0f,
+        spineW,
+        0f,
+        intArrayOf(
+            Color(0xB4000000).toArgb(),
+            Color(0x42000000).toArgb(),
+            Color.Transparent.toArgb()
+        ),
+        floatArrayOf(0f, 0.45f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val castGrad = LinearGradient(
+        0f,
+        0f,
+        castW,
+        0f,
+        intArrayOf(
+            Color.Transparent.toArgb(),
+            Color(0x7A000000).toArgb(),
+            Color(0x2E000000).toArgb(),
+            Color.Transparent.toArgb()
+        ),
+        floatArrayOf(0f, 0.36f, 0.68f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val foldCrestGrad = LinearGradient(
+        0f,
+        0f,
+        crestW,
+        0f,
+        intArrayOf(
+            Color.Transparent.toArgb(),
+            Color.White.copy(alpha = if (palette.isDark) 0.22f else 0.58f).toArgb(),
+            palette.auroraSecondary.copy(alpha = if (palette.isDark) 0.14f else 0.10f).toArgb(),
+            Color(0x36000000).toArgb(),
+            Color.Transparent.toArgb()
+        ),
+        floatArrayOf(0f, 0.42f, 0.56f, 0.82f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val reversePaperGrad = LinearGradient(
+        0f,
+        0f,
+        maxReverseW.coerceAtLeast(12f),
+        0f,
+        intArrayOf(
+            reversePaperShade.toArgb(),
+            reversePaperLight.toArgb(),
+            Color.White.copy(alpha = if (palette.isDark) 0.30f else 0.72f).toArgb(),
+            reversePaperShade.toArgb()
+        ),
+        floatArrayOf(0f, 0.45f, 0.78f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    val spinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = spineGrad }
+    val castPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = castGrad }
+    val crestPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = foldCrestGrad }
+    val reversePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = reversePaperGrad }
+    val ghostInkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.readerFg.copy(alpha = 0.085f).toArgb()
+        strokeWidth = 2.2.dp.toPx()
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    val reverseEdgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.White.copy(alpha = if (palette.isDark) 0.35f else 0.65f).toArgb()
+        strokeWidth = 1.1.dp.toPx()
+    }
+    val foreEdgeStackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.border.copy(alpha = 0.75f).toArgb()
+        strokeWidth = 1.dp.toPx()
+    }
+
+    onDrawWithContent {
+        drawContent()
+        val p = progressProvider()
+        if (abs(p) <= 0.002f) return@onDrawWithContent
+
+        val tf: PageTurnTransform = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+        val native = drawContext.canvas.nativeCanvas
+
+        if (isUnderReceivingBackwardLeafProvider()) {
+            // Current page underneath while previous page returns from left spine across it
+            val incomingEdgeX = size.width * tf.foldCrestNormalizedX
+            castMatrix.reset()
+            castMatrix.setTranslate(incomingEdgeX - castW * 0.28f, 0f)
+            castGrad.setLocalMatrix(castMatrix)
+            castPaint.alpha = (tf.castShadowAlpha * 255f).toInt().coerceIn(0, 220)
+            native.drawRect(0f, 0f, size.width, size.height, castPaint)
+
+            // Outer right multi-sheet fore-edge stack lines faded smoothly by foreEdgeStackReveal
+            val stackAlpha = (0.75f * tf.foreEdgeStackReveal * 255f).toInt().coerceIn(0, 220)
+            if (stackAlpha > 1) {
+                foreEdgeStackPaint.alpha = stackAlpha
+                for (i in 1..4) {
+                    val x = size.width - i * 2.4.dp.toPx()
+                    native.drawLine(x, 16.dp.toPx(), x, size.height - 16.dp.toPx(), foreEdgeStackPaint)
+                }
+            }
+            return@onDrawWithContent
+        }
+
+        if (isTopCurlingLeafProvider()) {
+            // 1. Left spine hinge crease shadow
+            if (tf.spineCreaseAlpha > 0.01f) {
+                spinePaint.alpha = (tf.spineCreaseAlpha * 255f).toInt().coerceIn(0, 235)
+                native.drawRect(0f, 0f, spineW, size.height, spinePaint)
+            }
+
+            if (!reducedMotion) {
+                // 2. Anisotropic specular fold crest along cylindrical rolling bend
+                val crestX = size.width * (1f - tf.reversePaperStripWidthFactor * 1.45f)
+                crestMatrix.reset()
+                crestMatrix.setTranslate(crestX - crestW * 0.5f, 0f)
+                foldCrestGrad.setLocalMatrix(crestMatrix)
+                crestPaint.alpha = (tf.foldSpecularAlpha * 255f).toInt().coerceIn(0, 240)
+                native.drawRect(
+                    (crestX - crestW * 0.5f).coerceAtLeast(0f),
+                    0f,
+                    size.width,
+                    size.height,
+                    crestPaint
+                )
+
+                // 3. Curved Back-of-Leaf Reverse Paper Strip with subtle ghost-ink lines
+                val stripW = (size.width * tf.reversePaperStripWidthFactor).coerceIn(0f, maxReverseW)
+                if (stripW > 2f) {
+                    val stripLeft = (size.width - stripW).coerceAtLeast(0f)
+                    reverseMatrix.reset()
+                    reverseMatrix.setScale((stripW / maxReverseW.coerceAtLeast(1f)).coerceAtLeast(0.1f), 1f)
+                    reverseMatrix.postTranslate(stripLeft, 0f)
+                    reversePaperGrad.setLocalMatrix(reverseMatrix)
+                    reversePaint.alpha = 242
+                    native.drawRect(stripLeft, 0f, size.width, size.height, reversePaint)
+
+                    // Subtle bleed-through ghost-ink lines across the reverse paper strip
+                    var gy = 96.dp.toPx()
+                    val gStep = 15.dp.toPx()
+                    var rowIdx = 0
+                    while (gy < size.height - 140.dp.toPx()) {
+                        val insetR = if (rowIdx % 4 == 3) stripW * 0.36f else stripW * 0.14f
+                        val l = stripLeft + stripW * 0.14f
+                        val r = (size.width - insetR).coerceAtLeast(l + 2f)
+                        native.drawLine(l, gy, r, gy, ghostInkPaint)
+                        gy += gStep
+                        rowIdx++
+                    }
+                    native.drawLine(stripLeft, 0f, stripLeft, size.height, reverseEdgePaint)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Draws the curved cast shadow and multi-sheet outer fore-edge stack lines on the waiting
+ * next-chapter page underneath a forward-curling sheet. Zero allocations in `onDrawWithContent`!
+ */
+private fun Modifier.drawUnderneathPageShadowAndForeEdge(
+    palette: ReaderPalette,
+    progressProvider: () -> Float,
+    reducedMotion: Boolean
+): Modifier = this.drawWithCache {
+    val castW = 112.dp.toPx()
+    val castMatrix = Matrix()
+    val castGrad = LinearGradient(
+        0f,
+        0f,
+        castW,
+        0f,
+        intArrayOf(
+            Color(0x88000000).toArgb(),
+            Color(0x36000000).toArgb(),
+            Color.Transparent.toArgb()
+        ),
+        floatArrayOf(0f, 0.48f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val castPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = castGrad }
+    val stackLinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.border.copy(alpha = 0.85f).toArgb()
+        strokeWidth = 1.dp.toPx()
+    }
+    val stackPaperPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = lerp(Color(0xFFF3ECE0), palette.surface, if (palette.isDark) 0.72f else 0.35f).toArgb()
+    }
+
+    onDrawWithContent {
+        drawContent()
+        val p = progressProvider()
+        if (p >= -0.004f) return@onDrawWithContent
+        val tf = Spatial3DMath.computePageTurnTransform(p, reducedMotion)
+        val native = drawContext.canvas.nativeCanvas
+
+        // Multi-sheet outer fore-edge stack lines along right edge
+        val stackW = 9.dp.toPx() * tf.foreEdgeStackReveal
+        if (stackW > 1f) {
+            native.drawRect(size.width - stackW, 8.dp.toPx(), size.width, size.height - 8.dp.toPx(), stackPaperPaint)
+            for (i in 1..4) {
+                val x = size.width - (stackW * i / 4.2f)
+                native.drawLine(x, 12.dp.toPx(), x, size.height - 12.dp.toPx(), stackLinePaint)
+            }
+        }
+
+        // Cast shadow falling from the peeling top sheet's fold crest onto this waiting underneath page
+        val foldX = size.width * tf.foldCrestNormalizedX
+        castMatrix.reset()
+        castMatrix.setTranslate(foldX - castW * 0.18f, 0f)
+        castGrad.setLocalMatrix(castMatrix)
+        castPaint.alpha = (tf.castShadowAlpha * 255f).toInt().coerceIn(0, 225)
+        native.drawRect(0f, 0f, size.width, size.height, castPaint)
+    }
+}
+
+/**
+ * Live Adjacent-Section Typography Preview rendered on the waiting underneath sheet (forward-curl)
+ * or incoming left-hinged sheet (backward-return) so turning pages reveals real waiting text!
+ */
+@Composable
+private fun AdjacentSectionTypographyPreview(
+    targetSection: DocumentSection?,
+    sectionIndexLabel: String,
+    preferences: ReaderPreferences,
+    topPadding: Dp,
+    bottomPadding: Dp
+) {
+    val palette = LocalReaderPalette.current
+    val fontFamily = if (preferences.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.readerBg)
+            .padding(
+                start = 24.dp,
+                end = 26.dp,
+                top = topPadding + 14.dp,
+                bottom = bottomPadding
+            ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = sectionIndexLabel.uppercase(Locale.US),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.5.sp,
+            color = palette.accent
+        )
+        Text(
+            text = targetSection?.title ?: "Edition Boundary",
+            fontFamily = FontFamily.Serif,
+            fontSize = (preferences.fontSizeSp + 4f).sp,
+            lineHeight = ((preferences.fontSizeSp + 4f) * 1.28f).sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.readerFg,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        HorizontalDivider(color = palette.border.copy(alpha = 0.6f))
+
+        val previewParagraphs = remember(targetSection) {
+            targetSection?.paragraphs
+                ?.filter { it.text.isNotBlank() }
+                ?.take(5)
+                .orEmpty()
+        }
+        if (previewParagraphs.isEmpty()) {
+            Text(
+                text = if (targetSection?.needsOcr == true) {
+                    "Scanned PDF page — release to open and run offline ML Kit Laser OCR."
+                } else {
+                    "Release to turn into this section."
+                },
+                fontSize = preferences.fontSizeSp.sp,
+                lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                fontFamily = fontFamily,
+                color = palette.textMuted
+            )
+        } else {
+            previewParagraphs.forEach { para ->
+                val isHeading = para.kind == BlockKind.HEADING
+                Text(
+                    text = para.text,
+                    fontSize = (if (isHeading) preferences.fontSizeSp + 2f else preferences.fontSizeSp).sp,
+                    lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
+                    fontWeight = if (isHeading) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (para.kind == BlockKind.QUOTE) FontStyle.Italic else FontStyle.Normal,
+                    fontFamily = fontFamily,
+                    color = palette.readerFg.copy(alpha = 0.90f),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Stable
+private class MarginAcousticRailState {
+    var currentY: Float = Float.NaN
+    var velocityY: Float = 0f
+    var currentSpan: Float = 44f
+    var velocitySpan: Float = 0f
+    var lastFrameNano: Long = 0L
+}
+
+/** Zero-allocation indexed lookup on `visibleItemsInfo` for 120fps draw blocks. */
+private fun findVisibleParagraphByKey(items: List<LazyListItemInfo>, targetKey: Any): LazyListItemInfo? {
+    for (i in 0 until items.size) {
+        val candidate = items[i]
+        if (candidate.key == targetKey) return candidate
+    }
+    return null
 }
 
 @Composable
 private fun ReaderTextContent(
     section: DocumentSection,
     activeChunkIndex: Int,
+    isPlaying: Boolean,
     preferences: ReaderPreferences,
     isPdf: Boolean,
     isRunningOcr: Boolean,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean,
+    topOverlayPadding: Dp,
+    bottomOverlayPadding: Dp,
     onSentenceClick: (Int) -> Unit,
     onRunOcr: () -> Unit,
     modifier: Modifier = Modifier
@@ -340,105 +1407,448 @@ private fun ReaderTextContent(
     val listState = rememberLazyListState()
     val fontFamily = if (preferences.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
 
-    // Auto-scroll smoothly to the paragraph containing the currently spoken sentence
     val activeParagraphIndex = remember(section, activeChunkIndex) {
         section.chunks.getOrNull(activeChunkIndex)?.paragraphIndex ?: 0
     }
-    val inset = with(LocalDensity.current) { 48.dp.roundToPx() }
-    LaunchedEffect(section.index, activeParagraphIndex) {
-        if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
-            val targetItem = activeParagraphIndex + (if (isPdf && (section.needsOcr || section.chunks.isEmpty())) 1 else 0)
-            listState.animateScrollToItem(index = targetItem, scrollOffset = -inset)
+    val activeParagraphKey = "${section.index}_$activeParagraphIndex"
+
+    // Exact active sentence vertical center & span within the active paragraph (zero recompositions!)
+    val activeSentenceLocalY = remember { mutableFloatStateOf(-1f) }
+    val activeSentenceLocalSpan = remember { mutableFloatStateOf(36f) }
+    val railState = remember { MarginAcousticRailState() }
+    val railGlidePulse = remember { Animatable(0f) }
+
+    LaunchedEffect(section.index, activeChunkIndex, reducedMotion) {
+        if (!reducedMotion && !isPlaying) {
+            railGlidePulse.snapTo(0f)
+            railGlidePulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 260f)
+            )
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.background(palette.readerBg),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // On-device OCR Banner for scanned PDF pages
-        if (isPdf && (section.needsOcr || section.chunks.isEmpty())) {
-            item(key = "ocr-banner") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = if (section.ocrApplied) {
-                            "OCR ran on this page."
-                        } else {
-                            "This PDF page looks scanned or image-only."
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text
-                    )
-                    Text(
-                        text = "Run offline on-device OCR right on your phone so your homelab TTS model can read it aloud.",
-                        fontSize = 12.sp,
-                        color = palette.textMuted
-                    )
-                    Button(
-                        onClick = onRunOcr,
-                        enabled = !isRunningOcr,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.accentFg
-                        ),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        if (isRunningOcr) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = palette.accentFg
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Running On-Device OCR…")
-                        } else {
-                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Run On-Device OCR")
-                        }
-                    }
-                }
+    val scrollAnchorOffsetPx = with(LocalDensity.current) { (topOverlayPadding + 28.dp).roundToPx() }
+    LaunchedEffect(section.index, activeParagraphIndex) {
+        if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
+            val hasOcrHeader = isPdf && (section.needsOcr || section.chunks.isEmpty())
+            val targetItem = activeParagraphIndex + (if (hasOcrHeader) 1 else 0)
+            if (reducedMotion) {
+                listState.scrollToItem(index = targetItem, scrollOffset = -scrollAnchorOffsetPx)
+            } else {
+                listState.animateScrollToItem(index = targetItem, scrollOffset = -scrollAnchorOffsetPx)
             }
         }
+    }
 
-        items(section.paragraphs, key = { "${section.index}_${it.index}" }) { paragraph ->
-            ParagraphItem(
-                paragraph = paragraph,
-                section = section,
-                activeChunkIndex = if (paragraph.index == activeParagraphIndex) activeChunkIndex else -1,
-                fontSizeSp = preferences.fontSizeSp,
-                lineHeightMultiplier = preferences.lineHeightMultiplier,
-                fontFamily = fontFamily,
-                onSentenceClick = onSentenceClick
-            )
+    Box(
+        modifier = modifier
+            .background(palette.readerBg)
+            // 120fps Vertical Acoustic Resonance Rail & Margin Halo (ZERO allocations in onDrawWithContent!)
+            .drawWithCache {
+                val railX = 8.5.dp.toPx()
+                val railW = 3.4.dp.toPx()
+                val haloRadius = 64.dp.toPx()
+                val pillRect = RectF()
+                val haloMatrix = Matrix()
+                val pillMatrix = Matrix()
+
+                val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.border.copy(alpha = if (palette.isDark) 0.42f else 0.55f).toArgb()
+                    strokeWidth = 1.2.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+                val haloGrad = RadialGradient(
+                    0f,
+                    0f,
+                    haloRadius,
+                    intArrayOf(
+                        palette.playbackAccent.copy(alpha = if (palette.isDark) 0.34f else 0.22f).toArgb(),
+                        palette.auroraSecondary.copy(alpha = if (palette.isDark) 0.14f else 0.08f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val haloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = haloGrad
+                }
+                val pillGrad = LinearGradient(
+                    0f,
+                    -40.dp.toPx(),
+                    0f,
+                    40.dp.toPx(),
+                    intArrayOf(
+                        palette.auroraSecondary.toArgb(),
+                        palette.playbackAccent.toArgb(),
+                        Color.White.copy(alpha = 0.90f).toArgb(),
+                        palette.playbackAccent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.38f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val pillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = pillGrad
+                }
+                val nodeCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.White.toArgb()
+                }
+
+                onDrawWithContent {
+                    drawContent()
+                    if (section.chunks.isEmpty()) return@onDrawWithContent
+
+                    // Read shader clock, prosody ring-down & pause-glide pulse strictly inside draw phase
+                    val clockTick = shaderClock.timeSeconds()
+                    if (railGlidePulse.value < -1f) return@onDrawWithContent
+                    val energy = prosodyEnvelope.sampleEnergy(clockTick)
+
+                    val layoutInfo = listState.layoutInfo
+                    val activeItem = findVisibleParagraphByKey(layoutInfo.visibleItemsInfo, activeParagraphKey)
+                    val topGuard = topOverlayPadding.toPx() + 8.dp.toPx()
+                    val botGuard = (size.height - bottomOverlayPadding.toPx() - 8.dp.toPx()).coerceAtLeast(topGuard + 24f)
+
+                    val targetY: Float
+                    val targetSpan: Float
+                    if (activeItem != null) {
+                        val localSentY = activeSentenceLocalY.floatValue
+                        val rawY = if (localSentY >= 0f) {
+                            activeItem.offset + localSentY
+                        } else {
+                            activeItem.offset + activeItem.size * 0.45f
+                        }
+                        targetY = rawY.coerceIn(topGuard, botGuard)
+                        targetSpan = activeSentenceLocalSpan.floatValue.coerceIn(22.dp.toPx(), 78.dp.toPx())
+                    } else {
+                        val firstVis = listState.firstVisibleItemIndex
+                        targetY = if (activeParagraphIndex < firstVis) topGuard else botGuard
+                        targetSpan = 26.dp.toPx()
+                    }
+
+                    val nowNano = System.nanoTime()
+                    val dt = if (railState.lastFrameNano == 0L) {
+                        0.016f
+                    } else {
+                        ((nowNano - railState.lastFrameNano) * 1e-9f).coerceIn(0.002f, 0.033f)
+                    }
+                    railState.lastFrameNano = nowNano
+
+                    if (reducedMotion || railState.currentY.isNaN()) {
+                        railState.currentY = targetY
+                        railState.velocityY = 0f
+                        railState.currentSpan = targetSpan
+                        railState.velocitySpan = 0f
+                    } else {
+                        val stepY = Spatial3DMath.stepSpring(
+                            position = railState.currentY,
+                            velocity = railState.velocityY,
+                            target = targetY,
+                            stiffness = 340f,
+                            dampingRatio = 0.84f,
+                            dtSeconds = dt
+                        )
+                        railState.currentY = stepY.position
+                        railState.velocityY = stepY.velocity
+
+                        val stepSpan = Spatial3DMath.stepSpring(
+                            position = railState.currentSpan,
+                            velocity = railState.velocitySpan,
+                            target = targetSpan,
+                            stiffness = 280f,
+                            dampingRatio = 0.82f,
+                            dtSeconds = dt
+                        )
+                        railState.currentSpan = stepSpan.position
+                        railState.velocitySpan = stepSpan.velocity
+                    }
+
+                    val native = drawContext.canvas.nativeCanvas
+                    // Full-height subtle margin guide hairline
+                    native.drawLine(railX, topGuard, railX, botGuard, guidePaint)
+
+                    // Soft Margin Acoustic Halo breathing with vocal prosody
+                    val cy = railState.currentY
+                    val haloScale = 0.72f + 0.45f * energy
+                    haloMatrix.reset()
+                    haloMatrix.setScale(0.65f * haloScale, 1.15f * haloScale)
+                    haloMatrix.postTranslate(railX + 6.dp.toPx(), cy)
+                    haloGrad.setLocalMatrix(haloMatrix)
+                    haloPaint.alpha = ((0.50f + 0.50f * energy) * 255f).toInt().coerceIn(0, 255)
+                    native.drawRect(0f, (cy - haloRadius * 1.4f).coerceAtLeast(0f), haloRadius * 1.5f, (cy + haloRadius * 1.4f).coerceAtMost(size.height), haloPaint)
+
+                    // Glowing Vertical Resonance Capsule Pill
+                    val halfSpan = (railState.currentSpan * (0.48f + 0.14f * energy)).coerceAtLeast(11.dp.toPx())
+                    pillMatrix.reset()
+                    pillMatrix.setTranslate(railX, cy)
+                    pillGrad.setLocalMatrix(pillMatrix)
+                    pillRect.set(railX - railW * 0.5f, cy - halfSpan, railX + railW * 0.5f, cy + halfSpan)
+                    native.drawRoundRect(pillRect, railW, railW, pillPaint)
+                    native.drawCircle(railX, cy, (1.4.dp.toPx() + 0.8.dp.toPx() * energy), nodeCorePaint)
+                }
+            }
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = topOverlayPadding + 10.dp,
+                bottom = bottomOverlayPadding + 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isPdf && (section.needsOcr || section.chunks.isEmpty())) {
+                item(key = "ocr-banner-${section.index}", contentType = "ocr_banner") {
+                    OcrActionBanner(
+                        section = section,
+                        isRunningOcr = isRunningOcr,
+                        shaderClock = shaderClock,
+                        parallaxState = parallaxState,
+                        onRunOcr = onRunOcr
+                    )
+                }
+            }
+
+            items(
+                items = section.paragraphs,
+                key = { "${section.index}_${it.index}" },
+                contentType = { it.kind }
+            ) { paragraph ->
+                val isParagraphActive = paragraph.index == activeParagraphIndex && paragraph.chunkIndices.isNotEmpty()
+                ParagraphSpotlightItem(
+                    paragraph = paragraph,
+                    section = section,
+                    activeChunkIndex = if (isParagraphActive) activeChunkIndex else -1,
+                    isParagraphActive = isParagraphActive,
+                    fontSizeSp = preferences.fontSizeSp,
+                    lineHeightMultiplier = preferences.lineHeightMultiplier,
+                    fontFamily = fontFamily,
+                    shaderClock = shaderClock,
+                    prosodyEnvelope = prosodyEnvelope,
+                    reducedMotion = reducedMotion,
+                    onActiveSentenceBounds = { localCenterY, spanH ->
+                        if (isParagraphActive) {
+                            activeSentenceLocalY.floatValue = localCenterY
+                            activeSentenceLocalSpan.floatValue = spanH
+                        }
+                    },
+                    onSentenceClick = onSentenceClick
+                )
+            }
         }
-
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
 @Composable
-private fun ParagraphItem(
+private fun OcrActionBanner(
+    section: DocumentSection,
+    isRunningOcr: Boolean,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    onRunOcr: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val shape = RoundedCornerShape(16.dp)
+    val actionCapsuleShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface)
+            .border(1.dp, palette.glassBorder, shape)
+            .drawWithCache {
+                val laserMatrix = Matrix()
+                val laserGrad = LinearGradient(
+                    0f,
+                    0f,
+                    size.width * 0.45f,
+                    0f,
+                    intArrayOf(
+                        Color.Transparent.toArgb(),
+                        palette.accent.copy(alpha = 0.24f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val laserPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = laserGrad
+                }
+                onDrawBehind {
+                    if (isRunningOcr) {
+                        val phase = (shaderClock.timeSeconds() * 0.85f) % 1f
+                        val x = -size.width * 0.35f + phase * size.width * 1.35f
+                        laserMatrix.reset()
+                        laserMatrix.setTranslate(x, 0f)
+                        laserGrad.setLocalMatrix(laserMatrix)
+                        drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, laserPaint)
+                    }
+                }
+            }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = if (section.ocrApplied) {
+                "On-device OCR recognized this page."
+            } else {
+                "Scanned or image-only PDF page detected."
+            },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text
+        )
+        Text(
+            text = "Run offline ML Kit text recognition right on your phone so your homelab TTS model can narrate every sentence.",
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = palette.textMuted
+        )
+        Row(
+            modifier = Modifier
+                .heightIn(min = 44.dp)
+                .tactile3DPress(
+                    enabled = !isRunningOcr,
+                    directionalTiltYDeg = 6f,
+                    pressPitchXDeg = 8f,
+                    pressedScale = 0.94f,
+                    onClick = { if (!isRunningOcr) onRunOcr() }
+                )
+                .clip(actionCapsuleShape)
+                .background(if (!isRunningOcr) palette.accent else palette.surfaceAlt.copy(alpha = 0.72f))
+                .border(
+                    width = 1.dp,
+                    color = if (!isRunningOcr) Color.White.copy(alpha = 0.30f) else palette.glassBorder,
+                    shape = actionCapsuleShape
+                )
+                .opticalGlassBevel(
+                    palette = palette,
+                    cornerRadius = 14.dp,
+                    timeProvider = shaderClock::timeSeconds,
+                    tiltXProvider = parallaxState::tiltX,
+                    tiltYProvider = parallaxState::tiltY
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            val contentTint = if (!isRunningOcr) palette.accentFg else palette.text
+            if (isRunningOcr) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.playbackAccent
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Scanning Page On-Device…",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentTint
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.DocumentScanner,
+                    contentDescription = null,
+                    tint = contentTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = "Run On-Device OCR",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = contentTint
+                )
+            }
+        }
+    }
+}
+
+@Immutable
+private data class SentenceLineBox(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+private fun extractSentenceLineBoxes(
+    layout: TextLayoutResult,
+    range: IntRange
+): List<SentenceLineBox> {
+    val textLen = layout.layoutInput.text.length
+    if (textLen == 0 || range.isEmpty()) return emptyList()
+    val start = range.first.coerceIn(0, textLen - 1)
+    val endExclusive = (range.last + 1).coerceIn(start + 1, textLen)
+    val lastInclusive = (endExclusive - 1).coerceAtLeast(start)
+
+    val firstLine = layout.getLineForOffset(start)
+    val lastLine = layout.getLineForOffset(lastInclusive)
+    if (lastLine < firstLine) return emptyList()
+
+    val boxes = ArrayList<SentenceLineBox>((lastLine - firstLine + 1).coerceAtMost(24))
+    for (line in firstLine..lastLine) {
+        val lineStart = max(start, layout.getLineStart(line))
+        val lineEnd = min(endExclusive, layout.getLineEnd(line, visibleEnd = true))
+        val top = layout.getLineTop(line)
+        val bottom = layout.getLineBottom(line)
+        if (lineEnd <= lineStart) {
+            val l = layout.getLineLeft(line)
+            val r = layout.getLineRight(line)
+            if (r > l + 1f) {
+                boxes.add(SentenceLineBox(l, top, r, bottom))
+            }
+        } else {
+            val firstBox = layout.getBoundingBox(lineStart)
+            val lastBox = layout.getBoundingBox((lineEnd - 1).coerceAtLeast(lineStart))
+            val minL = if (line == firstLine) {
+                min(firstBox.left, lastBox.left)
+            } else {
+                min(layout.getLineLeft(line), min(firstBox.left, lastBox.left))
+            }
+            val maxR = if (line == lastLine) {
+                max(firstBox.right, lastBox.right)
+            } else {
+                max(layout.getLineRight(line), max(firstBox.right, lastBox.right))
+            }
+            if (maxR > minL + 1f) {
+                boxes.add(SentenceLineBox(minL, top, maxR, bottom))
+            }
+        }
+    }
+    return boxes
+}
+
+/**
+ * Fluid Spring-Gliding Luminous Sentence Lens + Acoustic Underline Glow:
+ * - Uses `TextLayoutResult` (`onTextLayout`) to compute merged per-line bounding boxes for the
+ *   active spoken sentence's character range.
+ * - Spring-interpolates a soft rounded Luminous Sentence Lens + glowing Acoustic Underline
+ *   smoothly from sentence to sentence inside `drawWithCache` (zero per-frame allocations!),
+ *   breathing live with `SpeechProsodyEnvelope`.
+ */
+@Composable
+private fun ParagraphSpotlightItem(
     paragraph: ParagraphBlock,
     section: DocumentSection,
     activeChunkIndex: Int,
+    isParagraphActive: Boolean,
     fontSizeSp: Float,
     lineHeightMultiplier: Float,
     fontFamily: FontFamily,
+    shaderClock: ShaderTimeSource,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean,
+    onActiveSentenceBounds: (centerYInParagraphPx: Float, spanHeightPx: Float) -> Unit,
     onSentenceClick: (Int) -> Unit
 ) {
     val palette = LocalReaderPalette.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val topPadPx = with(LocalDensity.current) { 9.dp.toPx() }
+
     val baseSize = when (paragraph.kind) {
         BlockKind.HEADING -> when (paragraph.headingLevel) {
             1 -> (fontSizeSp + 7f).sp
@@ -455,18 +1865,38 @@ private fun ParagraphItem(
         FontStyle.Normal
     }
 
-    val sentenceClick by rememberUpdatedState(onSentenceClick)
-    val annotated = remember(section, paragraph, activeChunkIndex, palette, baseWeight, baseStyle) {
-        buildAnnotatedString {
+    val spotlightElevation = remember { Animatable(if (isParagraphActive) 1f else 0f) }
+    val tapMicroPop = remember { Animatable(1f) }
+
+    LaunchedEffect(isParagraphActive, reducedMotion) {
+        val target = if (isParagraphActive) 1f else 0f
+        if (reducedMotion) {
+            spotlightElevation.snapTo(target)
+        } else {
+            spotlightElevation.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 280f)
+            )
+        }
+    }
+
+    val latestSentenceClick by rememberUpdatedState(onSentenceClick)
+    val latestReportBounds by rememberUpdatedState(onActiveSentenceBounds)
+
+    val (annotated, chunkCharRanges) = remember(section, paragraph, activeChunkIndex, palette, baseWeight, baseStyle) {
+        val ranges = HashMap<Int, IntRange>(paragraph.chunkIndices.size)
+        val built = buildAnnotatedString {
             paragraph.chunkIndices.forEachIndexed { idx, chunkIdx ->
                 val chunk = section.chunks.getOrNull(chunkIdx) ?: return@forEachIndexed
                 if (idx > 0) append(" ")
+                val startOffset = this.length
                 val isActive = chunkIdx == activeChunkIndex
                 val spanStyle = if (isActive) {
+                    // Foreground adopts WCAG-verified highlightFg while the rounded Luminous Sentence Lens
+                    // glides smoothly behind the text lines in drawWithCache!
                     SpanStyle(
-                        background = palette.highlightBg,
                         color = palette.highlightFg,
-                        fontWeight = baseWeight,
+                        fontWeight = if (baseWeight == FontWeight.Bold) FontWeight.Bold else FontWeight.Medium,
                         fontStyle = baseStyle
                     )
                 } else {
@@ -480,28 +1910,144 @@ private fun ParagraphItem(
                     LinkAnnotation.Clickable(
                         tag = "chunk_$chunkIdx",
                         styles = TextLinkStyles(style = spanStyle),
-                        linkInteractionListener = { sentenceClick(chunkIdx) }
+                        linkInteractionListener = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!reducedMotion) {
+                                scope.launch {
+                                    tapMicroPop.snapTo(0.975f)
+                                    tapMicroPop.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )
+                                }
+                            }
+                            latestSentenceClick(chunkIdx)
+                        }
                     )
                 )
                 append(chunk.text)
                 pop()
+                val endOffset = (this.length - 1).coerceAtLeast(startOffset)
+                ranges[chunkIdx] = startOffset..endOffset
+            }
+        }
+        built to ranges
+    }
+
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var previousLensBoxes by remember { mutableStateOf<List<SentenceLineBox>>(emptyList()) }
+    var currentLensBoxes by remember { mutableStateOf<List<SentenceLineBox>>(emptyList()) }
+    val lensGlideProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(isParagraphActive, activeChunkIndex, textLayoutResult, chunkCharRanges, reducedMotion) {
+        val layout = textLayoutResult
+        val range = if (isParagraphActive && activeChunkIndex >= 0) chunkCharRanges[activeChunkIndex] else null
+        if (!isParagraphActive || layout == null || range == null) {
+            previousLensBoxes = emptyList()
+            currentLensBoxes = emptyList()
+        } else {
+            val extracted = extractSentenceLineBoxes(layout, range)
+            if (extracted.isNotEmpty()) {
+                val minTop = extracted.first().top
+                val maxBot = extracted.last().bottom
+                latestReportBounds(
+                    topPadPx + (minTop + maxBot) * 0.5f,
+                    (maxBot - minTop).coerceAtLeast(20f)
+                )
+            }
+            if (reducedMotion || currentLensBoxes.isEmpty()) {
+                previousLensBoxes = extracted
+                currentLensBoxes = extracted
+                lensGlideProgress.snapTo(1f)
+            } else if (extracted != currentLensBoxes) {
+                previousLensBoxes = currentLensBoxes
+                currentLensBoxes = extracted
+                lensGlideProgress.snapTo(0f)
+                lensGlideProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
+                )
             }
         }
     }
 
-    val modifier = when (paragraph.kind) {
-        BlockKind.QUOTE -> Modifier
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
-            .border(width = 0.dp, color = Color.Transparent)
-            .background(palette.surface.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-        BlockKind.LIST_ITEM -> Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp)
-        else -> Modifier.fillMaxWidth()
-    }
+            .graphicsLayer {
+                val elev = spotlightElevation.value
+                val pop = tapMicroPop.value
+                if (!reducedMotion && (elev > 0.005f || pop != 1f)) {
+                    cameraDistance = 16f * density
+                    val s = (1f + elev * 0.011f) * pop
+                    scaleX = s
+                    scaleY = s
+                    translationY = -elev * 1.5.dp.toPx()
+                }
+            }
+            // Animated Luminous Paragraph Aura Card drawn with zero allocations!
+            .drawWithCache {
+                val corner = 14.dp.toPx()
+                val auraRect = RectF(1f, 1f, size.width - 1f, size.height - 1f)
+                val cardFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.surface.toArgb()
+                }
+                val quoteFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.surface.copy(alpha = 0.62f).toArgb()
+                }
+                val auraMatrix = Matrix()
+                val auraGrad = LinearGradient(
+                    0f,
+                    0f,
+                    size.width.coerceAtLeast(1f),
+                    size.height.coerceAtLeast(1f),
+                    intArrayOf(
+                        palette.playbackAccent.toArgb(),
+                        palette.auroraSecondary.toArgb(),
+                        palette.playbackAccent.copy(alpha = 0.35f).toArgb()
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.MIRROR
+                )
+                val auraBorderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.5.dp.toPx()
+                    shader = auraGrad
+                }
 
-    Row(modifier = modifier) {
+                onDrawBehind {
+                    val elev = spotlightElevation.value
+                    val native = drawContext.canvas.nativeCanvas
+                    if (paragraph.kind == BlockKind.QUOTE && elev <= 0.02f) {
+                        native.drawRoundRect(auraRect, corner, corner, quoteFillPaint)
+                    }
+                    if (elev > 0.01f) {
+                        cardFillPaint.alpha = (elev * (if (palette.isDark) 0.72f else 0.88f) * 255f)
+                            .toInt()
+                            .coerceIn(0, 235)
+                        native.drawRoundRect(auraRect, corner, corner, cardFillPaint)
+
+                        val t = shaderClock.timeSeconds()
+                        val energy = if (isParagraphActive) prosodyEnvelope.sampleEnergy(t) else 0.08f
+                        auraMatrix.reset()
+                        auraMatrix.setTranslate(t * 85f, t * 42f)
+                        auraGrad.setLocalMatrix(auraMatrix)
+                        val pulse = 0.45f + 0.55f * energy
+                        auraBorderPaint.alpha = (elev * pulse * 255f).toInt().coerceIn(0, 255)
+                        native.drawRoundRect(auraRect, corner, corner, auraBorderPaint)
+                    }
+                }
+            }
+            .padding(
+                start = if (paragraph.kind == BlockKind.LIST_ITEM) 18.dp else 12.dp,
+                end = 12.dp,
+                top = 9.dp,
+                bottom = 9.dp
+            )
+    ) {
         if (paragraph.kind == BlockKind.LIST_ITEM) {
             Text(
                 text = "•  ",
@@ -514,177 +2060,1541 @@ private fun ParagraphItem(
             text = annotated,
             fontSize = baseSize,
             lineHeight = (baseSize.value * lineHeightMultiplier).sp,
-            fontFamily = fontFamily
+            fontFamily = fontFamily,
+            onTextLayout = { textLayoutResult = it },
+            modifier = Modifier
+                .weight(1f)
+                // Spring-Gliding Luminous Sentence Lens + Acoustic Underline Glow (ZERO onDraw allocations!)
+                .drawWithCache {
+                    val padX = 5.dp.toPx()
+                    val padY = 1.8.dp.toPx()
+                    val pillRadius = 7.dp.toPx()
+                    val lensRect = RectF()
+                    val underlineRect = RectF()
+
+                    val lensFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.highlightBg.toArgb()
+                    }
+                    val lensRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.dp.toPx()
+                        color = palette.playbackAccent.copy(alpha = 0.55f).toArgb()
+                    }
+                    val underlineMatrix = Matrix()
+                    val underlineGrad = LinearGradient(
+                        0f,
+                        0f,
+                        size.width.coerceAtLeast(1f),
+                        0f,
+                        intArrayOf(
+                            palette.playbackAccent.toArgb(),
+                            palette.auroraSecondary.toArgb(),
+                            palette.playbackAccent.toArgb()
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.MIRROR
+                    )
+                    val underlinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = underlineGrad
+                    }
+
+                    onDrawBehind {
+                        val targetList = currentLensBoxes
+                        if (!isParagraphActive || targetList.isEmpty()) return@onDrawBehind
+
+                        val prevList = previousLensBoxes.ifEmpty { targetList }
+                        val g = lensGlideProgress.value.coerceIn(0f, 1f)
+                        val t = shaderClock.timeSeconds()
+                        val energy = prosodyEnvelope.sampleEnergy(t)
+                        val native = drawContext.canvas.nativeCanvas
+
+                        val count = max(targetList.size, prevList.size)
+                        lensFillPaint.alpha = ((0.88f + 0.12f * energy) * 255f).toInt().coerceIn(0, 255)
+                        lensRimPaint.alpha = ((0.30f + 0.55f * energy) * 255f).toInt().coerceIn(0, 235)
+
+                        underlineMatrix.reset()
+                        underlineMatrix.setTranslate(t * 72f, 0f)
+                        underlineGrad.setLocalMatrix(underlineMatrix)
+                        underlinePaint.alpha = ((0.42f + 0.58f * energy) * 255f).toInt().coerceIn(0, 255)
+
+                        for (i in 0 until count) {
+                            val src = prevList[min(i, prevList.lastIndex)]
+                            val dst = targetList[min(i, targetList.lastIndex)]
+                            val l = (src.left + (dst.left - src.left) * g - padX).coerceAtLeast(-padX)
+                            val top = src.top + (dst.top - src.top) * g - padY
+                            val r = (src.right + (dst.right - src.right) * g + padX).coerceAtMost(size.width + padX)
+                            val bot = src.bottom + (dst.bottom - src.bottom) * g + padY
+
+                            // Fade out excess trailing lines smoothly during multi-line -> single-line glide
+                            val lineWeight = when {
+                                i >= targetList.size -> (1f - g)
+                                i >= prevList.size -> g
+                                else -> 1f
+                            }
+                            if (lineWeight > 0.02f && r > l + 2f) {
+                                val savedFillAlpha = lensFillPaint.alpha
+                                val savedRimAlpha = lensRimPaint.alpha
+                                lensFillPaint.alpha = (savedFillAlpha * lineWeight).toInt().coerceIn(0, 255)
+                                lensRimPaint.alpha = (savedRimAlpha * lineWeight).toInt().coerceIn(0, 255)
+
+                                lensRect.set(l, top, r, bot)
+                                native.drawRoundRect(lensRect, pillRadius, pillRadius, lensFillPaint)
+                                native.drawRoundRect(lensRect, pillRadius, pillRadius, lensRimPaint)
+
+                                // Acoustic Underline Glow beneath each active line
+                                val ulHeight = (1.8.dp.toPx() + 1.0.dp.toPx() * energy) * lineWeight
+                                underlineRect.set(
+                                    l + 4.dp.toPx(),
+                                    bot - ulHeight,
+                                    (r - 4.dp.toPx()).coerceAtLeast(l + 6.dp.toPx()),
+                                    bot
+                                )
+                                native.drawRoundRect(underlineRect, ulHeight, ulHeight, underlinePaint)
+
+                                lensFillPaint.alpha = savedFillAlpha
+                                lensRimPaint.alpha = savedRimAlpha
+                            }
+                        }
+                    }
+                }
         )
     }
 }
 
+/**
+ * Visual PDF Page Canvas with:
+ * - Spring-animated double-tap & `+` / `-` / `100%` zoom + direct 2-finger pinch/pan (`0.5x–3.0x`)
+ * - Floating 3D elevated paper-sheet framing
+ * - Perspective-horizon ML Kit OCR laser sweep with recognized-line shimmer pulses!
+ */
 @Composable
 private fun PdfPageCanvas(
     bitmap: Bitmap?,
     renderFailed: Boolean,
     section: DocumentSection,
     isRunningOcr: Boolean,
+    shaderClock: ShaderTimeSource,
+    reducedMotion: Boolean,
+    topOverlayPadding: Dp,
+    bottomOverlayPadding: Dp,
+    onZoomStateChanged: (Boolean) -> Unit,
     onRunOcr: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalReaderPalette.current
-    var scale by remember(section.index) { mutableFloatStateOf(1f) }
-    var offset by remember(section.index) { mutableStateOf(Offset.Zero) }
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val zoomScale = remember(section.index) { Animatable(1f) }
+    val panX = remember(section.index) { Animatable(0f) }
+    val panY = remember(section.index) { Animatable(0f) }
+
+    var canvasWidth by remember { mutableFloatStateOf(1f) }
+    var canvasHeight by remember { mutableFloatStateOf(1f) }
+
+    val isCurrentlyZoomed by remember(zoomScale) {
+        derivedStateOf { zoomScale.value > 1.05f }
+    }
+    LaunchedEffect(isCurrentlyZoomed) {
+        onZoomStateChanged(isCurrentlyZoomed)
+    }
+
+    fun clampOffsetForScale(targetScale: Float, rawOffset: Offset): Offset {
+        if (targetScale <= 1.0f) return Offset.Zero
+        val limitX = (canvasWidth * 0.5f) * (targetScale - 1f)
+        val limitY = (canvasHeight * 0.5f) * (targetScale - 1f)
+        return Offset(
+            rawOffset.x.coerceIn(-limitX, limitX),
+            rawOffset.y.coerceIn(-limitY, limitY)
+        )
+    }
+
+    fun animateZoomTo(nextScaleRaw: Float, nextOffsetRaw: Offset = Offset(panX.value, panY.value)) {
+        val targetScale = nextScaleRaw.coerceIn(0.5f, 3.0f)
+        val targetOffset = clampOffsetForScale(targetScale, nextOffsetRaw)
+        scope.launch {
+            if (reducedMotion) {
+                zoomScale.snapTo(targetScale)
+                panX.snapTo(targetOffset.x)
+                panY.snapTo(targetOffset.y)
+            } else {
+                val spec = spring<Float>(dampingRatio = 0.80f, stiffness = 320f)
+                launch { zoomScale.animateTo(targetScale, spec) }
+                launch { panX.animateTo(targetOffset.x, spec) }
+                launch { panY.animateTo(targetOffset.y, spec) }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .background(palette.bg)
             .clipToBounds()
+            .onSizeChanged {
+                canvasWidth = it.width.toFloat().coerceAtLeast(1f)
+                canvasHeight = it.height.toFloat().coerceAtLeast(1f)
+            }
+            .pointerInput(section.index) {
+                detectTapGestures(
+                    onDoubleTap = { tapPos ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (zoomScale.value > 1.15f) {
+                            animateZoomTo(1.0f, Offset.Zero)
+                        } else {
+                            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                            val focus = (center - tapPos) * 0.85f
+                            animateZoomTo(2.0f, focus)
+                        }
+                    }
+                )
+            }
             .pointerInput(section.index) {
                 detectTransformGestures { centroid, pan, zoom, _ ->
-                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val focus = centroid - center
-                    val proposed = focus + (offset - focus) * (nextScale / scale) + pan
-                    val limit = center * (nextScale - 1f)
-                    offset = Offset(proposed.x.coerceIn(-limit.x, limit.x),
-                        proposed.y.coerceIn(-limit.y, limit.y))
-                    scale = nextScale
+                    val currScale = zoomScale.value
+                    val nextScale = (currScale * zoom).coerceIn(0.5f, 3.0f)
+                    val nextOffset = if (nextScale <= 1.0f) {
+                        Offset.Zero
+                    } else {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val focus = centroid - center
+                        val currOff = Offset(panX.value, panY.value)
+                        val proposed = focus + (currOff - focus) * (nextScale / currScale.coerceAtLeast(0.5f)) + pan
+                        clampOffsetForScale(nextScale, proposed)
+                    }
+                    scope.launch {
+                        zoomScale.snapTo(nextScale)
+                        panX.snapTo(nextOffset.x)
+                        panY.snapTo(nextOffset.y)
+                    }
+                }
+            }
+            // Perspective-Horizon ML Kit OCR Laser Sweep + Recognized-Line Shimmer Pulses (ZERO allocations!)
+            .drawWithCache {
+                val beamHeight = 84.dp.toPx()
+                val beamMatrix = Matrix()
+                val lineRect = RectF()
+                val beamGrad = LinearGradient(
+                    0f,
+                    -beamHeight,
+                    0f,
+                    14.dp.toPx(),
+                    intArrayOf(
+                        Color.Transparent.toArgb(),
+                        palette.auroraSecondary.copy(alpha = 0.18f).toArgb(),
+                        palette.playbackAccent.copy(alpha = 0.48f).toArgb(),
+                        Color.White.copy(alpha = 0.92f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.52f, 0.86f, 0.96f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val beamPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = beamGrad
+                }
+                val perspectiveGridPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.copy(alpha = 0.16f).toArgb()
+                    strokeWidth = 1.dp.toPx()
+                }
+                val linePulsePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.toArgb()
+                }
+                val reticlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.toArgb()
+                    strokeWidth = 2.4.dp.toPx()
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+
+                onDrawWithContent {
+                    drawContent()
+                    if (isRunningOcr) {
+                        val native = drawContext.canvas.nativeCanvas
+                        val t = if (reducedMotion) 0.5f else shaderClock.timeSeconds()
+                        val sweepNorm = 0.5f - 0.5f * cos(t * 2.25f)
+                        val topScan = topOverlayPadding.toPx() + 12.dp.toPx()
+                        val botScan = (size.height - bottomOverlayPadding.toPx() - 12.dp.toPx()).coerceAtLeast(topScan + 60f)
+                        val laserY = topScan + (botScan - topScan) * sweepNorm
+
+                        // Perspective-horizon converging scan rays from vanishing apex above top center
+                        val vanishX = size.width * 0.5f
+                        val vanishY = topScan - 130.dp.toPx()
+                        val rayCount = 9
+                        for (i in 0..rayCount) {
+                            val frac = i.toFloat() / rayCount
+                            val bottomX = -size.width * 0.12f + frac * size.width * 1.24f
+                            native.drawLine(vanishX, vanishY, bottomX, botScan, perspectiveGridPaint)
+                        }
+
+                        // Recognized-line shimmer pulses glowing in the wake behind the laser horizon
+                        val totalSimLines = 11
+                        val marginX = size.width * 0.15f
+                        for (row in 0 until totalSimLines) {
+                            val rowFrac = (row + 0.5f) / totalSimLines
+                            val rowY = topScan + (botScan - topScan) * rowFrac
+                            val distBehind = laserY - rowY
+                            if (distBehind in 0f..110.dp.toPx()) {
+                                val pulse = (1f - distBehind / 110.dp.toPx()).let { it * it }
+                                val lineSpan = if (row % 4 == 3) 0.46f else 0.70f
+                                linePulsePaint.alpha = (pulse * 115f).toInt().coerceIn(0, 140)
+                                lineRect.set(
+                                    marginX,
+                                    rowY - 2.5.dp.toPx(),
+                                    marginX + size.width * lineSpan,
+                                    rowY + 2.5.dp.toPx()
+                                )
+                                native.drawRoundRect(lineRect, 4.dp.toPx(), 4.dp.toPx(), linePulsePaint)
+                            }
+                        }
+
+                        // Sweeping horizon laser beam
+                        beamMatrix.reset()
+                        beamMatrix.setTranslate(0f, laserY)
+                        beamGrad.setLocalMatrix(beamMatrix)
+                        native.drawRect(0f, topScan, size.width, botScan, beamPaint)
+
+                        // Corner holographic targeting reticles
+                        val pad = 18.dp.toPx()
+                        val arm = 22.dp.toPx()
+                        val right = size.width - pad
+                        native.drawLine(pad, topScan, pad + arm, topScan, reticlePaint)
+                        native.drawLine(pad, topScan, pad, topScan + arm, reticlePaint)
+                        native.drawLine(right - arm, topScan, right, topScan, reticlePaint)
+                        native.drawLine(right, topScan, right, topScan + arm, reticlePaint)
+                        native.drawLine(pad, botScan - arm, pad, botScan, reticlePaint)
+                        native.drawLine(pad, botScan, pad + arm, botScan, reticlePaint)
+                        native.drawLine(right - arm, botScan, right, botScan, reticlePaint)
+                        native.drawLine(right, botScan - arm, right, botScan, reticlePaint)
+                    }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
             val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = section.title,
-                contentScale = ContentScale.Fit,
+            // Floating 3D Paper-Sheet Framing around the PDF page
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(8.dp)
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = topOverlayPadding + 8.dp,
+                        bottom = bottomOverlayPadding + 8.dp
+                    )
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        val s = zoomScale.value
+                        scaleX = s
+                        scaleY = s
+                        translationX = panX.value
+                        translationY = panY.value
                     }
-            )
+                    .drawWithCache {
+                        val r = 10.dp.toPx()
+                        val shadowRect = RectF(2.dp.toPx(), 6.dp.toPx(), size.width - 2.dp.toPx(), size.height + 4.dp.toPx())
+                        val shadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.18f).toArgb()
+                        }
+                        onDrawBehind {
+                            drawContext.canvas.nativeCanvas.drawRoundRect(shadowRect, r, r, shadowPaint)
+                        }
+                    }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White)
+                    .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = section.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else if (renderFailed) {
-            Text("Couldn’t display this page. Try Text view.",
-                Modifier.padding(20.dp), color = palette.text)
+            Text(
+                text = "Couldn’t render visual page. Switch to Text view.",
+                modifier = Modifier.padding(20.dp),
+                color = palette.text
+            )
         } else {
             CircularProgressIndicator(color = palette.accent)
         }
 
-        if (section.needsOcr) {
-            Button(
-                onClick = onRunOcr,
-                enabled = !isRunningOcr,
+        // Floating Spring-Zoom Capsule (0.5x - 3.0x)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 14.dp, bottom = bottomOverlayPadding + 10.dp)
+                .clip(CircleShape)
+                .background(palette.glassSurface)
+                .border(1.dp, palette.glassBorder, CircleShape)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .tactile3DPress(
+                        directionalTiltYDeg = -10f,
+                        onClick = { animateZoomTo(zoomScale.value - 0.25f) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Remove, "Zoom out", tint = palette.text, modifier = Modifier.size(16.dp))
+            }
+            PdfZoomPercentReadout(
+                zoomScaleProvider = { zoomScale.value },
+                accent = palette.accent,
+                onResetZoom = { animateZoomTo(1.0f, Offset.Zero) }
+            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .tactile3DPress(
+                        directionalTiltYDeg = 10f,
+                        onClick = { animateZoomTo(zoomScale.value + 0.25f) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Add, "Zoom in", tint = palette.text, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        if (isRunningOcr) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topOverlayPadding + 12.dp)
+                    .clip(CircleShape)
+                    .background(palette.glassSurface)
+                    .border(1.dp, palette.playbackAccent, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.playbackAccent
+                )
+                Text(
+                    text = "ML Kit Horizon Laser OCR…",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text
+                )
+            }
+        } else if (section.needsOcr || section.chunks.isEmpty()) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.accentFg
-                )
+                    .padding(end = 14.dp, bottom = bottomOverlayPadding + 10.dp)
+                    .tactile3DPress(onClick = onRunOcr)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isRunningOcr) "OCR…" else "OCR Page", fontSize = 12.sp)
+                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = palette.accentFg, modifier = Modifier.size(16.dp))
+                Text("OCR Page", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentFg)
             }
         }
     }
 }
 
 @Composable
-private fun PlaybackDock(
+private fun PdfZoomPercentReadout(
+    zoomScaleProvider: () -> Float,
+    accent: Color,
+    onResetZoom: () -> Unit
+) {
+    val zoomPercent by remember(zoomScaleProvider) {
+        derivedStateOf { (zoomScaleProvider() * 100f).roundToInt() }
+    }
+    Text(
+        text = "$zoomPercent%",
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        color = accent,
+        modifier = Modifier
+            .clip(CircleShape)
+            .tactile3DPress(onClick = onResetZoom)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    )
+}
+
+/**
+ * Levitating Z-Stack 3D Spatial Glass Transport Dock:
+ * - Elevation shadow + accent under-glow + `opticalGlassBevel` dual-edge Fresnel rim
+ * - 3D Hinged Spring Unfold for the Machined Anodized & Glass Flywheel Speed Rotor
+ * - Refractive Glass Lens Chapter Scrubber with sentence micro-ticks & floating 3D callout badge
+ * - Recessed 3D Optical Glass Rocker Keycaps + Prosody-driven Acoustic Play/Pause Core
+ */
+@Composable
+private fun SpatialGlassTransportDock(
     section: DocumentSection,
     preferences: ReaderPreferences,
     playbackState: PlaybackState,
+    exportState: ExportUiState,
+    showInlineRotaryDial: Boolean,
+    onToggleInlineRotaryDial: () -> Unit,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean,
     onTogglePlayPause: () -> Unit,
     onPreviousSentence: () -> Unit,
     onNextSentence: () -> Unit,
     onPreviousSection: () -> Unit,
     onNextSection: () -> Unit,
-    onOpenSpeed: () -> Unit,
-    onOpenServerSettings: () -> Unit
+    onSpeedChange: (Float) -> Unit,
+    onScrubChunk: (Int) -> Unit,
+    onOpenToc: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
+    onOpenServerSettings: () -> Unit,
+    onRequestExportWav: () -> Unit
 ) {
     val palette = LocalReaderPalette.current
+    val haptic = LocalHapticFeedback.current
     val total = section.chunks.size
     val current = (playbackState.chunkIndex + 1).coerceIn(0, total)
-    Column(
-        Modifier.fillMaxWidth()
-            .background(palette.surface, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        LinearProgressIndicator(
-            progress = { current.toFloat() / total.coerceAtLeast(1) },
-            modifier = Modifier.fillMaxWidth().height(4.dp),
-            color = palette.playbackAccent,
-            trackColor = palette.border
-        )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpenServerSettings).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Dns, "Speech settings", tint = palette.accent, modifier = Modifier.size(18.dp))
-                Text(if (preferences.speechBackendUrl.isBlank()) "Set up voice"
-                    else preferences.speechModel.repo.substringAfterLast('/').ifBlank { "Voice" },
-                    color = palette.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+    // 3D Hinged Spring Unfold state for inline speed flywheel dial
+    val dialUnfold = remember { Animatable(if (showInlineRotaryDial) 1f else 0f) }
+    val shouldComposeDial by remember {
+        derivedStateOf { showInlineRotaryDial || dialUnfold.value > 0.01f }
+    }
+    LaunchedEffect(showInlineRotaryDial, reducedMotion) {
+        val target = if (showInlineRotaryDial) 1f else 0f
+        if (reducedMotion) {
+            dialUnfold.snapTo(target)
+        } else {
+            dialUnfold.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 280f)
+            )
+        }
+    }
+
+    val dockShape = RoundedCornerShape(28.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .drawLevitatingCapsuleShadow(
+                accent = palette.playbackAccent,
+                isDark = palette.isDark,
+                cornerRadius = 28.dp
+            )
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    cameraDistance = 16f * density
+                    rotationX = -parallaxState.tiltY() * 2.2f
+                    rotationY = parallaxState.tiltX() * 2.2f
+                }
             }
-            Text(if (total == 0) "No text" else "$current / $total",
-                color = palette.textMuted, fontSize = 13.sp)
-            Box(Modifier.clip(CircleShape).clickable(onClick = onOpenSpeed).heightIn(min = 48.dp),
-                contentAlignment = Alignment.Center) {
-                Text(String.format(Locale.US, "%.2f×", preferences.speed),
-                    Modifier.background(palette.surfaceAlt, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
-                    fontSize = 14.sp, color = palette.accent, fontWeight = FontWeight.Bold)
+            .clip(dockShape)
+            .background(palette.glassSurface)
+            .border(1.dp, palette.glassBorder, dockShape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 28.dp,
+                timeProvider = shaderClock::timeSeconds,
+                tiltXProvider = parallaxState::tiltX,
+                tiltYProvider = parallaxState::tiltY
+            )
+    ) {
+        // Pointer-consuming surface barrier behind dock controls so taps/drags on glass padding/readouts never bleed through
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .glassCapsulePointerBarrier()
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+        // 3D Hinged Spring Unfold for Inline Machined Flywheel Speed Rotor (layout & layer phase ONLY!)
+        if (shouldComposeDial) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val frac = dialUnfold.value.coerceIn(0f, 1f)
+                        val liveH = (placeable.height * frac).roundToInt()
+                        layout(placeable.width, liveH) {
+                            placeable.placeRelative(0, liveH - placeable.height)
+                        }
+                    }
+                    .graphicsLayer {
+                        val p = dialUnfold.value
+                        alpha = p.coerceIn(0f, 1f)
+                        if (!reducedMotion) {
+                            cameraDistance = 14f * density
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            rotationX = (1f - p) * -66f
+                            val s = 0.88f + 0.12f * p
+                            scaleX = s
+                            scaleY = s
+                        }
+                    }
+            ) {
+                TactileRotarySpeedArcDial(
+                    currentSpeed = preferences.speed,
+                    onSpeedChange = onSpeedChange,
+                    dialHeight = 122.dp,
+                    onOpenFullSheet = onOpenSpeedSheet
+                )
             }
         }
 
-        // Main Transport Controls
+        // Refractive Glass Lens Chapter Scrubber with Sentence Micro-Markers & Floating 3D Callout Badge
+        SpatialChapterScrubber(
+            chunks = section.chunks,
+            currentChunkIndex = playbackState.chunkIndex,
+            totalChunks = total,
+            shaderClock = shaderClock,
+            parallaxState = parallaxState,
+            reducedMotion = reducedMotion,
+            onScrubToChunk = { targetChunk ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onScrubChunk(targetChunk)
+            }
+        )
+
+        // Main Transport Row: Recessed 3D Rocker Keycaps + Prosody Acoustic Orb Core + Flywheel Trigger
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = onPreviousSection) {
-                Icon(Icons.Rounded.FastRewind, contentDescription = "Previous chapter", tint = palette.textMuted)
-            }
-            IconButton(onClick = onPreviousSentence) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous sentence", tint = palette.text, modifier = Modifier.size(28.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .tactile3DPress(directionalTiltYDeg = -10f, onClick = onOpenServerSettings)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Dns,
+                    contentDescription = "Homelab voice",
+                    tint = palette.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (preferences.speechBackendUrl.isBlank()) {
+                        "Setup TTS"
+                    } else {
+                        preferences.speechModel.repo.substringAfterLast('/').ifBlank { preferences.voice }
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(width = 76.dp, height = 56.dp)
-                    .clip(CircleShape)
-                    .background(palette.playbackAccent)
-                    .clickable(onClick = onTogglePlayPause),
-                contentAlignment = Alignment.Center
+            // Sculpted Recessed 3D Optical Glass Rocker Keycaps + Acoustic Play/Pause Core
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                if (playbackState.isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.8.dp,
-                        color = palette.accentFg
+                Recessed3DRockerKeycap(
+                    icon = Icons.Rounded.FastRewind,
+                    contentDescription = "Previous chapter",
+                    tiltYDeg = -18f,
+                    tint = palette.textMuted,
+                    keySize = 38.dp,
+                    iconSize = 20.dp,
+                    onClick = onPreviousSection
+                )
+                Recessed3DRockerKeycap(
+                    icon = Icons.Rounded.SkipPrevious,
+                    contentDescription = "Previous sentence",
+                    tiltYDeg = -16f,
+                    tint = palette.text,
+                    keySize = 42.dp,
+                    iconSize = 25.dp,
+                    onClick = onPreviousSentence
+                )
+
+                AcousticPlayPauseCore(
+                    isPlaying = playbackState.isPlaying,
+                    isBuffering = playbackState.isBuffering,
+                    shaderClock = shaderClock,
+                    prosodyEnvelope = prosodyEnvelope,
+                    reducedMotion = reducedMotion,
+                    onClick = onTogglePlayPause
+                )
+
+                Recessed3DRockerKeycap(
+                    icon = Icons.Rounded.SkipNext,
+                    contentDescription = "Next sentence",
+                    tiltYDeg = 16f,
+                    tint = palette.text,
+                    keySize = 42.dp,
+                    iconSize = 25.dp,
+                    onClick = onNextSentence
+                )
+                Recessed3DRockerKeycap(
+                    icon = Icons.Rounded.FastForward,
+                    contentDescription = "Next chapter",
+                    tiltYDeg = 18f,
+                    tint = palette.textMuted,
+                    keySize = 38.dp,
+                    iconSize = 20.dp,
+                    onClick = onNextSection
+                )
+            }
+
+            // Rotary Speed Flywheel Toggle Pill + Sentence Counter
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.End
+            ) {
+                Box(
+                    modifier = Modifier
+                        .tactile3DPress(
+                            directionalTiltYDeg = 10f,
+                            onClick = onToggleInlineRotaryDial
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            if (showInlineRotaryDial) palette.playbackAccent else palette.surfaceAlt
+                        )
+                        .border(1.dp, palette.glassBorder, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.2f×", preferences.speed),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showInlineRotaryDial) palette.accentFg else palette.accent
                     )
+                }
+                Text(
+                    text = if (total == 0) "No text" else "$current / $total",
+                    fontSize = 10.5.sp,
+                    color = palette.textMuted,
+                    modifier = Modifier.padding(top = 2.dp, end = 4.dp)
+                )
+            }
+        }
+
+        // Quick Spatial Utility Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DockQuickPill("TOC", Icons.AutoMirrored.Rounded.List, onClick = onOpenToc)
+            DockQuickPill("Bookmarks", Icons.Rounded.Bookmarks, onClick = onOpenBookmarks)
+            DockQuickPill("Search", Icons.Rounded.Search, onClick = onOpenSearch)
+            DockQuickPill("Theme · Aa", Icons.Rounded.Tune, onClick = onOpenAppearance)
+            DockQuickPill("Speed Dial", Icons.Rounded.Speed, active = showInlineRotaryDial, onClick = onOpenSpeedSheet)
+            DockQuickPill("Voice", Icons.Rounded.Dns, onClick = onOpenServerSettings)
+            val wavLabel = if (exportState.isExporting && exportState.total > 0) {
+                "WAV ${(exportState.done * 100 / exportState.total)}%"
+            } else {
+                "WAV Export"
+            }
+            DockQuickPill(
+                label = wavLabel,
+                icon = Icons.Rounded.Download,
+                active = exportState.isExporting,
+                onClick = onRequestExportWav
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun AcousticPlayPauseCore(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    shaderClock: ShaderTimeSource,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .tactile3DPress(
+                pressPitchXDeg = 9f,
+                pressedScale = 0.91f,
+                onClick = onClick
+            )
+            // Outer Concentric Harmonic Wave Rings driven by living prosody + 600ms ring-down (ZERO allocs!)
+            .drawWithCache {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val maxR = minOf(size.width, size.height) * 0.5f
+                val ringPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.6.dp.toPx()
+                }
+                val arcRect = RectF(4.dp.toPx(), 4.dp.toPx(), size.width - 4.dp.toPx(), size.height - 4.dp.toPx())
+
+                onDrawBehind {
+                    if (!reducedMotion) {
+                        val native = drawContext.canvas.nativeCanvas
+                        val t = shaderClock.timeSeconds()
+                        val energy = prosodyEnvelope.energy()
+                        if (isBuffering) {
+                            ringPaint.color = palette.auroraSecondary.toArgb()
+                            ringPaint.alpha = 205
+                            val startDeg = (t * 210f) % 360f
+                            native.drawArc(arcRect, startDeg, 120f, false, ringPaint)
+                            native.drawArc(arcRect, startDeg + 180f, 120f, false, ringPaint)
+                        } else if (energy > 0.11f) {
+                            val intensity = ((energy - 0.10f) / 0.85f).coerceIn(0f, 1f)
+                            for (i in 0..1) {
+                                val phase = ((t * 0.78f) + i * 0.5f) % 1f
+                                val r = maxR * (0.72f + 0.28f * phase)
+                                ringPaint.color = palette.playbackAccent.toArgb()
+                                ringPaint.alpha = (((1f - phase) * 0.72f * intensity) * 255f)
+                                    .toInt()
+                                    .coerceIn(0, 200)
+                                native.drawCircle(cx, cy, r, ringPaint)
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .harmonicAcousticOrb(
+                    primaryColor = palette.playbackAccent,
+                    secondaryColor = palette.auroraSecondary,
+                    timeProvider = shaderClock::timeSeconds,
+                    speakingEnergyProvider = prosodyEnvelope::energy,
+                    modeProvider = {
+                        when {
+                            isBuffering -> AcousticOrbMode.BUFFERING
+                            isPlaying || prosodyEnvelope.isRingingDown -> AcousticOrbMode.SPEAKING
+                            else -> AcousticOrbMode.PAUSED
+                        }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
+                    color = palette.accentFg
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = palette.accentFg,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Recessed 3D Optical Glass Rocker Keycap for transport skip controls.
+ */
+@Composable
+private fun Recessed3DRockerKeycap(
+    icon: ImageVector,
+    contentDescription: String,
+    tiltYDeg: Float,
+    tint: Color,
+    keySize: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val shape = RoundedCornerShape(14.dp)
+
+    Box(
+        modifier = Modifier
+            .size(keySize)
+            .tactile3DPress(
+                directionalTiltYDeg = tiltYDeg,
+                pressPitchXDeg = 8f,
+                pressedScale = 0.89f,
+                onClick = onClick
+            )
+            .clip(shape)
+            .drawWithCache {
+                val r = 14.dp.toPx()
+                val dishRect = RectF(0.5f, 0.5f, size.width - 0.5f, size.height - 0.5f)
+                // Recessed concave glass dish gradient + directional rim catch-light
+                val dishPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        0f,
+                        size.height,
+                        intArrayOf(
+                            Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.08f).toArgb(),
+                            palette.surfaceAlt.copy(alpha = 0.72f).toArgb(),
+                            Color.White.copy(alpha = if (palette.isDark) 0.08f else 0.45f).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val startColor = if (tiltYDeg < 0f) {
+                    palette.playbackAccent.copy(alpha = 0.48f)
                 } else {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        tint = palette.accentFg,
-                        modifier = Modifier.size(32.dp)
+                    palette.glassBorder
+                }
+                val endColor = if (tiltYDeg > 0f) {
+                    palette.playbackAccent.copy(alpha = 0.48f)
+                } else {
+                    palette.glassBorder
+                }
+                val rimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.1.dp.toPx()
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        size.width,
+                        size.height,
+                        intArrayOf(startColor.toArgb(), endColor.toArgb()),
+                        null,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    native.drawRoundRect(dishRect, r, r, dishPaint)
+                    native.drawRoundRect(dishRect, r, r, rimPaint)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+private fun DockQuickPill(
+    label: String,
+    icon: ImageVector,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    Row(
+        modifier = Modifier
+            .tactile3DPress(pressedScale = 0.93f, onClick = onClick)
+            .clip(CircleShape)
+            .background(if (active) palette.highlightBg else palette.surfaceAlt.copy(alpha = 0.85f))
+            .border(
+                width = 1.dp,
+                color = if (active) palette.playbackAccent else palette.border,
+                shape = CircleShape
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) palette.playbackAccent else palette.accent,
+            modifier = Modifier.size(13.5.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) palette.highlightFg else palette.text
+        )
+    }
+}
+
+/**
+ * Spatial Chapter Sentence Scrubber with:
+ * - Sentence tick micro-markers along the recessed channel
+ * - Spring-inflating Refractive Optical Glass Lens Thumb
+ * - Floating 3D Sentence Callout Badge while scrubbing
+ */
+@Composable
+private fun SpatialChapterScrubber(
+    chunks: List<SpeechChunk>,
+    currentChunkIndex: Int,
+    totalChunks: Int,
+    shaderClock: ShaderTimeSource,
+    parallaxState: SpatialParallaxState,
+    reducedMotion: Boolean,
+    onScrubToChunk: (Int) -> Unit
+) {
+    val palette = LocalReaderPalette.current
+    val scope = rememberCoroutineScope()
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var scrubPreviewChunk by remember { mutableIntStateOf(-1) }
+    var retainedPreviewChunk by remember { mutableIntStateOf(0) }
+    val thumbInflate = remember { Animatable(0f) }
+    val latestOnScrub by rememberUpdatedState(onScrubToChunk)
+    val haptic = LocalHapticFeedback.current
+
+    val isScrubbing = scrubPreviewChunk >= 0
+    if (isScrubbing) {
+        retainedPreviewChunk = scrubPreviewChunk
+    }
+
+    LaunchedEffect(isScrubbing, reducedMotion) {
+        val target = if (isScrubbing) 1f else 0f
+        if (reducedMotion) {
+            thumbInflate.snapTo(target)
+        } else {
+            thumbInflate.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    val showCallout by remember {
+        derivedStateOf { isScrubbing || thumbInflate.value > 0.03f }
+    }
+
+    val effectiveChunk = if (isScrubbing) scrubPreviewChunk else currentChunkIndex
+    val progress = if (totalChunks > 1) {
+        (effectiveChunk.toFloat() / (totalChunks - 1).toFloat()).coerceIn(0f, 1f)
+    } else if (totalChunks == 1) {
+        1f
+    } else {
+        0f
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Floating 3D Sentence Callout Badge while scrubbing
+        if (showCallout && totalChunks > 0) {
+            val previewIdx = retainedPreviewChunk.coerceIn(0, totalChunks - 1)
+            val snippet = chunks.getOrNull(previewIdx)?.text.orEmpty()
+            val calloutShape = RoundedCornerShape(14.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val inf = thumbInflate.value.coerceIn(0f, 1.15f)
+                        alpha = inf.coerceIn(0f, 1f)
+                        if (!reducedMotion) {
+                            cameraDistance = 12f * density
+                            rotationX = (1f - inf) * 16f
+                            val s = 0.92f + 0.08f * inf
+                            scaleX = s
+                            scaleY = s
+                        }
+                    }
+                    .clip(calloutShape)
+                    .background(palette.surface.copy(alpha = 0.94f))
+                    .border(1.dp, palette.playbackAccent.copy(alpha = 0.55f), calloutShape)
+                    .opticalGlassBevel(
+                        palette = palette,
+                        cornerRadius = 14.dp,
+                        timeProvider = shaderClock::timeSeconds,
+                        tiltXProvider = parallaxState::tiltX,
+                        tiltYProvider = parallaxState::tiltY
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "SENTENCE ${previewIdx + 1} OF $totalChunks",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                    color = palette.playbackAccent
+                )
+                if (snippet.isNotBlank()) {
+                    Text(
+                        text = snippet,
+                        fontSize = 12.sp,
+                        color = palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
 
-            IconButton(onClick = onNextSentence) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Next sentence", tint = palette.text, modifier = Modifier.size(28.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(totalChunks) {
+                    if (totalChunks <= 1) return@pointerInput
+                    detectTapGestures { pos ->
+                        val frac = (pos.x / trackWidthPx).coerceIn(0f, 1f)
+                        val target = (frac * (totalChunks - 1)).roundToInt().coerceIn(0, totalChunks - 1)
+                        scope.launch {
+                            if (!reducedMotion) {
+                                thumbInflate.snapTo(0.85f)
+                                thumbInflate.animateTo(0f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMedium))
+                            }
+                        }
+                        latestOnScrub(target)
+                    }
+                }
+                .pointerInput(totalChunks) {
+                    if (totalChunks <= 1) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { pos ->
+                            val frac = (pos.x / trackWidthPx).coerceIn(0f, 1f)
+                            scrubPreviewChunk = (frac * (totalChunks - 1)).roundToInt().coerceIn(0, totalChunks - 1)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                            val candidate = (frac * (totalChunks - 1)).roundToInt().coerceIn(0, totalChunks - 1)
+                            if (candidate != scrubPreviewChunk) {
+                                scrubPreviewChunk = candidate
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragCancel = { scrubPreviewChunk = -1 },
+                        onDragEnd = {
+                            val finalChunk = scrubPreviewChunk
+                            scrubPreviewChunk = -1
+                            if (finalChunk in 0 until totalChunks) {
+                                latestOnScrub(finalChunk)
+                            }
+                        }
+                    )
+                }
+                .drawWithCache {
+                    val trackH = 5.5.dp.toPx()
+                    val cy = size.height * 0.5f
+                    val baseThumbR = 6.5.dp.toPx()
+                    val lensMatrix = Matrix()
+
+                    val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.border.toArgb()
+                        strokeWidth = trackH
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                    }
+                    val activePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.playbackAccent.toArgb()
+                        strokeWidth = trackH
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                    }
+                    val tickActivePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.accentFg.copy(alpha = 0.65f).toArgb()
+                        strokeWidth = 1.1.dp.toPx()
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                    }
+                    val tickIdlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.textMuted.copy(alpha = 0.48f).toArgb()
+                        strokeWidth = 1.1.dp.toPx()
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                    }
+                    val lensSphereGrad = RadialGradient(
+                        -2.dp.toPx(),
+                        -2.dp.toPx(),
+                        baseThumbR * 2.2f,
+                        intArrayOf(
+                            Color.White.copy(alpha = 0.75f).toArgb(),
+                            palette.playbackAccent.copy(alpha = 0.35f).toArgb(),
+                            palette.auroraSecondary.copy(alpha = 0.45f).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    val lensSpherePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = lensSphereGrad
+                    }
+                    val lensFresnelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.3.dp.toPx()
+                        color = Color.White.copy(alpha = 0.80f).toArgb()
+                    }
+                    val thumbCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.playbackAccent.toArgb()
+                    }
+
+                    onDrawBehind {
+                        val native = drawContext.canvas.nativeCanvas
+                        val inflate = thumbInflate.value.coerceIn(0f, 1.25f)
+                        val pad = baseThumbR * 1.7f + 2.dp.toPx()
+                        val usableW = (size.width - pad * 2f).coerceAtLeast(1f)
+                        val thumbX = pad + usableW * progress
+
+                        native.drawLine(pad, cy, pad + usableW, cy, trackPaint)
+                        native.drawLine(pad, cy, thumbX, cy, activePaint)
+
+                        // Sentence tick micro-markers (subsampled cleanly up to 42 ticks)
+                        if (totalChunks > 1) {
+                            val markerCount = min(totalChunks, 42)
+                            val halfTick = 1.6.dp.toPx()
+                            for (i in 0 until markerCount) {
+                                val f = i.toFloat() / (markerCount - 1).coerceAtLeast(1)
+                                val mx = pad + usableW * f
+                                val pPaint = if (mx <= thumbX + 0.5f) tickActivePaint else tickIdlePaint
+                                native.drawLine(mx, cy - halfTick, mx, cy + halfTick, pPaint)
+                            }
+                        }
+
+                        // Spring-Inflating Refractive Optical Glass Lens Thumb
+                        if (totalChunks > 0) {
+                            val outerLensR = baseThumbR * (1.35f + 0.62f * inflate)
+                            lensMatrix.reset()
+                            lensMatrix.setTranslate(thumbX, cy)
+                            lensSphereGrad.setLocalMatrix(lensMatrix)
+                            native.drawCircle(thumbX, cy, outerLensR, lensSpherePaint)
+                            native.drawCircle(thumbX, cy, outerLensR, lensFresnelPaint)
+                            native.drawCircle(thumbX, cy, baseThumbR * (0.72f + 0.14f * inflate), thumbCorePaint)
+                        }
+                    }
+                }
+        )
+    }
+}
+
+/**
+ * 3D Machined Anodized & Optical Glass Flywheel Speed Rotor (0.50x–2.00x):
+ * - Weighted spring `rotorFrac` chasing the quantized target speed
+ * - Rotating anisotropic metallic sheen beneath the arc
+ * - Recessed major detent dimples (`0.50×`, `0.75×`, `1.00×`, `1.25×`, `1.50×`, `1.75×`, `2.00×`)
+ * - 3D specular jewel indicator + subtle angular 3D drag tilt
+ */
+@Composable
+fun TactileRotarySpeedArcDial(
+    currentSpeed: Float,
+    onSpeedChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    dialHeight: Dp = 122.dp,
+    onOpenFullSheet: (() -> Unit)? = null
+) {
+    val palette = LocalReaderPalette.current
+    val reducedMotion = LocalSystemMotionScale.current == 0f
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestOnSpeedChange by rememberUpdatedState(onSpeedChange)
+    var lastDetentSpeed by remember { mutableFloatStateOf(Spatial3DMath.quantizeSpeedDetent(currentSpeed)) }
+
+    val targetFraction = Spatial3DMath.speedToNormalizedFraction(currentSpeed)
+    val rotorFrac = remember { Animatable(targetFraction) }
+    val dragTiltY = remember { Animatable(0f) }
+
+    LaunchedEffect(targetFraction, reducedMotion) {
+        if (reducedMotion) {
+            rotorFrac.snapTo(targetFraction)
+        } else {
+            rotorFrac.animateTo(
+                targetValue = targetFraction,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 310f)
+            )
+        }
+    }
+
+    fun updateFromTouch(touch: Offset, width: Float, height: Float) {
+        val cx = width * 0.5f
+        val cy = height * 0.92f
+        val dx = touch.x - cx
+        val dy = touch.y - cy
+        if (!reducedMotion && width > 1f) {
+            val normTilt = ((dx / (width * 0.45f)).coerceIn(-1f, 1f)) * 6.5f
+            scope.launch { dragTiltY.snapTo(normTilt) }
+        }
+
+        var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        if (deg < 0f) deg += 360f
+        val clampedDeg = when {
+            deg in 90f..195f -> 195f
+            deg < 90f || deg > 345f -> if (dx < 0f) 195f else 345f
+            else -> deg
+        }
+        val norm = ((clampedDeg - 195f) / 150f).coerceIn(0f, 1f)
+        val rawSpeed = 0.50f + norm * 1.50f
+        val quantized = Spatial3DMath.quantizeSpeedDetent(rawSpeed, step = 0.05f)
+        if (abs(quantized - lastDetentSpeed) >= 0.045f) {
+            lastDetentSpeed = quantized
+            val isMajorDetent = abs((quantized * 4f) - (quantized * 4f).roundToInt()) < 0.02f
+            haptic.performHapticFeedback(
+                if (isMajorDetent) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+            )
+            latestOnSpeedChange(quantized)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(dialHeight)
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    cameraDistance = 14f * density
+                    rotationY = dragTiltY.value
+                }
             }
-            IconButton(onClick = onNextSection) {
-                Icon(Icons.Rounded.FastForward, contentDescription = "Next chapter", tint = palette.textMuted)
+            .clip(RoundedCornerShape(20.dp))
+            .background(palette.surfaceAlt.copy(alpha = 0.78f))
+            .border(1.dp, palette.glassBorder, RoundedCornerShape(20.dp))
+            .pointerInput(Unit) {
+                detectTapGestures { pos ->
+                    updateFromTouch(pos, size.width.toFloat(), size.height.toFloat())
+                    if (!reducedMotion) {
+                        scope.launch { dragTiltY.animateTo(0f, spring(0.75f, 260f)) }
+                    }
+                }
             }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        scope.launch { dragTiltY.animateTo(0f, spring(0.75f, 260f)) }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragTiltY.animateTo(0f, spring(0.75f, 260f)) }
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        updateFromTouch(change.position, size.width.toFloat(), size.height.toFloat())
+                    }
+                )
+            }
+            .drawWithCache {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.92f
+                val arcRadius = minOf(size.width * 0.40f, size.height * 0.74f)
+                val wheelOuterR = arcRadius + 8.dp.toPx()
+                val wheelInnerR = (arcRadius * 0.48f).coerceAtLeast(20.dp.toPx())
+                val arcBounds = RectF(cx - arcRadius, cy - arcRadius, cx + arcRadius, cy + arcRadius)
+                val wheelMatrix = Matrix()
+
+                // Machined anodized rotor wheel body + rotating anisotropic metallic sheen
+                val wheelBasePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cx,
+                        cy,
+                        wheelOuterR,
+                        intArrayOf(
+                            palette.surface.copy(alpha = 0.95f).toArgb(),
+                            palette.surfaceAlt.toArgb(),
+                            palette.bg.copy(alpha = 0.85f).toArgb()
+                        ),
+                        floatArrayOf(0.25f, 0.78f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val anisoGrad = LinearGradient(
+                    -wheelOuterR,
+                    -wheelOuterR,
+                    wheelOuterR,
+                    wheelOuterR,
+                    intArrayOf(
+                        Color.Transparent.toArgb(),
+                        Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.45f).toArgb(),
+                        palette.auroraSecondary.copy(alpha = 0.14f).toArgb(),
+                        Color.Transparent.toArgb(),
+                        Color.White.copy(alpha = if (palette.isDark) 0.12f else 0.35f).toArgb(),
+                        Color.Transparent.toArgb()
+                    ),
+                    floatArrayOf(0f, 0.25f, 0.42f, 0.60f, 0.82f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val anisoPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = anisoGrad
+                }
+                val wheelRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.2.dp.toPx()
+                    color = palette.glassBorder.toArgb()
+                }
+                val hubPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.surface.copy(alpha = 0.92f).toArgb()
+                }
+
+                val dimpleShadowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.22f).toArgb()
+                }
+                val dimpleActivePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.copy(alpha = 0.65f).toArgb()
+                }
+                val dimpleIdlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.border.toArgb()
+                }
+
+                val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 6.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    color = palette.border.toArgb()
+                }
+                val activeArcPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 6.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    color = palette.playbackAccent.toArgb()
+                }
+                val tickPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+                val knobGlowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.copy(alpha = 0.36f).toArgb()
+                }
+                val knobPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.playbackAccent.toArgb()
+                }
+                val knobSpecPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.White.toArgb()
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    val frac = rotorFrac.value.coerceIn(-0.04f, 1.04f)
+                    val clampedFrac = frac.coerceIn(0f, 1f)
+
+                    // 1. 3D Machined Anodized & Optical Glass Rotor Wheel with rotating anisotropic sheen
+                    native.drawCircle(cx, cy, wheelOuterR, wheelBasePaint)
+                    wheelMatrix.reset()
+                    wheelMatrix.setRotate(frac * 150f - 45f)
+                    wheelMatrix.postTranslate(cx, cy)
+                    anisoGrad.setLocalMatrix(wheelMatrix)
+                    native.drawCircle(cx, cy, wheelOuterR, anisoPaint)
+                    native.drawCircle(cx, cy, wheelOuterR, wheelRimPaint)
+
+                    // 2. Recessed Major Detent Dimples (0.50x, 0.75x, 1.00x, 1.25x, 1.50x, 1.75x, 2.00x)
+                    val dimpleR = (arcRadius * 0.78f).coerceAtLeast(wheelInnerR + 6.dp.toPx())
+                    for (major in 0..6) {
+                        val mFrac = major / 6f
+                        val mRad = (195f + 150f * mFrac) * (PI.toFloat() / 180f)
+                        val dx = cx + cos(mRad) * dimpleR
+                        val dy = cy + sin(mRad) * dimpleR
+                        native.drawCircle(dx, dy - 0.6.dp.toPx(), 3.4.dp.toPx(), dimpleShadowPaint)
+                        native.drawCircle(
+                            dx,
+                            dy,
+                            2.6.dp.toPx(),
+                            if (mFrac <= clampedFrac + 0.015f) dimpleActivePaint else dimpleIdlePaint
+                        )
+                    }
+
+                    // Inner frosted glass rotor hub
+                    native.drawCircle(cx, cy, wheelInnerR, hubPaint)
+                    native.drawCircle(cx, cy, wheelInnerR, wheelRimPaint)
+
+                    // 3. Speed Arc & 31 Precision Rotary Ticks
+                    native.drawArc(arcBounds, 195f, 150f, false, trackPaint)
+                    native.drawArc(arcBounds, 195f, 150f * clampedFrac, false, activeArcPaint)
+
+                    val totalTicks = 30
+                    for (i in 0..totalTicks) {
+                        val tickFrac = i.toFloat() / totalTicks
+                        val angleRad = (195f + 150f * tickFrac) * (PI.toFloat() / 180f)
+                        val isMajor = i % 5 == 0
+                        val innerR = arcRadius + (if (isMajor) 9.dp.toPx() else 11.dp.toPx())
+                        val outerR = arcRadius + (if (isMajor) 17.dp.toPx() else 14.5.dp.toPx())
+                        tickPaint.strokeWidth = if (isMajor) 2.2.dp.toPx() else 1.2.dp.toPx()
+                        tickPaint.color = if (tickFrac <= clampedFrac + 0.005f) {
+                            palette.playbackAccent.toArgb()
+                        } else {
+                            palette.textMuted.copy(alpha = 0.45f).toArgb()
+                        }
+                        native.drawLine(
+                            cx + cos(angleRad) * innerR,
+                            cy + sin(angleRad) * innerR,
+                            cx + cos(angleRad) * outerR,
+                            cy + sin(angleRad) * outerR,
+                            tickPaint
+                        )
+                    }
+
+                    // 4. 3D Specular Jewel Indicator riding the flywheel rim
+                    val activeRad = (195f + 150f * frac) * (PI.toFloat() / 180f)
+                    val kx = cx + cos(activeRad) * arcRadius
+                    val ky = cy + sin(activeRad) * arcRadius
+                    native.drawCircle(kx, ky, 12.dp.toPx(), knobGlowPaint)
+                    native.drawCircle(kx, ky, 7.2.dp.toPx(), knobPaint)
+                    native.drawCircle(kx - 1.8.dp.toPx(), ky - 1.8.dp.toPx(), 2.3.dp.toPx(), knobSpecPaint)
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = "0.5×",
+            fontSize = 10.5.sp,
+            color = palette.textMuted,
+            modifier = Modifier.align(Alignment.BottomStart)
+        )
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = String.format(Locale.US, "%.2f×", currentSpeed),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text
+            )
+            Text(
+                text = "FLYWHEEL ROTOR",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+                color = palette.playbackAccent
+            )
+        }
+        Row(
+            modifier = Modifier.align(Alignment.BottomEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (onOpenFullSheet != null) {
+                Text(
+                    text = "Presets",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .tactile3DPress(onClick = onOpenFullSheet)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            Text(
+                text = "2.0×",
+                fontSize = 10.5.sp,
+                color = palette.textMuted
+            )
         }
     }
 }

@@ -1,10 +1,14 @@
-# Phonon Document Reader — Offline EPUB & PDF Desktop GUI
+# Phonon Document Reader — All-in-One Offline EPUB & PDF Desktop & Mobile Reader
 
-A **100% standalone native macOS 14+ SwiftUI desktop application** (no web browser required) that reads **EPUB** books and **PDF** documents aloud using **Gradium `phonon-31m-en`** running completely offline on your Mac, paired with **offline macOS Vision OCR** for scanned PDFs and embedded book figures.
+A **self-contained native EPUB & PDF desktop and mobile reader** powered by an **embedded Rust backend (`phonon-engine` + `phonon-cuda-ssh`)**, a **GPU-accelerated Linux & macOS GPUI v0.3.0 app (`gpui/`)**, a **native SwiftUI macOS 14+ app (`macos/`)**, and a **3D spatial & AGSL-accelerated Android 16 app (`android/`)**.
 
 ## Features
 
-- **Native SwiftUI macOS 14+ desktop app** with **Obsidian Dark**, **Light**, and **Sepia** themes, adjustable typography, `AVAudioEngine` pitch-preserving playback, Finder / CLI / drag-and-drop file opening, and keyboard shortcuts.
+- **All-in-One Merged Rust Backend (Linux & macOS — Zero Python Runtime Needed)**:
+  - Compiles EPUB 2/3 & PDF parsing, speech text cleaning & sentence chunking, CoreGraphics/Poppler visual PDF rendering, offline macOS Vision / Linux Tesseract OCR, Hann-windowed WSOLA pitch-preserving time-stretching, atomic chapter WAV export, `rodio` native audio playback, and dual JSON + bundled SQLite WAL library persistence directly into the app itself.
+  - **Linux All-in-One GPUI App ([gpui/](gpui/), [build-linux.sh](build-linux.sh))**: Single self-contained Rust + **GPUI v0.3.0** Wayland/X11 binary (`phonon-reader`) and portable AppDir / `.tar.gz` / `.AppImage` bundle.
+  - **macOS Merged Backend & VS Code Server-Style Remote CUDA SSH Offload**: Both [macos/build/phonon-reader.app](macos/) (bundling `Contents/MacOS/phonon-engine-worker`) and the macOS GPUI binary ask on first launch whether you have access to a **CUDA** machine. Give **either** an SSH host (`user@gpu-box`, `ssh://user@host:2222`, `~/.ssh/config` alias) **or** a direct HTTP/HTTPS URL: Phonon automatically SSHes into the CUDA machine, bootstraps an ephemeral loopback CUDA speech server, tunnels it securely over SSH, and **automatically cleans up all remote processes and temporary directories on disconnect or app quit**. If you have no CUDA machine, select **Use Mac Hardware** to run 100% locally on your Mac's own hardware.
+- **Native SwiftUI macOS 14+ desktop app** with a **10-second animated book-to-waveform startup intro**, **Obsidian Dark**, **Light**, and **Sepia** themes, adjustable typography, `AVAudioEngine` pitch-preserving playback, Finder / CLI / drag-and-drop file opening, and keyboard shortcuts.
 - **Click to read.** Click any sentence in the text view to start narration there, or right-click and choose **Read from Here**. To narrate a selection, drag over the text and choose **Read Selected Text**.
 - **EPUB 2 & EPUB 3 Support**:
   - Extracts book metadata (title, author, publisher, cover art) and hierarchical **Table of Contents** in spine reading order.
@@ -23,12 +27,14 @@ A **100% standalone native macOS 14+ SwiftUI desktop application** (no web brows
 
 ## Project Structure
 
-- [run_gui.sh](run_gui.sh) — Builds and launches the standalone native desktop reader (`macos/build/phonon-reader.app` on macOS)
-- [setup.sh](setup.sh) — Builds the native macOS app, installs dependencies, and caches the Phonon model
-- [build-android.sh](build-android.sh) — Builds, tests, and installs the native Android app
+- [run_gui.sh](run_gui.sh) — Builds and launches the standalone native desktop reader (`macos/build/phonon-reader.app` with bundled `phonon-engine-worker` on macOS; all-in-one Rust + GPUI `phonon-reader` on Linux)
+- [build-linux.sh](build-linux.sh) — Builds the self-contained single-binary Linux GPUI app and portable AppDir / `.tar.gz` / `.AppImage` bundle
+- [setup.sh](setup.sh) — Builds the native macOS app, installs optional Python dev dependencies, and caches the Phonon model
+- [build-android.sh](build-android.sh) — Builds, tests, and installs the 3D spatial Android app
+- [gpui/](gpui/) — Rust Cargo workspace (`phonon-engine`, `phonon-cuda-ssh`, `phonon-gpui`) powering the all-in-one Linux/macOS GPUI v0.3.0 app and embedded macOS worker
 - [macos/](macos/) — Native SwiftUI macOS 14+ reader app (`ReaderCore`, `ReaderWorker`, `ReaderAudio`, `ReaderState`, `ReaderText`, `ReaderShellUI`, and `PhononReader`), packaged into `macos/build/phonon-reader.app`
-- [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `macos/` for reference and non-macOS fallback
-- [android/](android/) — Native Kotlin / Jetpack Compose Android app (API 36 / Galaxy S26 Ultra) powered by your homelab speech server over Tailscale
+- [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `gpui/` and `macos/` (`./run_gui.sh --legacy-qt`)
+- [android/](android/) — Native Kotlin / Jetpack Compose 3D spatial Android app (API 29–36 / Galaxy S26 Ultra) with hardware-accelerated AGSL shaders, 3D hardcover & page-turn physics, and Tailscale homelab TTS
 - [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The native macOS app starts this worker locally over standard input and output.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
@@ -151,7 +157,9 @@ The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ```bash
 ./run_gui.sh --build-only
-swift test --package-path macos
+./build-linux.sh --check
+cargo test --manifest-path gpui/Cargo.toml
+swift test --package-path macos -Xswiftc -warnings-as-errors
 uv run --directory backend --locked --extra dev pytest -v
 ./build-android.sh test
 ```

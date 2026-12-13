@@ -179,6 +179,28 @@ enum WorkerErrorMapper: Sendable {
         let wav: String
     }
 
+    /// Decodes a validated `\0PHB` binary payload frame directly into the typed operation result
+    /// without JSON or Base64 decoding overhead, or rejects kind/operation mismatches.
+    static func decodeBinaryFrame(
+        id: Int,
+        kind: WorkerBinaryFrameKind,
+        payload: Data,
+        operation: WorkerOperation
+    ) -> DecodedWorkerMessage {
+        switch (kind, operation) {
+        case (.synthesizeWAV, .synthesize):
+            return .result(SynthesizeSpeechResult(wavData: payload))
+        case (.renderPNG, .render):
+            return .result(RenderPageResult(imageData: payload))
+        default:
+            return .nonTerminalMalformed(
+                .malformedPayload(
+                    detail: "Worker binary reply kind '\(kind.wireLabel)' did not match operation '\(operation.rawValue)' (id \(id))."
+                )
+            )
+        }
+    }
+
     static func decodeResponseLine<Payload: Decodable & Sendable>(
         _ line: Data,
         expectedID: Int? = nil,

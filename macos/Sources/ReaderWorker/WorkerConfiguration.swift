@@ -4,8 +4,12 @@ import ReaderCore
 /// Configuration for launching and supervising the Python `desktop_reader.worker` subprocess.
 public struct WorkerConfiguration: Hashable, Sendable {
     public static let defaultArguments = ["-u", "-m", "desktop_reader.worker"]
+    public static let embeddedWorkerExecutableName = "phonon-engine-worker"
+    public static let embeddedWorkerArguments = ["--worker"]
     public static let defaultGracefulShutdownTimeout: Duration = .milliseconds(500)
     public static let defaultTerminateEscalationTimeout: Duration = .milliseconds(500)
+    public static let embeddedWorkerGracefulShutdownTimeout: Duration = .seconds(6)
+    public static let embeddedWorkerTerminateEscalationTimeout: Duration = .seconds(3)
     public static let defaultMaxRetainedStderrBytes = 16_384
 
     /// Explicit backend directory override. When `nil`, ``BackendLocator`` checks
@@ -82,6 +86,8 @@ public enum BackendLocator: Sendable {
     public static let backendDirEnvironmentKey = "PHONON_BACKEND_DIR"
     public static let backendPythonEnvironmentKey = "PHONON_BACKEND_PYTHON"
     public static let libraryPathEnvironmentKey = "PHONON_LIBRARY_PATH"
+    public static let binaryIPCEnvironmentKey = "PHONON_BINARY_IPC"
+    public static let usePythonBackendEnvironmentKey = "PHONON_USE_PYTHON_BACKEND"
 
     private static let workerRelativeScript = "desktop_reader/worker.py"
     private static let defaultVenvPythonRelativePath = ".venv/bin/python"
@@ -114,6 +120,9 @@ public enum BackendLocator: Sendable {
         }
         if environment["PYTHONUNBUFFERED"] == nil {
             environment["PYTHONUNBUFFERED"] = "1"
+        }
+        if environment[binaryIPCEnvironmentKey] == nil {
+            environment[binaryIPCEnvironmentKey] = "1"
         }
         if let libraryPath = configuration.libraryPath {
             environment[libraryPathEnvironmentKey] = expandAndStandardize(libraryPath.path).path

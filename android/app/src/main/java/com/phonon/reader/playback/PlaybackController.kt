@@ -3,6 +3,7 @@ package com.phonon.reader.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -10,6 +11,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.phonon.reader.data.LibraryRepository
 import com.phonon.reader.model.ParsedDocument
@@ -26,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+@Immutable
 data class PlaybackState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -51,6 +54,7 @@ class PlaybackController(
     private var document: ParsedDocument? = null
     private var attachedPlayer: Player? = null
     private var mediaController: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private var playJob: Job? = null
     private var playGeneration: Long = 0L
 
@@ -173,6 +177,27 @@ class PlaybackController(
         attachedPlayer?.stop()
         attachedPlayer?.clearMediaItems()
         _state.update { it.copy(isPlaying = false, isBuffering = false, errorMessage = null) }
+    }
+
+    fun release() {
+        stop()
+        document = null
+        detachPlayer()
+        releaseControllerConnection()
+    }
+
+    private fun releaseControllerConnection() {
+        val existingFuture = controllerFuture
+        controllerFuture = null
+        val existingController = mediaController
+        mediaController = null
+
+        if (existingFuture != null) {
+            runCatching { MediaController.releaseFuture(existingFuture) }
+        }
+        if (existingController != null) {
+            runCatching { existingController.release() }
+        }
     }
 
     fun nextSentence() {
@@ -376,15 +401,41 @@ class PlaybackController(
 
     private suspend fun ensureServiceConnected() {
         if (attachedPlayer != null && mediaController != null) return
+        if (mediaController != null || controllerFuture != null) {
+            releaseControllerConnection()
+        }
+
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+
         val controller = suspendCancellableCoroutine<MediaController> { cont ->
+            cont.invokeOnCancellation {
+                if (controllerFuture === future) {
+                    controllerFuture = null
+                }
+                runCatching { MediaController.releaseFuture(future) }
+            }
             future.addListener(
                 {
                     runCatching { future.get() }
-                        .onSuccess { if (cont.isActive) cont.resume(it) }
+                        .onSuccess { resolved ->
+                            if (cont.isActive) {
+                                cont.resume(resolved)
+                            } else {
+                                if (controllerFuture === future) {
+                                    controllerFuture = null
+                                }
+                                runCatching { resolved.release() }
+                            }
+                        }
                         .onFailure { err ->
-                            if (cont.isActive) cont.cancel(err)
+                            if (controllerFuture === future) {
+                                controllerFuture = null
+                            }
+                            if (cont.isActive) {
+                                cont.cancel(err)
+                            }
                         }
                 },
                 MoreExecutors.directExecutor()

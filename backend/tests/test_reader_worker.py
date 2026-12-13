@@ -506,3 +506,315 @@ def test_open_and_ocr_return_detached_payloads_isolated_from_book_cache(tmp_path
         {"text": "Recognized OCR sentence.", "is_ocr": True}
     ]
     assert service._active.document.sections[0].paragraphs[0].chunk_indices == [0]
+
+
+def test_open_wire_json_matches_execute_open_initially_on_reopen_and_after_ocr(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from desktop_reader.models import (
+        DocumentFormat,
+        DocumentMetadata,
+        DocumentSection,
+        ParagraphBlock,
+        ParsedDocument,
+        SpeechChunk,
+        TocEntry,
+    )
+    from desktop_reader.parsers import pdf_parser
+
+    parse_calls = 0
+
+    def fake_open_document(path):
+        nonlocal parse_calls
+        parse_calls += 1
+        sections = [
+            DocumentSection(
+                index=0,
+                title='Chapter 1 — "Quoted" & Unicode café',
+                page_number=1,
+                paragraphs=[
+                    ParagraphBlock(index=0, text="Alpha sentence.", kind="paragraph", chunk_indices=[0]),
+                    ParagraphBlock(index=1, text="Figure 1 note", kind="caption", chunk_indices=[]),
+                ],
+                chunks=[SpeechChunk(chunk_index=0, text="Alpha sentence.", paragraph_index=0)],
+                needs_ocr=True,
+            ),
+            DocumentSection(
+                index=1,
+                title="Chapter 2",
+                page_number=2,
+                paragraphs=[
+                    ParagraphBlock(index=0, text="Beta sentence.", kind="paragraph", chunk_indices=[0]),
+                ],
+                chunks=[SpeechChunk(chunk_index=0, text="Beta sentence.", paragraph_index=0)],
+                needs_ocr=False,
+            ),
+        ]
+        toc = [
+            TocEntry(
+                title="Part I",
+                section_index=0,
+                level=0,
+                children=[TocEntry(title="Chapter 2", section_index=1, level=1)],
+            )
+        ]
+        return ParsedDocument(
+            metadata=DocumentMetadata(
+                title='Wire "Splicing" Book — Vol. 1',
+                format=DocumentFormat.PDF,
+                file_path=path,
+                author="Ada Lovelace",
+                publisher="Analytical Press",
+                language="en-US",
+                cover_image=b"\x89PNG\r\n\x1a\ncoverbytes",
+            ),
+            sections=sections,
+            toc=toc,
+        )
+
+    def fake_ocr_pdf_page_section(path, section, **kwargs):
+        section.paragraphs = [
+            ParagraphBlock(index=0, text="OCR updated text — résumé.", kind="ocr", chunk_indices=[0])
+        ]
+        section.chunks = [
+            SpeechChunk(
+                chunk_index=0,
+                text="OCR updated text — résumé.",
+                paragraph_index=0,
+                is_ocr=True,
+            )
+        ]
+        section.needs_ocr = False
+        section.ocr_applied = True
+        return section
+
+    monkeypatch.setattr(worker, "open_document", fake_open_document)
+    monkeypatch.setattr(pdf_parser, "ocr_pdf_page_section", fake_ocr_pdf_page_section)
+    monkeypatch.setattr(
+        worker.LibraryStore,
+        "_next_iso_timestamp",
+        lambda self: "2026-12-12T15:00:00+00:00",
+    )
+
+    book_file = tmp_path / "wire_equiv.pdf"
+    book_file.write_bytes(b"%PDF-1.4 wire")
+
+    wire_service = worker.DocumentService(worker.LibraryStore(tmp_path / "wire_lib.json"))
+    dict_service = worker.DocumentService(worker.LibraryStore(tmp_path / "dict_lib.json"))
+
+    # 1. Initial open
+    wire_1 = wire_service.open_wire_json(101, {"document": 1, "path": str(book_file)})
+    dict_1 = dict_service.execute("open", {"document": 1, "path": str(book_file)})
+    parsed_1 = json.loads(wire_1.decode("utf-8"))
+    assert parsed_1["id"] == 101
+    assert parsed_1["result"] == dict_1
+    assert parse_calls == 2  # Once per independent DocumentService instance
+
+    # 2. Cached reopen (no re-parse, reuses cached `sections_json_bytes` & `toc_json_bytes`)
+    wire_service.execute("position", {"path": str(book_file), "section": 1, "chunk": 0})
+    dict_service.execute("position", {"path": str(book_file), "section": 1, "chunk": 0})
+    wire_2 = wire_service.open_wire_json(102, {"document": 2, "path": str(book_file)})
+    dict_2 = dict_service.execute("open", {"document": 2, "path": str(book_file)})
+    assert parse_calls == 2
+    assert json.loads(wire_2.decode("utf-8")) == {"id": 102, "result": dict_2}
+
+    # 3. OCR mutates section 0 -> invalidates `sections_json_bytes` and updates fragment[0]
+    wire_service.execute("ocr", {"document": 2, "section": 0})
+    dict_service.execute("ocr", {"document": 2, "section": 0})
+    assert wire_service._active.sections_json_bytes is None
+
+    wire_3 = wire_service.open_wire_json(103, {"document": 3, "path": str(book_file)})
+    dict_3 = dict_service.execute("open", {"document": 3, "path": str(book_file)})
+    assert wire_service._active.sections_json_bytes is not None
+    assert json.loads(wire_3.decode("utf-8")) == {"id": 103, "result": dict_3}
+    assert json.loads(wire_3)["result"]["sections"][0]["chunks"] == [
+        {"text": "OCR updated text — résumé.", "is_ocr": True}
+    ]
+
+
+def test_binary_phb_ipc_framing_and_classic_ndjson_fallback_in_subprocess(tmp_path):
+    import base64
+    import json
+    import os
+    import struct
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import pypdf
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    pdf_path = tmp_path / "binary_ipc.pdf"
+    writer = pypdf.PdfWriter()
+    page = writer.add_blank_page(width=180, height=220)
+    font = writer._add_object(
+        DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })
+    )
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 24 180 Td (Binary framing verification sentence.) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    with pdf_path.open("wb") as fh:
+        writer.write(fh)
+
+    # Also verify in-process `DocumentService.render_raw` vs `execute("render", ...)`.
+    local_service = worker.DocumentService(worker.LibraryStore(tmp_path / "inproc_lib.json"))
+    local_service.execute("open", {"document": 1, "path": str(pdf_path)})
+    raw_expected_png = local_service.render_raw({"document": 1, "section": 0, "scale": 1.0})
+    assert raw_expected_png.startswith(b"\x89PNG\r\n\x1a\n")
+    b64_render = local_service.execute("render", {"document": 1, "section": 0, "scale": 1.0})
+    assert base64.b64decode(b64_render["image"]) == raw_expected_png
+    with pytest.raises(ValueError, match="document has changed"):
+        local_service.render_raw({"document": 999, "section": 0, "scale": 1.0})
+
+    backend_dir = Path(__file__).resolve().parents[1]
+
+    def read_exact(pipe, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = pipe.read(n - len(buf))
+            if not chunk:
+                raise EOFError(f"Unexpected EOF reading {n} bytes (got {len(buf)})")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def read_next_frame(pipe):
+        first = pipe.read(1)
+        if not first:
+            raise EOFError("Worker stdout closed")
+        if first == b"\x00":
+            rest_hdr = read_exact(pipe, 19)
+            hdr = first + rest_hdr
+            magic, kind, pad, req_id, payload_len = struct.unpack("<4sB3sqI", hdr)
+            assert magic == b"\x00PHB"
+            assert pad == b"\x00\x00\x00"
+            payload = read_exact(pipe, payload_len)
+            return ("binary", req_id, kind, payload)
+        line = first + pipe.readline()
+        msg = json.loads(line.decode("utf-8"))
+        return ("json", msg["id"], None, msg)
+
+    # 1. Subprocess with `PHONON_BINARY_IPC=1`: `synthesize` (kind=1) and `render` (kind=2)
+    # emit 20-byte `\x00PHB` frames while `init`, `open`, `search`, errors, and non-int64 IDs
+    # emit UTF-8 NDJSON lines without mid-frame interleaving.
+    env_bin = os.environ.copy()
+    env_bin["PHONON_LIBRARY_PATH"] = str(tmp_path / "bin_worker_lib.json")
+    env_bin["PHONON_BINARY_IPC"] = "1"
+
+    with subprocess.Popen(
+        [sys.executable, "-m", "desktop_reader.worker"],
+        cwd=str(backend_dir),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env_bin,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        requests = [
+            {"id": 1, "op": "init", "args": {}},
+            {"id": 2, "op": "open", "args": {"document": 10, "path": str(pdf_path)}},
+            {
+                "id": 3,
+                "op": "render",
+                "args": {"document": 10, "section": 0, "scale": 1.0},
+            },
+            {
+                "id": -4,
+                "op": "synthesize",
+                "args": {"text": "   ", "voice": "Easton", "lang": "en", "speed": 1.0},
+            },
+            {"id": 5, "op": "search", "args": {"document": 10, "query": "framing"}},
+            {
+                "id": 6,
+                "op": "render",
+                "args": {"document": 999, "section": 0, "scale": 1.0},
+            },
+            {
+                "id": "str-7",
+                "op": "render",
+                "args": {"document": 10, "section": 0, "scale": 1.0},
+            },
+        ]
+        for req in requests:
+            proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+        received = {}
+        while len(received) < len(requests):
+            ftype, rid, kind, body = read_next_frame(proc.stdout)
+            if ftype == "json" and "result" not in body and "error" not in body:
+                continue
+            received[rid] = (ftype, kind, body)
+
+        proc.stdin.close()
+        proc.wait(timeout=5.0)
+        assert proc.returncode == 0
+
+    assert received[1][0] == "json" and "preferences" in received[1][2]["result"]
+    assert received[2][0] == "json" and received[2][2]["result"]["id"] == 10
+    assert received[5][0] == "json" and len(received[5][2]["result"]["hits"]) == 1
+    assert received[6][0] == "json" and "changed" in received[6][2]["error"]
+
+    # Binary `render` frame (kind == 2, raw PNG signature)
+    assert received[3][0] == "binary" and received[3][1] == 2
+    assert received[3][2].startswith(b"\x89PNG\r\n\x1a\n")
+    assert received[3][2] == raw_expected_png
+
+    # Binary `synthesize` frame with negative int64 ID (kind == 1, raw RIFF WAVE bytes)
+    assert received[-4][0] == "binary" and received[-4][1] == 1
+    wav_payload = received[-4][2]
+    assert wav_payload[:4] == b"RIFF" and wav_payload[8:16] == b"WAVEfmt "
+    with wave.open(io.BytesIO(wav_payload), "rb") as parsed_wav:
+        assert parsed_wav.getframerate() == 24_000
+        assert parsed_wav.getnchannels() == 1
+
+    # String request_id falls back cleanly to Base64 NDJSON even when PHONON_BINARY_IPC=1
+    assert received["str-7"][0] == "json"
+    assert base64.b64decode(received["str-7"][2]["result"]["image"]) == raw_expected_png
+
+    # 2. Subprocess with `PHONON_BINARY_IPC` unset: emits classic Base64 NDJSON for both ops.
+    env_classic = os.environ.copy()
+    env_classic.pop("PHONON_BINARY_IPC", None)
+    env_classic["PHONON_LIBRARY_PATH"] = str(tmp_path / "classic_worker_lib.json")
+
+    with subprocess.Popen(
+        [sys.executable, "-m", "desktop_reader.worker"],
+        cwd=str(backend_dir),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env_classic,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        for req in (
+            {"id": 1, "op": "open", "args": {"document": 1, "path": str(pdf_path)}},
+            {"id": 2, "op": "render", "args": {"document": 1, "section": 0, "scale": 1.0}},
+            {
+                "id": 3,
+                "op": "synthesize",
+                "args": {"text": "   ", "voice": "Easton", "lang": "en", "speed": 1.0},
+            },
+        ):
+            proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+        classic = {}
+        while len(classic) < 3:
+            ftype, rid, kind, body = read_next_frame(proc.stdout)
+            assert ftype == "json"
+            classic[rid] = body
+
+        proc.stdin.close()
+        proc.wait(timeout=5.0)
+        assert proc.returncode == 0
+
+    assert base64.b64decode(classic[2]["result"]["image"]) == raw_expected_png
+    assert base64.b64decode(classic[3]["result"]["wav"]).startswith(b"RIFF")

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/phonon-engine", "crates/phonon-cuda-ssh", "crates/phonon-gpui"]
+resolver = "2"

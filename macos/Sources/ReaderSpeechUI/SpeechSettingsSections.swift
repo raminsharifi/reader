@@ -369,7 +369,7 @@ struct SpeechCatalogSectionView: View {
 
     private var activeModelID: String? {
         guard settings.activeTarget.isRemote else { return nil }
-        let draftKey = (try? SpeechTarget.normalizeBackendURL(settings.backendURLDraft))
+        let draftKey = (try? SpeechTarget.normalizeComputeBackend(settings.backendURLDraft))
             ?? settings.backendURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard draftKey == settings.activeTarget.backend else { return nil }
         return settings.activeTarget.model?.repo

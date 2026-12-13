@@ -254,7 +254,9 @@ struct LibraryDocumentRowView: View {
     let onOpen: @MainActor @Sendable (LibraryEntry) -> Void
     let onRemove: @MainActor @Sendable (LibraryEntry) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var isHovered: Bool = false
+    @State private var isOpenHovered = false
     @FocusState private var focusedControl: RowFocusControl?
 
     private enum RowFocusControl: Hashable {
@@ -265,6 +267,8 @@ struct LibraryDocumentRowView: View {
     var body: some View {
         let palette = style.palette
         let isRowFocused = focusedControl != nil
+        let motion = LibraryMotion(style: style, systemReduceMotion: systemReduceMotion)
+        let coverSize: LibraryBookCoverSize = layoutStyle == .welcome ? .regular : .compact
         let rowID = layoutStyle == .welcome
             ? LibraryAccessibilityID.welcomeRecentRow(for: presentation.entry.filePath)
             : LibraryAccessibilityID.sidebarRow(for: presentation.entry.filePath)
@@ -282,9 +286,15 @@ struct LibraryDocumentRowView: View {
                 HStack(alignment: .center, spacing: layoutStyle == .welcome ? 14 : 10) {
                     LibraryBookCoverView(
                         presentation: presentation,
-                        size: layoutStyle == .welcome ? .regular : .compact,
+                        size: coverSize,
                         style: style
                     )
+                    .modifier(LibraryCoverHighlight(
+                        size: coverSize,
+                        style: style,
+                        highlighted: isOpenHovered && presentation.canOpen,
+                        motion: motion
+                    ))
 
                     rowTextColumn
                 }
@@ -294,6 +304,7 @@ struct LibraryDocumentRowView: View {
             .buttonStyle(.plain)
             .disabled(!presentation.canOpen)
             .focused($focusedControl, equals: .open)
+            .onHover { isOpenHovered = $0 }
             .help(presentation.entry.filePath)
             .accessibilityLabel(presentation.accessibilityLabel)
             .accessibilityHint(presentation.accessibilityHint)
@@ -303,7 +314,10 @@ struct LibraryDocumentRowView: View {
         }
         .padding(.horizontal, layoutStyle == .welcome ? 14 : 10)
         .padding(.vertical, layoutStyle == .welcome ? 11 : 8)
-        .background(rowBackground(palette: palette))
+        .background(
+            rowBackground(palette: palette)
+                .animation(motion.response, value: isHovered)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: layoutStyle == .welcome ? 10 : 8, style: .continuous)
                 .strokeBorder(
@@ -315,8 +329,6 @@ struct LibraryDocumentRowView: View {
         .onHover { hovering in
             isHovered = hovering
         }
-        .animation(style.accessibility.transitionAnimation, value: isHovered)
-        .animation(style.accessibility.transitionAnimation, value: isRowFocused)
         .contextMenu {
             Button {
                 onOpen(presentation.entry)

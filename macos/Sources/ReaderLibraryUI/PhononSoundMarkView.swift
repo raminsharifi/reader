@@ -2,17 +2,56 @@ import Foundation
 import ReaderDesign
 import SwiftUI
 
+/// A single soft crest travels completely off both ends, leaving the original mark at rest.
+struct SoundMarkSweep {
+    let progress: Double
+
+    func intensity(at position: Double) -> Double {
+        guard progress > 0, progress < 1 else { return 0 }
+        let radius = 0.22
+        let center = progress * (1 + 2 * radius) - radius
+        let distance = abs(position - center) / radius
+        return distance < 1 ? 0.5 + 0.5 * cos(.pi * distance) : 0
+    }
+}
+
 /// Acoustic envelope sound mark matching `Waveform` (`QWidget#SoundMark`) in `desktop/main_window.cpp`.
 public struct PhononSoundMarkView: View {
     private let style: ReaderThemeStyle
     private let opacityScale: Double
+    private let sweepProgress: Double
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     public init(style: ReaderThemeStyle, opacityScale: Double = 1.0) {
+        self.init(style: style, opacityScale: opacityScale, sweepProgress: 1)
+    }
+
+    init(style: ReaderThemeStyle, opacityScale: Double, sweepProgress: Double) {
         self.style = style
         self.opacityScale = min(max(opacityScale, 0.1), 1.0)
+        self.sweepProgress = sweepProgress
     }
 
     public var body: some View {
+        SoundMarkDrawing(
+            style: style,
+            opacityScale: opacityScale,
+            reduced: LibraryMotion(style: style, systemReduceMotion: systemReduceMotion).reduced,
+            animatableData: sweepProgress
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct SoundMarkDrawing: View, Animatable {
+    let style: ReaderThemeStyle
+    let opacityScale: Double
+    let reduced: Bool
+    var animatableData: Double
+
+    var body: some View {
+        let sweep = SoundMarkSweep(progress: reduced ? 1 : animatableData)
         let accent = style.palette.accent.color
         let minimumOpacity = style.accessibility.contrast == .increased ? 0.42 : 0.28
 
@@ -27,14 +66,21 @@ public struct PhononSoundMarkView: View {
                 let t = Double(index) / Double(count)
                 let envelope = pow(sin(t * Double.pi), 1.5)
                 let level = abs(cos(t * 10.0) * sin(t * 41.0))
-                let halfHeight = size.height * CGFloat(0.02 + envelope * (0.075 + 0.38 * level))
+                let crest = sweep.intensity(at: t)
+                let restingHeight = 0.02 + envelope * (0.075 + 0.38 * level)
+                let halfHeight = size.height * (restingHeight + (0.48 - restingHeight) * crest * 0.38)
                 let x = (CGFloat(index) + 0.5) * step
 
                 var path = Path()
                 path.move(to: CGPoint(x: x, y: midY - halfHeight))
-                path.addLine(to: CGPoint(x: x, y: midY + halfHeight))
+                // Each stroke bows like a page before straightening back into the waveform.
+                path.addQuadCurve(
+                    to: CGPoint(x: x, y: midY + halfHeight),
+                    control: CGPoint(x: x + step * 1.65 * crest * envelope, y: midY)
+                )
 
-                let alpha = (minimumOpacity + (1.0 - minimumOpacity) * envelope) * opacityScale
+                let restingAlpha = (minimumOpacity + (1.0 - minimumOpacity) * envelope) * opacityScale
+                let alpha = restingAlpha + (1 - restingAlpha) * crest * 0.75
                 context.stroke(
                     path,
                     with: .color(accent.opacity(alpha)),
@@ -42,6 +88,5 @@ public struct PhononSoundMarkView: View {
                 )
             }
         }
-        .accessibilityHidden(true)
     }
 }

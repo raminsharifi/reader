@@ -32,6 +32,7 @@ fi
 
 echo "==> Installing the headless document and speech backend..."
 (cd "$BACKEND_DIR" && uv sync --locked --inexact)
+(cd "$BACKEND_DIR" && uv run python scripts/build_native_accel.py || echo "Warning: Native WSOLA C accelerator build skipped; using NumPy fallback.")
 
 echo "==> Pre-downloading gradium/phonon-31m-en (q8, ~64.5 MB) and Easton voice for offline Mac use..."
 (cd "$BACKEND_DIR" && uv run python scripts/prefetch_model.py "$@")

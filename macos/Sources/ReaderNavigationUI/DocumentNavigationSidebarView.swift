@@ -95,13 +95,7 @@ public struct DocumentNavigationSidebarView: View {
                 let badgeCount = badgeCount(for: tab)
 
                 Button {
-                    if let animation = style.accessibility.transitionAnimation {
-                        withAnimation(animation) {
-                            selectedTab = tab
-                        }
-                    } else {
-                        selectedTab = tab
-                    }
+                    selectedTab = tab
                 } label: {
                     VStack(spacing: 3) {
                         HStack(spacing: 4) {
@@ -127,9 +121,9 @@ public struct DocumentNavigationSidebarView: View {
                             }
                         }
 
-                        Rectangle()
-                            .fill(isSelected ? palette.accent.color : .clear)
+                        Color.clear
                             .frame(height: 2)
+                            .anchorPreference(key: TabUnderlineBounds.self, value: .bounds) { [tab: $0] }
                             .accessibilityHidden(true)
                     }
                     .foregroundStyle(isSelected ? palette.text.color : palette.textMuted.color)
@@ -155,6 +149,22 @@ public struct DocumentNavigationSidebarView: View {
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                 .accessibilityIdentifier(ReaderNavigationAccessibilityID.tabButton(tab))
             }
+        }
+        // Follow the actual label bounds, including unequal widths from counts and Dynamic Type.
+        // Animation stays within this overlay, away from the tab binding and panel switch.
+        .overlayPreferenceValue(TabUnderlineBounds.self) { anchors in
+            GeometryReader { geometry in
+                if let anchor = anchors[selectedTab] {
+                    let bounds = geometry[anchor]
+                    Capsule()
+                        .fill(palette.accent.color)
+                        .frame(width: bounds.width, height: bounds.height)
+                        .position(x: bounds.midX, y: bounds.midY)
+                        .animation($style.glide, value: selectedTab)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .padding(3)
         .background(
@@ -193,5 +203,16 @@ public struct DocumentNavigationSidebarView: View {
         case .search:
             return "\(tab.title), \(count) \(count == 1 ? "match" : "matches")"
         }
+    }
+}
+
+private struct TabUnderlineBounds: SwiftUI.PreferenceKey {
+    static var defaultValue: [ReaderSidebarTab: Anchor<CGRect>] { [:] }
+
+    static func reduce(
+        value: inout [ReaderSidebarTab: Anchor<CGRect>],
+        nextValue: () -> [ReaderSidebarTab: Anchor<CGRect>]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }

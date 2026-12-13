@@ -29,11 +29,41 @@ struct ResolvedControlsThemeStyle: DynamicProperty {
             dynamicTypeSize: dynamicTypeSize,
             legibilityWeight: legibilityWeight
         )
-        return ReaderThemeStyle.resolved(
+        return Self.resolve(
             injected: injectedStyle,
             themeOverride: themeOverride,
             fontSizeOverride: fontSizeOverride,
             liveAccessibility: liveAccessibility
+        )
+    }
+
+    static func resolve(
+        injected: ReaderThemeStyle?,
+        themeOverride: ReaderTheme? = nil,
+        fontSizeOverride: Int? = nil,
+        liveAccessibility: ReaderAccessibilityPreferences
+    ) -> ReaderThemeStyle {
+        // An explicit theme can outlive a change to the system motion preference.
+        let base = ReaderThemeStyle.resolved(
+            injected: injected,
+            themeOverride: themeOverride,
+            fontSizeOverride: fontSizeOverride,
+            liveAccessibility: liveAccessibility
+        )
+        let source = base.accessibility
+        guard liveAccessibility.reduceMotion, !source.reduceMotion else { return base }
+        let accessibility = ReaderAccessibilityPreferences(
+            contrast: source.contrast,
+            reduceMotion: true,
+            differentiateWithoutColor: source.differentiateWithoutColor,
+            dynamicTypeSize: source.dynamicTypeSize,
+            legibilityWeight: source.legibilityWeight
+        )
+        return ReaderThemeStyle(
+            theme: base.theme,
+            fontSize: base.typography.baseFontSize,
+            accessibility: accessibility,
+            metrics: base.metrics
         )
     }
 }

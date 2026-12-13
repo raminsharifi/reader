@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import ReaderCore
 import ReaderDesign
-import ReaderNavigationUI
+@testable import ReaderNavigationUI
 import SwiftUI
 import Testing
 
@@ -109,6 +109,58 @@ struct SidebarNavigationHostedTests {
             toc: toc,
             entry: entry
         )
+    }
+
+    @Test("A live or injected motion preference suppresses navigation springs and animated scrolling")
+    func navigationMotionPreferences() {
+        for injected in [false, true] {
+            for system in [false, true] {
+                let motion = NavigationMotion(
+                    preferences: ReaderAccessibilityPreferences(reduceMotion: injected),
+                    systemReduceMotion: system
+                )
+                #expect((motion.glide == nil) == (system || injected))
+                #expect((motion.response == nil) == (system || injected))
+                #expect((motion.scroll == nil) == (system || injected))
+            }
+        }
+    }
+
+    @Test("Rapid tab presses commit immediately without animating the selection binding", arguments: [false, true])
+    func tabAnimationIsLocal(reduced: Bool) throws {
+        let presentation = DocumentNavigationPresentation(
+            document: Self.sampleDocument(),
+            position: ReadingPosition(sectionIndex: 1, chunkIndex: 0)
+        )
+        let model = SidebarHostModel(presentation: presentation)
+        var animatedWrites: [ReaderSidebarTab] = []
+        let selection = Binding<ReaderSidebarTab>(
+            get: { model.selectedTab },
+            set: { tab, transaction in
+                if transaction.animation != nil { animatedWrites.append(tab) }
+                model.selectedTab = tab
+            }
+        )
+        let style = ReaderThemeStyle(theme: .light, accessibility: .init(reduceMotion: reduced))
+        let (window, hosting) = HostedTestHelpers.makeHostedWindow(
+            rootView: DocumentNavigationSidebarView(
+                presentation: presentation,
+                selectedTab: selection,
+                searchQuery: .constant("")
+            ).readerThemeStyle(style)
+        )
+        defer { HostedTestHelpers.closeWindow(window) }
+
+        for tab in [ReaderSidebarTab.search, .bookmarks, .contents] {
+            let identifier = ReaderNavigationAccessibilityID.tabButton(tab)
+            let button = try #require(HostedTestHelpers.findElement(in: hosting, identifier: identifier))
+            #expect(HostedTestHelpers.performAccessibilityPress(on: button))
+            #expect(model.selectedTab == tab)
+            hosting.layoutSubtreeIfNeeded()
+            let selected = try #require(HostedTestHelpers.findElement(in: hosting, identifier: identifier))
+            #expect(HostedTestHelpers.isAccessibilitySelected(selected))
+        }
+        #expect(animatedWrites.isEmpty)
     }
 
     @Test("BookMetadataCardView renders empty state, valid cover image, and corrupt cover fallback")

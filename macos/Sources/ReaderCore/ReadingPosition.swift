@@ -124,6 +124,10 @@ public struct ModelConfigurationPhase: RawRepresentable, Hashable, Codable, Send
 
     public static let downloading: ModelConfigurationPhase = "downloading"
     public static let loading: ModelConfigurationPhase = "loading"
+    public static let sshHandshake: ModelConfigurationPhase = "ssh_handshake"
+    public static let verifyingCudaGPU: ModelConfigurationPhase = "verifying_cuda_gpu"
+    public static let startingRemoteServer: ModelConfigurationPhase = "starting_remote_server"
+    public static let forwardingTunnel: ModelConfigurationPhase = "forwarding_tunnel"
 
     public var description: String {
         rawValue

@@ -14,7 +14,14 @@ public struct LibraryWelcomeView: View {
     private let referenceDate: Date?
 
     @ResolvedLibraryThemeStyle private var resolvedStyle
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var didSweep = false
     @FocusState private var focusedControl: WelcomeFocusControl?
+
+    private var motion: LibraryMotion {
+        LibraryMotion(style: resolvedStyle, systemReduceMotion: systemReduceMotion)
+    }
 
     private enum WelcomeFocusControl: Hashable {
         case primaryAction
@@ -186,7 +193,8 @@ public struct LibraryWelcomeView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let featured = hero.featuredEntry {
                         HStack(alignment: .center, spacing: 14) {
-                            LibraryBookCoverView(presentation: featured, size: .regular, style: style)
+                            FeaturedCover(featured: featured, size: .regular, style: style,
+                                          motion: motion, onOpen: actions.onOpenRecent)
                             heroEyebrowAndBadges(hero: hero, style: style)
                         }
                     } else {
@@ -299,6 +307,8 @@ public struct LibraryWelcomeView: View {
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .animation(motion.response, value: hero.featuredEntry?.id)
                 .help(hero.title)
 
             if let subtitle = hero.subtitle {
@@ -444,29 +454,76 @@ public struct LibraryWelcomeView: View {
         }
     }
 
-    @ViewBuilder
     private func heroArtwork(hero: WelcomeHeroPresentation, style: ReaderThemeStyle) -> some View {
-        switch hero.mode {
-        case let .featured(featured):
-            ZStack(alignment: .trailing) {
-                PhononSoundMarkView(style: style, opacityScale: 0.42)
-                    .frame(width: 196, height: 128)
+        let featured = hero.featuredEntry
+        let hasCover = featured != nil
+        let opacity = hasCover ? 0.42 : (hero.mode == .empty ? 0.95 : 0.55)
 
-                LibraryBookCoverView(
-                    presentation: featured,
-                    size: .featured,
-                    style: style
-                )
-                .padding(.trailing, 18)
-            }
-            .frame(width: 210, height: 150, alignment: .trailing)
-
-        case .loading, .empty, .unavailable:
+        return ZStack(alignment: .trailing) {
             PhononSoundMarkView(
                 style: style,
-                opacityScale: hero.mode == .empty ? 0.95 : 0.55
+                opacityScale: 1,
+                sweepProgress: didSweep ? 1 : 0
             )
+            .animation(motion.sweep, value: didSweep)
+            // Keep the stroke count constant as the mark opens into the space left by the cover.
             .frame(width: 220, height: 136)
+            .scaleEffect(x: hasCover ? 196.0 / 220 : 1, y: hasCover ? 128.0 / 136 : 1, anchor: .trailing)
+            .opacity(opacity)
+            .animation(motion.response, value: opacity)
+            // The launch overlay can keep this view mounted but disabled until it clears.
+            .onChange(of: isEnabled, initial: true) { _, enabled in
+                if enabled && !didSweep { didSweep = true }
+            }
+
+            FeaturedCover(featured: featured, size: .featured, style: style,
+                          motion: motion, onOpen: actions.onOpenRecent)
+                .padding(.trailing, 18)
+        }
+        .frame(width: hasCover ? 210 : 220, height: hasCover ? 150 : 136, alignment: .trailing)
+    }
+
+    private struct FeaturedCover: View {
+        let featured: LibraryEntryPresentation?
+        let size: LibraryBookCoverSize
+        let style: ReaderThemeStyle
+        let motion: LibraryMotion
+        let onOpen: @MainActor @Sendable (LibraryEntry) -> Void
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            Button {
+                guard isEnabled, let featured, featured.canOpen else { return }
+                onOpen(featured.entry)
+            } label: {
+                artwork.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .disabled(featured?.canOpen != true)
+            .onHover { isHovered = $0 }
+            .accessibilityHidden(true)
+        }
+
+        private var artwork: some View {
+            // Only the art changes identity on promotion. Metadata and decode updates keep the same jacket.
+            ZStack {
+                ForEach(featured.map { [$0] } ?? []) { entry in
+                    LibraryBookCoverView(presentation: entry, size: size, style: style)
+                        .modifier(LibraryCoverHighlight(
+                            size: size,
+                            style: style,
+                            highlighted: isEnabled && isHovered && entry.canOpen,
+                            motion: motion
+                        ))
+                        .transition(.asymmetric(
+                            insertion: .offset(y: 10).combined(with: .opacity),
+                            removal: .offset(x: -12).combined(with: .opacity)
+                        ))
+                }
+            }
+            .animation(motion.response, value: featured?.id)
         }
     }
 
@@ -597,6 +654,7 @@ private struct LibraryHeroPrimaryButtonStyle: ButtonStyle {
     let isFocused: Bool
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let spec = LibraryHeroPrimaryFocusStyle.resolve(
@@ -606,6 +664,7 @@ private struct LibraryHeroPrimaryButtonStyle: ButtonStyle {
         )
         let baseRadius: CGFloat = 18
         let showFocusRing = isFocused && isEnabled
+        let animation = systemReduceMotion ? nil : style.accessibility.transitionAnimation
 
         return configuration.label
             .font(style.typography.detailFont.weight(.semibold))
@@ -638,7 +697,7 @@ private struct LibraryHeroPrimaryButtonStyle: ButtonStyle {
                 }
             }
             .opacity(isEnabled ? 1.0 : 0.76)
-            .animation(style.accessibility.transitionAnimation, value: configuration.isPressed)
-            .animation(style.accessibility.transitionAnimation, value: showFocusRing)
+            .animation(animation, value: configuration.isPressed)
+            .animation(animation, value: showFocusRing)
     }
 }

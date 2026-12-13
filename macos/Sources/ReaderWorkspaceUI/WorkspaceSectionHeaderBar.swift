@@ -47,6 +47,15 @@ struct WorkspaceSectionHeaderBar: View {
                 .fill(palette.border.color)
                 .frame(height: style.borderWidth)
         }
+        .overlay(alignment: .bottomLeading) {
+            if !style.accessibility.reduceMotion {
+                SectionTurnRule(index: section.index)
+                    .id(model.document.activeDocument?.id)
+                    .foregroundStyle(palette.accent.color)
+                    .frame(maxWidth: 156, maxHeight: 2 + style.borderWidth)
+                    .padding(.horizontal, 16)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(WorkspaceAccessibilityID.sectionHeaderBar)
     }
@@ -65,12 +74,8 @@ struct WorkspaceSectionHeaderBar: View {
                 .accessibilityIdentifier(WorkspaceAccessibilityID.sectionTitle)
 
             if !model.document.sectionProgressText.isEmpty {
-                Text(model.document.sectionProgressText)
-                    .font(style.typography.uiMutedFont.monospacedDigit())
-                    .foregroundStyle(palette.textMuted.color)
-                    .lineLimit(1)
+                sectionProgress
                     .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityIdentifier(WorkspaceAccessibilityID.sectionProgress)
             }
         }
     }
@@ -94,16 +99,23 @@ struct WorkspaceSectionHeaderBar: View {
                     .accessibilityIdentifier(WorkspaceAccessibilityID.sectionTitle)
 
                 if !model.document.sectionProgressText.isEmpty {
-                    Text(model.document.sectionProgressText)
-                        .font(style.typography.uiMutedFont.monospacedDigit())
-                        .foregroundStyle(palette.textMuted.color)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityIdentifier(WorkspaceAccessibilityID.sectionProgress)
+                    sectionProgress
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sectionProgress: some View {
+        let reduced = style.accessibility.reduceMotion
+        return Text(model.document.sectionProgressText)
+            .font(style.typography.uiMutedFont.monospacedDigit())
+            .foregroundStyle(style.palette.textMuted.color)
+            .lineLimit(1)
+            .contentTransition(reduced ? .identity : .numericText(value: Double(section.index)))
+            .animation(reduced ? nil : .smooth(duration: 0.26), value: section.index)
+            .transaction(value: model.document.activeDocument?.id) { $0.disablesAnimations = true }
+            .accessibilityIdentifier(WorkspaceAccessibilityID.sectionProgress)
     }
 
     private var controlsClusterWide: some View {
@@ -374,5 +386,49 @@ private struct OptionalHorizontalFixedSize: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Two edges of a short accent stroke follow one another like a turning leaf.
+/// Only the header rule redraws, and both ends of the transition are clear.
+struct SectionTurn: Equatable {
+    let from: Int
+    let to: Int
+
+    func segment(at progress: CGFloat) -> ClosedRange<CGFloat> {
+        guard progress.isFinite else { return 0...0 }
+        let t = min(max(progress, 0), 1)
+        let tail = t * t
+        let head = t * (2 - t)
+        return to > from ? tail...head : (1 - head)...(1 - tail)
+    }
+}
+
+private struct SectionTurnRule: View {
+    let index: Int
+    @State private var turn: SectionTurn?
+
+    var body: some View {
+        Color.clear
+            .keyframeAnimator(initialValue: CGFloat(1), trigger: turn) { [turn] content, progress in
+                content.overlay {
+                    if let turn {
+                        let segment = turn.segment(at: progress)
+                        GeometryReader { geometry in
+                            Capsule()
+                                .frame(width: geometry.size.width * (segment.upperBound - segment.lowerBound))
+                                .offset(x: geometry.size.width * segment.lowerBound)
+                        }
+                    }
+                }
+            } keyframes: { _ in
+                MoveKeyframe(CGFloat.zero)
+                LinearKeyframe(CGFloat(1), duration: 0.4)
+            }
+            .onChange(of: index) { previous, current in
+                turn = SectionTurn(from: previous, to: current)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

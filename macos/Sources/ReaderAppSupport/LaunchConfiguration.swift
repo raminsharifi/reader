@@ -33,11 +33,28 @@ public struct ReaderLaunchOptions: Hashable, Sendable {
     /// Additional environment variables merged into the worker subprocess environment.
     public var additionalEnvironment: [String: String]
 
+    private var _gracefulShutdownTimeout: Duration
+    private var _terminateEscalationTimeout: Duration
+    fileprivate var hasExplicitGracefulShutdownTimeout: Bool
+    fileprivate var hasExplicitTerminateEscalationTimeout: Bool
+
     /// Maximum graceful wait after closing worker stdin before sending `SIGTERM`.
-    public var gracefulShutdownTimeout: Duration
+    public var gracefulShutdownTimeout: Duration {
+        get { _gracefulShutdownTimeout }
+        set {
+            _gracefulShutdownTimeout = newValue
+            hasExplicitGracefulShutdownTimeout = true
+        }
+    }
 
     /// Maximum wait after `SIGTERM` before escalating to `SIGKILL`.
-    public var terminateEscalationTimeout: Duration
+    public var terminateEscalationTimeout: Duration {
+        get { _terminateEscalationTimeout }
+        set {
+            _terminateEscalationTimeout = newValue
+            hasExplicitTerminateEscalationTimeout = true
+        }
+    }
 
     /// Maximum rolling stderr bytes retained by ``ReaderWorker``.
     public var maxRetainedStderrBytes: Int
@@ -51,8 +68,8 @@ public struct ReaderLaunchOptions: Hashable, Sendable {
         libraryPathOverride: URL? = nil,
         searchAnchors: [URL]? = nil,
         additionalEnvironment: [String: String] = [:],
-        gracefulShutdownTimeout: Duration = WorkerConfiguration.defaultGracefulShutdownTimeout,
-        terminateEscalationTimeout: Duration = WorkerConfiguration.defaultTerminateEscalationTimeout,
+        gracefulShutdownTimeout: Duration? = nil,
+        terminateEscalationTimeout: Duration? = nil,
         maxRetainedStderrBytes: Int = WorkerConfiguration.defaultMaxRetainedStderrBytes,
         bundleURL: URL? = nil
     ) {
@@ -65,8 +82,10 @@ public struct ReaderLaunchOptions: Hashable, Sendable {
         self.searchAnchors = searchAnchors
         self.bundleURL = bundleURL
         self.additionalEnvironment = additionalEnvironment
-        self.gracefulShutdownTimeout = gracefulShutdownTimeout
-        self.terminateEscalationTimeout = terminateEscalationTimeout
+        self._gracefulShutdownTimeout = gracefulShutdownTimeout ?? WorkerConfiguration.defaultGracefulShutdownTimeout
+        self._terminateEscalationTimeout = terminateEscalationTimeout ?? WorkerConfiguration.defaultTerminateEscalationTimeout
+        self.hasExplicitGracefulShutdownTimeout = gracefulShutdownTimeout != nil
+        self.hasExplicitTerminateEscalationTimeout = terminateEscalationTimeout != nil
         self.maxRetainedStderrBytes = maxRetainedStderrBytes
     }
 
@@ -78,8 +97,8 @@ public struct ReaderLaunchOptions: Hashable, Sendable {
         libraryPathOverride: URL? = nil,
         searchAnchors: [URL]? = nil,
         additionalEnvironment: [String: String] = [:],
-        gracefulShutdownTimeout: Duration = WorkerConfiguration.defaultGracefulShutdownTimeout,
-        terminateEscalationTimeout: Duration = WorkerConfiguration.defaultTerminateEscalationTimeout,
+        gracefulShutdownTimeout: Duration? = nil,
+        terminateEscalationTimeout: Duration? = nil,
         maxRetainedStderrBytes: Int = WorkerConfiguration.defaultMaxRetainedStderrBytes,
         bundleURL: URL? = nil
     ) -> ReaderLaunchOptions {
@@ -257,9 +276,12 @@ public struct ReaderLaunchContext: Equatable, Sendable {
     /// Ignored macOS/system CLI flags (and any consumed flag values).
     public let ignoredCommandLineArguments: [String]
 
+    /// Optional `Info.plist` `PhononBackendDirectory` discovered alongside a bundled embedded worker.
+    private let infoBackendDirectoryFallback: URL?
+
     /// Resolved backend directory if an explicit override, environment override, or upward discovery succeeded.
     public var discoveredBackendDirectory: URL? {
-        workerConfiguration.backendDirectory
+        infoBackendDirectoryFallback ?? workerConfiguration.backendDirectory
     }
 
     public init(
@@ -269,20 +291,43 @@ public struct ReaderLaunchContext: Equatable, Sendable {
         skippedCommandLineURLs: [URL] = [],
         ignoredCommandLineArguments: [String] = []
     ) {
+        self.init(
+            workerConfiguration: workerConfiguration,
+            initialDocumentURL: initialDocumentURL,
+            initialDocumentError: initialDocumentError,
+            skippedCommandLineURLs: skippedCommandLineURLs,
+            ignoredCommandLineArguments: ignoredCommandLineArguments,
+            infoBackendDirectoryFallback: nil
+        )
+    }
+
+    init(
+        workerConfiguration: WorkerConfiguration,
+        initialDocumentURL: URL?,
+        initialDocumentError: DocumentIntakeError?,
+        skippedCommandLineURLs: [URL],
+        ignoredCommandLineArguments: [String],
+        infoBackendDirectoryFallback: URL?
+    ) {
         self.workerConfiguration = workerConfiguration
         self.initialDocumentURL = initialDocumentURL
         self.initialDocumentError = initialDocumentError
         self.skippedCommandLineURLs = skippedCommandLineURLs
         self.ignoredCommandLineArguments = ignoredCommandLineArguments
+        self.infoBackendDirectoryFallback = infoBackendDirectoryFallback
     }
 
     func updatingWorkerConfiguration(_ workerConfiguration: WorkerConfiguration) -> ReaderLaunchContext {
-        ReaderLaunchContext(
+        let preservedFallback = workerConfiguration.arguments == WorkerConfiguration.embeddedWorkerArguments
+            ? infoBackendDirectoryFallback
+            : nil
+        return ReaderLaunchContext(
             workerConfiguration: workerConfiguration,
             initialDocumentURL: initialDocumentURL,
             initialDocumentError: initialDocumentError,
             skippedCommandLineURLs: skippedCommandLineURLs,
-            ignoredCommandLineArguments: ignoredCommandLineArguments
+            ignoredCommandLineArguments: ignoredCommandLineArguments,
+            infoBackendDirectoryFallback: preservedFallback
         )
     }
 }
@@ -295,7 +340,7 @@ public enum ReaderLaunchResolver: Sendable {
         options: ReaderLaunchOptions = .current(),
         validator: any DocumentIntakeValidating = FileSystemDocumentIntakeValidator()
     ) -> ReaderLaunchContext {
-        let workerConfiguration = resolveWorkerConfiguration(options: options)
+        let resolvedWorker = resolveWorkerConfigurationAndInfoFallback(options: options)
 
         let parsedCLI = CommandLineDocumentParser.parse(
             arguments: options.arguments,
@@ -318,31 +363,48 @@ public enum ReaderLaunchResolver: Sendable {
         }
 
         return ReaderLaunchContext(
-            workerConfiguration: workerConfiguration,
+            workerConfiguration: resolvedWorker.configuration,
             initialDocumentURL: initialURL,
             initialDocumentError: initialError,
             skippedCommandLineURLs: skippedURLs,
-            ignoredCommandLineArguments: parsedCLI.ignoredArguments
+            ignoredCommandLineArguments: parsedCLI.ignoredArguments,
+            infoBackendDirectoryFallback: resolvedWorker.infoBackendFallback
         )
     }
 
     /// Resolves only the subprocess ``WorkerConfiguration`` from ``ReaderLaunchOptions``,
     /// ensuring injected environment options are hermetic against live process overrides.
     static func resolveWorkerConfiguration(options: ReaderLaunchOptions) -> WorkerConfiguration {
+        resolveWorkerConfigurationAndInfoFallback(options: options).configuration
+    }
+
+    private static func resolveWorkerConfigurationAndInfoFallback(
+        options: ReaderLaunchOptions
+    ) -> (configuration: WorkerConfiguration, infoBackendFallback: URL?) {
         let fileManager = FileManager.default
-        let resolvedBackendDir = resolveBackendDirectory(options: options)
-        let resolvedPython = resolvePythonExecutable(
-            options: options,
-            backendDirectory: resolvedBackendDir,
-            fileManager: fileManager
-        )
         let resolvedLibraryPath = resolveLibraryPath(options: options)
         let mergedAdditionalEnvironment = resolveAdditionalEnvironment(
             options: options,
             resolvedLibraryPath: resolvedLibraryPath
         )
 
-        return WorkerConfiguration(
+        if let embedded = resolveEmbeddedWorker(
+            options: options,
+            resolvedLibraryPath: resolvedLibraryPath,
+            mergedAdditionalEnvironment: mergedAdditionalEnvironment,
+            fileManager: fileManager
+        ) {
+            return embedded
+        }
+
+        let resolvedBackendDir = resolveBackendDirectory(options: options)
+        let resolvedPython = resolvePythonExecutable(
+            options: options,
+            backendDirectory: resolvedBackendDir,
+            fileManager: fileManager
+        )
+
+        let config = WorkerConfiguration(
             backendDirectory: resolvedBackendDir,
             pythonExecutable: resolvedPython,
             libraryPath: resolvedLibraryPath,
@@ -351,6 +413,102 @@ public enum ReaderLaunchResolver: Sendable {
             terminateEscalationTimeout: options.terminateEscalationTimeout,
             maxRetainedStderrBytes: options.maxRetainedStderrBytes
         )
+        return (config, nil)
+    }
+
+    private static func resolveEmbeddedWorker(
+        options: ReaderLaunchOptions,
+        resolvedLibraryPath: URL?,
+        mergedAdditionalEnvironment: [String: String],
+        fileManager: FileManager
+    ) -> (configuration: WorkerConfiguration, infoBackendFallback: URL?)? {
+        guard options.backendDirectoryOverride == nil,
+              options.pythonExecutableOverride == nil,
+              options.searchAnchors == nil,
+              nonEmptyEnvironmentValue(BackendLocator.backendDirEnvironmentKey, in: options.environment) == nil,
+              nonEmptyEnvironmentValue(BackendLocator.backendPythonEnvironmentKey, in: options.environment) == nil,
+              !isTruthyEnvironmentFlag(BackendLocator.usePythonBackendEnvironmentKey, in: options.environment)
+        else {
+            return nil
+        }
+
+        let targetBundle: Bundle?
+        let candidateBundleRoot: URL
+        if let explicitBundleURL = options.bundleURL {
+            candidateBundleRoot = normalizeDirectoryURL(explicitBundleURL)
+            targetBundle = Bundle(url: explicitBundleURL)
+        } else {
+            targetBundle = .main
+            candidateBundleRoot = normalizeDirectoryURL(Bundle.main.bundleURL)
+        }
+
+        var candidateWorkerURLs: [URL] = [
+            candidateBundleRoot
+                .appendingPathComponent("Contents/MacOS/\(WorkerConfiguration.embeddedWorkerExecutableName)")
+                .standardizedFileURL,
+        ]
+        if options.bundleURL == nil,
+           Bundle.main.bundleURL.pathExtension.lowercased() == "app",
+           let mainExecURL = Bundle.main.executableURL
+        {
+            let siblingURL = URL(fileURLWithPath: mainExecURL.path)
+                .standardizedFileURL
+                .deletingLastPathComponent()
+                .appendingPathComponent(WorkerConfiguration.embeddedWorkerExecutableName)
+                .standardizedFileURL
+            if !candidateWorkerURLs.contains(siblingURL) {
+                candidateWorkerURLs.append(siblingURL)
+            }
+        }
+
+        guard let embeddedWorkerURL = candidateWorkerURLs.first(where: { url in
+            !isDirectory(url, fileManager: fileManager)
+                && fileManager.fileExists(atPath: url.path)
+                && fileManager.isExecutableFile(atPath: url.path)
+        }) else {
+            return nil
+        }
+
+        let macOSDir = embeddedWorkerURL.deletingLastPathComponent().standardizedFileURL
+        var infoFallback: URL?
+        if let targetBundle,
+           let infoAnchor = bundleInfoBackendDirectoryAnchor(from: targetBundle),
+           hasWorkerScript(in: infoAnchor, fileManager: fileManager)
+        {
+            infoFallback = infoAnchor
+        }
+
+        let resolvedGracefulTimeout = options.hasExplicitGracefulShutdownTimeout
+            ? options.gracefulShutdownTimeout
+            : max(
+                options.gracefulShutdownTimeout,
+                WorkerConfiguration.embeddedWorkerGracefulShutdownTimeout
+            )
+        let resolvedEscalationTimeout = options.hasExplicitTerminateEscalationTimeout
+            ? options.terminateEscalationTimeout
+            : max(
+                options.terminateEscalationTimeout,
+                WorkerConfiguration.embeddedWorkerTerminateEscalationTimeout
+            )
+
+        let config = WorkerConfiguration(
+            backendDirectory: macOSDir,
+            pythonExecutable: embeddedWorkerURL,
+            libraryPath: resolvedLibraryPath,
+            arguments: WorkerConfiguration.embeddedWorkerArguments,
+            additionalEnvironment: mergedAdditionalEnvironment,
+            gracefulShutdownTimeout: resolvedGracefulTimeout,
+            terminateEscalationTimeout: resolvedEscalationTimeout,
+            maxRetainedStderrBytes: options.maxRetainedStderrBytes
+        )
+        return (config, infoFallback)
+    }
+
+    private static func isTruthyEnvironmentFlag(_ key: String, in environment: [String: String]) -> Bool {
+        guard let raw = nonEmptyEnvironmentValue(key, in: environment)?.lowercased() else {
+            return false
+        }
+        return raw == "1" || raw == "true" || raw == "yes"
     }
 
     /// Normalizes any directory URL with `isDirectory: true` after standardizing so relative

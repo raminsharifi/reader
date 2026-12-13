@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Phonon Reader
+GenericName=Offline EPUB & PDF Narrator
+Comment=GPU-accelerated offline EPUB and PDF reader with neural speech synthesis and OCR
+Exec=phonon-reader %F
+Icon=phonon-reader
+Terminal=false
+StartupNotify=true
+StartupWMClass=phonon-reader
+MimeType=application/epub+zip;application/pdf;
+Categories=Office;Viewer;AudioVideo;
+Keywords=EPUB;PDF;Reader;TTS;Speech;Audiobook;OCR;Phonon;

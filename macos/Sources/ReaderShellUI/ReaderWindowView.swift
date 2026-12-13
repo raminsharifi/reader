@@ -26,6 +26,7 @@ public struct ReaderWindowView: View {
     private let onAttachWindow: (@MainActor (NSWindow) -> Void)?
     private let onPrepareSession: (@MainActor () -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hasPreparedSession: Bool = false
 
     public init(
@@ -57,12 +58,14 @@ public struct ReaderWindowView: View {
     public var body: some View {
         @Bindable var bindableShell = shellModel
         let preferences = shellModel.appModel.preferences
+        let covered = shellModel.shouldShowLaunchIntro(reduceMotion: reduceMotion)
 
-        shellSplitView(columnVisibility: $bindableShell.columnVisibility)
+        shellSplitView(columnVisibility: $bindableShell.columnVisibility, isCovered: covered)
             .frame(
                 minWidth: minimumContentSize?.width,
                 minHeight: minimumContentSize?.height
             )
+            .modifier(ReaderLaunchPresentation(shellModel: shellModel, reduceMotion: reduceMotion))
             .readerTheme(
                 preferences.theme,
                 fontSize: preferences.fontSize,
@@ -88,6 +91,19 @@ public struct ReaderWindowView: View {
                 isPresented: $bindableShell.isSpeechSettingsPresented,
                 appModel: shellModel.appModel
             )
+            .sheet(
+                isPresented: $bindableShell.isCudaComputeSheetPresented,
+                onDismiss: {
+                    shellModel.hasAnsweredCudaPrompt = true
+                }
+            ) {
+                ReaderCudaComputeSheet(shellModel: shellModel)
+                    .readerTheme(
+                        preferences.theme,
+                        fontSize: preferences.fontSize,
+                        applyPreferredColorScheme: applyPreferredColorScheme
+                    )
+            }
             .wavExportPresentation(
                 appModel: shellModel.appModel,
                 controller: shellModel.exportController
@@ -97,7 +113,8 @@ public struct ReaderWindowView: View {
                     terminationCoordinator: windowCloseTerminationCoordinator,
                     terminatesOnWindowClose: terminatesOnWindowClose,
                     onTerminationConfirmed: onWindowCloseTerminationConfirmed,
-                    onAttachWindow: onAttachWindow
+                    onAttachWindow: onAttachWindow,
+                    isCovered: covered
                 )
             )
             .overlay {
@@ -120,8 +137,10 @@ public struct ReaderWindowView: View {
     }
 
     private func shellSplitView(
-        columnVisibility: Binding<NavigationSplitViewVisibility>
+        columnVisibility: Binding<NavigationSplitViewVisibility>,
+        isCovered: Bool
     ) -> some View {
+        // Each split column has its own AppKit hosting view and accessibility subtree.
         NavigationSplitView(columnVisibility: columnVisibility) {
             ReaderSidebarView(
                 model: shellModel.appModel,
@@ -134,11 +153,14 @@ public struct ReaderWindowView: View {
                     shellModel.handleDocumentOpened(path: path)
                 }
             )
+            .accessibilityHidden(isCovered)
             .navigationSplitViewColumnWidth(min: 254, ideal: 276, max: 360)
         } detail: {
             detailColumn
+                .accessibilityHidden(isCovered)
         }
         .navigationSplitViewStyle(.balanced)
+        .toolbar(isCovered ? .hidden : .automatic, for: .windowToolbar)
     }
 
     private var detailColumn: some View {
@@ -271,26 +293,47 @@ private struct ReaderWindowHostBridge: NSViewRepresentable {
     let terminatesOnWindowClose: Bool
     let onTerminationConfirmed: (@MainActor (NSWindow?) -> Void)?
     let onAttachWindow: (@MainActor (NSWindow) -> Void)?
+    let isCovered: Bool
 
+    @MainActor
     final class Coordinator {
         private var closeGuard: ReaderWindowCloseGuard?
         private weak var attachedWindow: NSWindow?
+        private weak var observedWindow: NSWindow?
+        private weak var observedToolbar: NSToolbar?
         private weak var lastReportedWindow: NSWindow?
+        private var currentIsCovered = false
+        private var didSuppressWindowChrome = false
+        private var savedTitlebarSeparatorStyle: NSTitlebarSeparatorStyle?
+        private var isApplyingWindowChrome = false
+        private var windowToolbarObservation: NSKeyValueObservation?
+        private var toolbarVisibilityObservation: NSKeyValueObservation?
 
-        @MainActor
         func sync(
             window: NSWindow?,
             terminationCoordinator: ReaderTerminationCoordinator?,
             terminatesOnWindowClose: Bool,
             onTerminationConfirmed: (@MainActor (NSWindow?) -> Void)?,
-            onAttachWindow: (@MainActor (NSWindow) -> Void)?
+            onAttachWindow: (@MainActor (NSWindow) -> Void)?,
+            isCovered: Bool
         ) {
+            currentIsCovered = isCovered
+
+            if let previous = observedWindow, previous !== window {
+                windowToolbarObservation = nil
+                restoreWindowChromeIfNeeded(on: previous)
+                observedWindow = nil
+            }
+
             if let previous = attachedWindow, previous !== window {
                 closeGuard?.detach(from: previous)
                 attachedWindow = nil
             }
 
             guard let window else {
+                windowToolbarObservation = nil
+                restoreWindowChromeIfNeeded(on: observedWindow)
+                observedWindow = nil
                 if let previous = attachedWindow {
                     closeGuard?.detach(from: previous)
                     attachedWindow = nil
@@ -322,27 +365,114 @@ private struct ReaderWindowHostBridge: NSViewRepresentable {
                 attachedWindow = nil
             }
 
+            if observedWindow !== window {
+                observedWindow = window
+                observedToolbar = nil
+                toolbarVisibilityObservation = nil
+                windowToolbarObservation = window.observe(\.toolbar, options: [.initial, .new]) { [weak self] targetWindow, _ in
+                    MainActor.assumeIsolated {
+                        self?.applyWindowChrome(to: targetWindow)
+                    }
+                }
+            }
+
+            applyWindowChrome(to: window)
+
             if lastReportedWindow !== window {
                 lastReportedWindow = window
                 onAttachWindow?(window)
             }
         }
 
-        @MainActor
+        func syncWindowChromeIfNeeded() {
+            guard let window = observedWindow else { return }
+            applyWindowChrome(to: window)
+        }
+
         func teardown() {
+            windowToolbarObservation = nil
+            restoreWindowChromeIfNeeded(on: observedWindow)
+            observedWindow = nil
             if let previous = attachedWindow {
                 closeGuard?.detach(from: previous)
                 attachedWindow = nil
             }
         }
+
+        private func applyWindowChrome(to window: NSWindow) {
+            guard observedWindow === window, !isApplyingWindowChrome else { return }
+
+            if currentIsCovered {
+                isApplyingWindowChrome = true
+                defer { isApplyingWindowChrome = false }
+
+                didSuppressWindowChrome = true
+                if savedTitlebarSeparatorStyle == nil {
+                    savedTitlebarSeparatorStyle = window.titlebarSeparatorStyle
+                }
+                if window.titlebarSeparatorStyle != .none {
+                    window.titlebarSeparatorStyle = .none
+                }
+
+                if let toolbar = window.toolbar {
+                    if observedToolbar !== toolbar {
+                        observedToolbar = toolbar
+                        toolbarVisibilityObservation = toolbar.observe(\.isVisible, options: [.new]) { [weak self, weak window] _, _ in
+                            MainActor.assumeIsolated {
+                                guard let self, let window else { return }
+                                self.applyWindowChrome(to: window)
+                            }
+                        }
+                    }
+                    if toolbar.isVisible {
+                        toolbar.isVisible = false
+                    }
+                } else {
+                    toolbarVisibilityObservation = nil
+                    observedToolbar = nil
+                }
+            } else if didSuppressWindowChrome {
+                restoreWindowChromeIfNeeded(on: window)
+            } else {
+                toolbarVisibilityObservation = nil
+                observedToolbar = nil
+            }
+        }
+
+        private func restoreWindowChromeIfNeeded(on window: NSWindow?) {
+            guard didSuppressWindowChrome else {
+                toolbarVisibilityObservation = nil
+                observedToolbar = nil
+                return
+            }
+            guard !isApplyingWindowChrome else { return }
+            isApplyingWindowChrome = true
+            defer { isApplyingWindowChrome = false }
+
+            didSuppressWindowChrome = false
+            toolbarVisibilityObservation = nil
+            observedToolbar = nil
+
+            if let saved = savedTitlebarSeparatorStyle {
+                window?.titlebarSeparatorStyle = saved
+                savedTitlebarSeparatorStyle = nil
+            }
+            window?.toolbar?.isVisible = true
+        }
     }
 
     final class AnchorView: NSView {
         var onWindowChanged: (@MainActor (NSWindow?) -> Void)?
+        var onWindowStateNeedsSync: (@MainActor () -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             onWindowChanged?(window)
+        }
+
+        override func layout() {
+            super.layout()
+            onWindowStateNeedsSync?()
         }
     }
 
@@ -360,8 +490,12 @@ private struct ReaderWindowHostBridge: NSViewRepresentable {
                 terminationCoordinator: terminationCoordinator,
                 terminatesOnWindowClose: terminatesOnWindowClose,
                 onTerminationConfirmed: onTerminationConfirmed,
-                onAttachWindow: onAttachWindow
+                onAttachWindow: onAttachWindow,
+                isCovered: isCovered
             )
+        }
+        view.onWindowStateNeedsSync = { [weak coordinator] in
+            coordinator?.syncWindowChromeIfNeeded()
         }
         return view
     }
@@ -374,20 +508,26 @@ private struct ReaderWindowHostBridge: NSViewRepresentable {
                 terminationCoordinator: terminationCoordinator,
                 terminatesOnWindowClose: terminatesOnWindowClose,
                 onTerminationConfirmed: onTerminationConfirmed,
-                onAttachWindow: onAttachWindow
+                onAttachWindow: onAttachWindow,
+                isCovered: isCovered
             )
+        }
+        nsView.onWindowStateNeedsSync = { [weak coordinator] in
+            coordinator?.syncWindowChromeIfNeeded()
         }
         coordinator.sync(
             window: nsView.window,
             terminationCoordinator: terminationCoordinator,
             terminatesOnWindowClose: terminatesOnWindowClose,
             onTerminationConfirmed: onTerminationConfirmed,
-            onAttachWindow: onAttachWindow
+            onAttachWindow: onAttachWindow,
+            isCovered: isCovered
         )
     }
 
     static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
         nsView.onWindowChanged = nil
+        nsView.onWindowStateNeedsSync = nil
         coordinator.teardown()
     }
 }

@@ -374,6 +374,66 @@ struct LibraryHostedViewTests {
         #expect(removedEntries == [third, featured])
     }
 
+    @Test("The featured jacket opens only the current, available book after the intro clears",
+          arguments: [CGFloat(500), CGFloat(1020)])
+    func featuredCoverClick(width: CGFloat) throws {
+        let entries = Self.sampleEntries()
+        var opened: [LibraryEntry] = []
+        let actions = LibraryActions(onOpenRecent: { opened.append($0) })
+        func welcome(_ entry: LibraryEntry, covered: Bool = false, unavailable: Bool = false) -> some View {
+            LibraryWelcomeView(
+                state: LibraryViewState(
+                    entries: [entry],
+                    unavailableDocumentPaths: unavailable ? [entry.filePath] : []
+                ),
+                actions: actions
+            ).disabled(covered)
+        }
+        let (window, host) = Self.makeHostedWindow(
+            rootView: welcome(entries[0], covered: true), size: NSSize(width: width, height: 740)
+        )
+        defer { window.close() }
+
+        func clickJacket() throws {
+            Self.refreshHosted(host)
+            let hero = try #require(Self.findElement(
+                withIdentifier: LibraryAccessibilityID.welcomeHeroCard, in: host
+            )).frame
+            try #require(!hero.isEmpty)
+            // The compact hero places the jacket at the top left. On wide layouts it sits on the right.
+            let center: NSPoint
+            if width < 640 {
+                let size = LibraryBookCoverSize.regular.baseDimensions
+                center = NSPoint(x: hero.minX + 20 + size.width / 2, y: hero.maxY - 20 - size.height / 2)
+            } else {
+                let size = LibraryBookCoverSize.featured.baseDimensions
+                center = NSPoint(x: hero.maxX - 32 - 18 - size.width / 2, y: hero.midY)
+            }
+            for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: window.convertPoint(fromScreen: center), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ))
+                window.sendEvent(event)
+                Self.pumpMainRunLoop(cycles: 1)
+            }
+            Self.pumpMainRunLoop()
+        }
+
+        try clickJacket()
+        #expect(opened.isEmpty)
+        host.rootView = welcome(entries[0])
+        try clickJacket()
+        #expect(opened == [entries[0]])
+        host.rootView = welcome(entries[1])
+        try clickJacket()
+        #expect(opened == [entries[0], entries[1]])
+        host.rootView = welcome(entries[1], unavailable: true)
+        try clickJacket()
+        #expect(opened == [entries[0], entries[1]])
+    }
+
     @Test("Single-entry welcome view hides recent list and transitions cleanly back to empty state after removal")
     func singleEntryRemovalTransitionsToEmptyState() throws {
         let onlyBook = Self.sampleEntries()[0]
