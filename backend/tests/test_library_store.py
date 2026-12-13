@@ -210,3 +210,92 @@ def test_library_store_corrupt_file_recovery_and_thread_safety(tmp_path: Path) -
     assert errors == []
     reloaded = LibraryStore(store_file)
     assert len(reloaded.list_recent()) == 8
+
+
+def test_library_store_stat_cache_external_edit_reload_and_noop_skip_writes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+
+    store_file = tmp_path / "stat_library.json"
+    store = LibraryStore(store_file)
+    book_path = tmp_path / "cached_book.epub"
+    doc = _make_document(book_path, title="Cached Book")
+    store.upsert_document(doc, section_index=0, chunk_index=1)
+
+    # 1. Stat-guarded cache hit: repeated reads must not call `Path.read_text`.
+    read_calls = 0
+    orig_read_text = Path.read_text
+
+    def counted_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_calls
+        if self == store_file:
+            read_calls += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    assert store.get_preferences()["theme"] == "dark"
+    assert store.get_entry(book_path) is not None
+    assert len(store.list_recent()) == 1
+    assert read_calls == 0
+
+    # 2. No-op `update_position` and `update_preferences` skip disk rewrites (`os.replace` / inode change).
+    stat_before = store_file.stat()
+    store.update_position(book_path, section_index=0, chunk_index=1)
+    store.update_preferences(theme="dark", font_size=16)
+    stat_after = store_file.stat()
+    assert (stat_after.st_ino, stat_after.st_mtime_ns) == (stat_before.st_ino, stat_before.st_mtime_ns)
+
+    # Changing position actually persists a new atomic file version.
+    store.update_position(book_path, section_index=1, chunk_index=0)
+    assert store.get_entry(book_path).last_section_index == 1
+    assert store_file.stat().st_ino != stat_before.st_ino
+
+    # 3. External disk modification invalidates stat guard and reloads immediately.
+    raw = json.loads(orig_read_text(store_file, encoding="utf-8"))
+    raw["preferences"]["theme"] = "light"
+    raw["entries"][0]["last_chunk_index"] = 4
+    store_file.write_text(json.dumps(raw), encoding="utf-8")
+
+    assert store.get_preferences()["theme"] == "light"
+    assert store.get_entry(book_path).last_chunk_index == 4
+    assert read_calls == 1
+
+
+def test_update_preferences_with_default_values_repairs_corrupt_and_non_dict_disk_payloads(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    for label, broken_payload in (("corrupt", "{corrupt"), ("non_dict", "[1, 2, 3]")):
+        store_file = tmp_path / f"repair_{label}.json"
+        store_file.write_text(broken_payload, encoding="utf-8")
+
+        store = LibraryStore(store_file)
+        assert store.get_preferences() == DEFAULT_PREFERENCES
+
+        # Even though `theme="dark"` and `voice="Easton"` match DEFAULT_PREFERENCES,
+        # `update_preferences` must repair the invalid on-disk payload immediately.
+        prefs = store.update_preferences(theme="dark", voice="Easton")
+        assert prefs == DEFAULT_PREFERENCES
+
+        repaired = json.loads(store_file.read_text(encoding="utf-8"))
+        assert isinstance(repaired, dict)
+        assert repaired == {
+            "version": 1,
+            "preferences": DEFAULT_PREFERENCES,
+            "entries": [],
+        }
+
+        # Once repaired, a subsequent identical `update_preferences` is a true no-op on disk.
+        repaired_stat = store_file.stat()
+        store.update_preferences(theme="dark", voice="Easton")
+        assert store_file.stat().st_ino == repaired_stat.st_ino
+
+        # External corruption while `store` is already live is also repaired on default-matching update.
+        store_file.write_text(broken_payload, encoding="utf-8")
+        store.update_preferences(theme="dark", voice="Easton")
+        repaired_again = json.loads(store_file.read_text(encoding="utf-8"))
+        assert repaired_again["version"] == 1
+        assert repaired_again["preferences"] == DEFAULT_PREFERENCES
+        assert repaired_again["entries"] == []

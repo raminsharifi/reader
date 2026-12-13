@@ -197,3 +197,55 @@ def test_gradium_repairs_cache_missing_chat_template(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
     monkeypatch.setattr(speech_models, "synthesize_model", synthesize)
     assert speech_models._prepare_transformers("gradium/phonon-31m-en", tmp_path).device == "cpu"
+
+
+def test_speech_server_wave_singleflight_and_ocr_engine_cache_invalidation(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app import firecrawl_ocr
+
+    # 1. `speech_server._wave` coalesces concurrent identical requests onto one synthesis pass.
+    speech_server._wave.cache_clear()
+    prepared = SpeechModel("owner/model", "phonon", "/tmp/fake", "cpu", "rev")
+    entered = threading.Event()
+    release = threading.Event()
+    calls = 0
+    lock = threading.Lock()
+
+    def slow_synth(text, voice, lang, speed, model):
+        nonlocal calls
+        with lock:
+            calls += 1
+        entered.set()
+        release.wait(timeout=3.0)
+        return encode_pcm_to_wav(np.zeros(400, dtype=np.float32))
+
+    monkeypatch.setattr(speech_server, "synthesize_model", slow_synth)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(speech_server._wave, "Hello", "default", "en", 1.0, prepared) for _ in range(4)]
+        assert entered.wait(timeout=2.0)
+        release.set()
+        wavs = [f.result(timeout=3.0) for f in futs]
+    assert calls == 1
+    assert all(w == wavs[0] for w in wavs)
+    speech_server._wave.cache_clear()
+
+    # 2. `detect_ocr_engines()` caches across identical `(platform, PATH, shutil.which)`
+    # and invalidates immediately when `shutil.which` is monkeypatched.
+    which_calls = 0
+
+    def fake_which_tesseract_only(cmd: str):
+        nonlocal which_calls
+        which_calls += 1
+        return "/usr/local/bin/tesseract" if cmd == "tesseract" else None
+
+    monkeypatch.setattr(firecrawl_ocr.shutil, "which", fake_which_tesseract_only)
+    assert firecrawl_ocr.detect_ocr_engines() == ["tesseract"]
+    first_count = which_calls
+    assert first_count >= 1
+    assert firecrawl_ocr.detect_ocr_engines() == ["tesseract"]
+    assert which_calls == first_count  # Served from cache without re-scanning PATH!
+
+    monkeypatch.setattr(firecrawl_ocr.shutil, "which", lambda _cmd: None)
+    assert firecrawl_ocr.detect_ocr_engines() == []

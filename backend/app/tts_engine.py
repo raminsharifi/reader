@@ -6,17 +6,19 @@ Supports 100% offline execution on macOS via either a local model directory
 
 from __future__ import annotations
 
+import functools
 import importlib
 import importlib.util
-import io
 import os
+import struct
 import sys
 import threading
-import wave
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 
@@ -70,6 +72,93 @@ RECOMMENDED_VOICES: list[dict[str, str]] = [
 
 class TTSUnavailableError(RuntimeError):
     """Raised when the ptts package is not installed or offline weights are missing."""
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+@dataclass(slots=True)
+class _InflightEntry:
+    """Synchronization slot for concurrent callers awaiting the same synthesis key."""
+
+    event: threading.Event = field(default_factory=threading.Event)
+    value: Any = None
+    error: BaseException | None = None
+
+
+def singleflight_lru(maxsize: int = 32) -> Callable[[_F], _F]:
+    """Thread-safe bounded LRU cache with per-key singleflight request coalescing.
+
+    Why: Standard `@functools.lru_cache` is neither singleflight-coalesced (duplicate
+    concurrent misses execute duplicate expensive TTS synthesis) nor lock-protected
+    against concurrent OrderedDict/linked-list mutation across worker lanes.
+    Preserves `.cache_clear()` and top-level function callability for pytest monkeypatching.
+    """
+
+    def decorator(fn: _F) -> _F:
+        lock = threading.Lock()
+        cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        inflight: dict[tuple[Any, ...], _InflightEntry] = {}
+        generation = 0
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            nonlocal generation
+            key = args if not kwargs else (*args, tuple(sorted(kwargs.items())))
+            with lock:
+                if key in cache:
+                    cache.move_to_end(key)
+                    return cache[key]
+                pending = inflight.get(key)
+                if pending is None:
+                    pending = _InflightEntry()
+                    inflight[key] = pending
+                    is_leader = True
+                    start_gen = generation
+                else:
+                    is_leader = False
+                    start_gen = generation
+
+            if not is_leader:
+                pending.event.wait()
+                if pending.error is not None:
+                    raise pending.error
+                return pending.value
+
+            try:
+                result = fn(*args, **kwargs)
+            except BaseException as exc:
+                with lock:
+                    pending.error = exc
+                    if inflight.get(key) is pending:
+                        del inflight[key]
+                    pending.event.set()
+                raise
+
+            with lock:
+                pending.value = result
+                if inflight.get(key) is pending:
+                    del inflight[key]
+                if generation == start_gen and maxsize > 0:
+                    if key in cache:
+                        cache.move_to_end(key)
+                    else:
+                        while len(cache) >= maxsize:
+                            cache.popitem(last=False)
+                    cache[key] = result
+                pending.event.set()
+            return result
+
+        def cache_clear() -> None:
+            nonlocal generation
+            with lock:
+                generation += 1
+                cache.clear()
+
+        wrapper.cache_clear = cache_clear  # type: ignore[attr-defined]
+        return wrapper  # type: ignore[return-value]
+
+    return decorator
 
 
 def _hf_hub_cache_dir() -> Path:
@@ -149,6 +238,8 @@ class PhononTTSEngine:
         self._pcm_limit = 8 * 1024 * 1024
         self._instances: dict[tuple[str, str, str], Any] = {}
         self._stream_locks: dict[tuple[str, str, str], threading.Lock] = {}
+        self._load_locks: dict[tuple[str, str, str], threading.Lock] = {}
+        self._generation = 0
 
     @staticmethod
     def is_ptts_installed() -> bool:
@@ -179,10 +270,12 @@ class PhononTTSEngine:
     def reset(self) -> None:
         """Clear cached TTS instances (primarily for testing)."""
         with self._init_lock:
+            self._generation += 1
             self._pcm.clear()
             self._pcm_bytes = 0
             self._instances.clear()
             self._stream_locks.clear()
+            self._load_locks.clear()
 
     def _get_or_load(
         self,
@@ -197,6 +290,19 @@ class PhononTTSEngine:
             instance = self._instances.get(key)
             if instance is not None:
                 return instance, self._stream_locks[key]
+            # Narrow _init_lock: acquire a per-key load lock so cold model weight I/O
+            # runs outside _init_lock without blocking _cached_pcm hits or is_model_loaded.
+            load_lock = self._load_locks.get(key)
+            if load_lock is None:
+                load_lock = threading.Lock()
+                self._load_locks[key] = load_lock
+            gen = self._generation
+
+        with load_lock:
+            with self._init_lock:
+                instance = self._instances.get(key)
+                if instance is not None:
+                    return instance, self._stream_locks[key]
 
             if offline:
                 os.environ["HF_HUB_OFFLINE"] = "1"
@@ -207,6 +313,9 @@ class PhononTTSEngine:
                 device_args = {"device": self._device} if self._device else {}
                 instance = ptts_mod.TTS(model, lang=lang, quant=quant, **device_args)
             except Exception as exc:  # noqa: BLE001
+                with self._init_lock:
+                    if self._load_locks.get(key) is load_lock:
+                        self._load_locks.pop(key, None)
                 if offline and not has_local_weights():
                     raise TTSUnavailableError(
                         "Offline mode is enabled (PHONON_OFFLINE=true), but local Phonon weights "
@@ -216,8 +325,15 @@ class PhononTTSEngine:
                 raise
 
             stream_lock = threading.Lock()
-            self._instances[key] = instance
-            self._stream_locks[key] = stream_lock
+            with self._init_lock:
+                if self._generation == gen:
+                    existing = self._instances.get(key)
+                    if existing is not None:
+                        return existing, self._stream_locks[key]
+                    self._instances[key] = instance
+                    self._stream_locks[key] = stream_lock
+                if self._load_locks.get(key) is load_lock:
+                    self._load_locks.pop(key, None)
             return instance, stream_lock
 
     def _cached_pcm(self, key: tuple[str, ...]) -> tuple[int, np.ndarray] | None:
@@ -368,30 +484,64 @@ def adjust_speed_wsola(
     syn_hop = frame_len // 4  # 10 ms (75% overlap)
     search_radius = max(32, frame_len // 8)  # 5 ms
 
-    if audio.size < frame_len * 2:
-        target_len = max(1, int(round(audio.size / speed)))
-        old_idx = np.linspace(0.0, audio.size - 1, num=audio.size, dtype=np.float64)
-        new_idx = np.linspace(0.0, audio.size - 1, num=target_len, dtype=np.float64)
-        return np.interp(new_idx, old_idx, audio).astype(np.float32)
+    audio_f32 = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
+    if audio_f32.size < frame_len * 2:
+        target_len = max(1, int(round(audio_f32.size / speed)))
+        old_idx = np.linspace(0.0, audio_f32.size - 1, num=audio_f32.size, dtype=np.float64)
+        new_idx = np.linspace(0.0, audio_f32.size - 1, num=target_len, dtype=np.float64)
+        return np.interp(new_idx, old_idx, audio_f32).astype(np.float32)
 
     window = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(frame_len) / frame_len)).astype(
         np.float32
     )
 
-    target_len = max(frame_len, int(round(audio.size / speed)))
+    target_len = max(frame_len, int(round(audio_f32.size / speed)))
     out = np.zeros(target_len + frame_len, dtype=np.float32)
     weights = np.zeros(target_len + frame_len, dtype=np.float32)
 
-    out[:frame_len] += audio[:frame_len] * window
-    weights[:frame_len] += window
+    out[:frame_len] = audio_f32[:frame_len] * window
+    weights[:frame_len] = window
 
     out_pos = syn_hop
     ana_pos_f = syn_hop * speed
     ref_len = syn_hop
 
-    # A view shares the original samples, even for long chapters.
-    windows = np.lib.stride_tricks.sliding_window_view(audio, ref_len)
-    max_start = audio.size - frame_len
+    # Why: O(N) float64 prefix-sum of squared samples lets us precompute every sliding
+    # window's L2 norm in one vectorized subtraction pass instead of O(K * ref_len)
+    # `np.einsum("ij,ij->i", candidates, candidates)` reductions on every 10 ms hop.
+    cum_sq = np.empty(audio_f32.size + 1, dtype=np.float64)
+    cum_sq[0] = 0.0
+    np.cumsum(np.square(audio_f32, dtype=np.float64), out=cum_sq[1:])
+    window_norms = np.sqrt(np.maximum(cum_sq[ref_len:] - cum_sq[:-ref_len], 0.0)).astype(
+        np.float32
+    )
+
+    # Why: Hann overlap-add tail weights in [out_pos : out_pos + ref_len] depend only on
+    # hop index and reach exact periodic steady state by hop 4 (since 5 * syn_hop > frame_len),
+    # eliminating per-hop float64 `np.where` / `np.maximum` divisions.
+    inv_weights: list[np.ndarray] = []
+    acc_w = np.zeros(ref_len, dtype=np.float32)
+    for hop_k in range(1, 5):
+        start_k = hop_k * syn_hop
+        end_k = min(frame_len, start_k + ref_len)
+        if end_k > start_k:
+            acc_w = acc_w.copy()
+            acc_w[: end_k - start_k] += window[start_k:end_k]
+        inv_weights.append(
+            np.where(acc_w > 1e-6, 1.0 / np.maximum(acc_w, 1e-6), 0.0).astype(np.float32)
+        )
+    inv_w_steady = inv_weights[3]
+
+    # A strided view shares the original samples without copying. Note that strided
+    # `einsum("ij,j->i", ...)` runs directly in C SIMD without materializing a contiguous
+    # `(K, ref_len)` buffer (which BLAS `sgemv` / `@` requires because row stride 2 < ref_len).
+    windows = np.lib.stride_tricks.sliding_window_view(audio_f32, ref_len)
+    ref_buf = np.empty(ref_len, dtype=np.float32)
+    tmp_frame = np.empty(frame_len, dtype=np.float32)
+    eps = np.float32(1e-8)
+
+    max_start = audio_f32.size - frame_len
+    hop_idx = 0
     while out_pos < target_len and int(round(ana_pos_f)) <= max_start:
         expected = int(round(ana_pos_f))
         low = max(0, expected - search_radius)
@@ -399,36 +549,42 @@ def adjust_speed_wsola(
 
         best_pos = expected
         if high > low:
-            ref_tail = out[out_pos : out_pos + ref_len]
-            ref_weight = weights[out_pos : out_pos + ref_len]
-            ref = np.where(ref_weight > 1e-6, ref_tail / np.maximum(ref_weight, 1e-6), 0.0)
-            ref_norm = float(np.linalg.norm(ref))
+            inv_w = inv_w_steady if hop_idx >= 3 else inv_weights[hop_idx]
+            np.multiply(out[out_pos : out_pos + ref_len], inv_w, out=ref_buf)
+            ref_sq = float(np.dot(ref_buf, ref_buf))
 
-            if ref_norm > 1e-6:
+            if ref_sq > 1e-12:
+                ref_norm = np.float32(ref_sq**0.5)
                 candidates = windows[low : high + 1 : 2]
-                norms = np.sqrt(np.einsum("ij,ij->i", candidates, candidates))
-                scores = np.einsum("ij,j->i", candidates, ref) / (ref_norm * norms + 1e-8)
-                winner = int(np.argmax(scores))
+                norms = window_norms[low : high + 1 : 2]
+                dots = np.einsum("ij,j->i", candidates, ref_buf)
+                scores = dots / (ref_norm * norms + eps)
+                winner = int(scores.argmax())
+                win_score = float(scores[winner])
                 # Nearly equal scores can swap order under SIMD reductions.
                 # Recheck close contenders in the original scan order.
-                contenders = np.flatnonzero(scores >= scores[winner] - 2e-6)
-                if contenders.size > 1:
+                if np.count_nonzero(scores >= win_score - 2e-6) > 1:
+                    contenders = np.flatnonzero(scores >= win_score - 2e-6)
                     best_score = -1.0
+                    ref_norm_f = float(ref_norm)
                     for index in contenders:
-                        seg = candidates[index]
-                        score = float(np.dot(ref, seg)) / (ref_norm * float(np.linalg.norm(seg)) + 1e-8)
+                        idx_i = int(index)
+                        score = float(np.dot(ref_buf, candidates[idx_i])) / (
+                            ref_norm_f * float(norms[idx_i]) + 1e-8
+                        )
                         if score > best_score:
                             best_score = score
-                            best_pos = low + 2 * int(index)
-                elif scores[winner] > -1.0:
+                            best_pos = low + 2 * idx_i
+                elif win_score > -1.0:
                     best_pos = low + 2 * winner
 
-        frame = audio[best_pos : best_pos + frame_len]
-        out[out_pos : out_pos + frame_len] += frame * window
+        np.multiply(audio_f32[best_pos : best_pos + frame_len], window, out=tmp_frame)
+        out[out_pos : out_pos + frame_len] += tmp_frame
         weights[out_pos : out_pos + frame_len] += window
 
         out_pos += syn_hop
         ana_pos_f += syn_hop * speed
+        hop_idx += 1
 
     final_len = min(target_len, out_pos + frame_len - syn_hop)
     result = out[:final_len] / np.maximum(weights[:final_len], 1e-6)
@@ -437,17 +593,36 @@ def adjust_speed_wsola(
 
 def encode_pcm_to_wav(audio: np.ndarray, *, sample_rate: int = SAMPLE_RATE) -> bytes:
     """Encode a 1D float32 numpy array into a mono 16-bit PCM WAV byte buffer."""
+    # `np.clip` allocates a fresh float32 array without mutating read-only caller buffers.
     clipped = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    if clipped is audio or not clipped.flags.writeable:
+        clipped = clipped.copy()
     clipped *= 32767.0
     pcm16 = np.rint(clipped, out=clipped).astype("<i2")
+    pcm_bytes = pcm16.tobytes()
+    data_size = len(pcm_bytes)
 
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wav_file:
-        wav_file.setnchannels(CHANNELS)
-        wav_file.setsampwidth(SAMPLE_WIDTH_BYTES)
-        wav_file.setframerate(sample_rate)
-        wav_file.writeframes(memoryview(pcm16).cast("B"))
-    return buf.getvalue()
+    # Why: Pack canonical 44-byte RIFF/WAVE PCM16 header directly via `struct.pack`
+    # to avoid `io.BytesIO` + `wave.Wave_write` stream and object overhead per chunk.
+    byte_rate = sample_rate * CHANNELS * SAMPLE_WIDTH_BYTES
+    block_align = CHANNELS * SAMPLE_WIDTH_BYTES
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        CHANNELS,
+        sample_rate,
+        byte_rate,
+        block_align,
+        SAMPLE_WIDTH_BYTES * 8,
+        b"data",
+        data_size,
+    )
+    return header + pcm_bytes
 
 
 # Module-level singleton instance and convenience functions.

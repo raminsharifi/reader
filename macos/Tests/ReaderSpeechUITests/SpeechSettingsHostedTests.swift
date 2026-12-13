@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ReaderAudio
 import ReaderCore
 import ReaderDesign
 import ReaderSpeechUI
@@ -550,6 +551,402 @@ struct SpeechSettingsHostedTests {
 
         await app.shutdown()
     }
+
+    @Test("Selecting non-default model voice or typing Custom voice while narrating sentence 1 persists onto sentence 2 across Apply, Return, and Done without redundant configureSpeech RPC")
+    func voiceSelectionPersistsToNextSentenceAcrossApplyReturnAndDoneWithoutRedundantConfigureRPC() async throws {
+        let remoteMultiVoiceModel = SpeechModel(
+            repo: "pocket_tts_english_q8_0",
+            engine: .audioCpp,
+            path: nil,
+            device: "cuda",
+            voices: ["default", "Maya", "Liam"],
+            isManaged: true
+        )
+        let localPhononModel = SpeechModel(
+            repo: "owner/custom-phonon",
+            engine: .phonon,
+            path: "/tmp/cached-hf-model",
+            device: "mps",
+            voices: ["default", "Maya"],
+            isManaged: false
+        )
+
+        let backend = MockSpeechBackend(
+            initResult: InitResult(
+                preferences: ReaderPreferences(
+                    speechBackend: "https://speech.example.ts.net",
+                    speechModel: remoteMultiVoiceModel,
+                    speechModelVoice: "default"
+                ),
+                weightsReady: true,
+                selectedModelCached: true
+            )
+        )
+        await backend.setConfigureSpeechHandler { req, _ in
+            if req.backend.isEmpty && req.repo == "owner/custom-phonon" {
+                let update = try SpeechPreferencesUpdate(
+                    speechBackend: "",
+                    speechModel: localPhononModel,
+                    speechModelVoice: "default"
+                )
+                return ConfigureSpeechResult(preferences: update, weightsReady: true)
+            }
+            let update = try SpeechPreferencesUpdate(
+                speechBackend: req.backend,
+                speechModel: remoteMultiVoiceModel,
+                speechModelVoice: "default"
+            )
+            return ConfigureSpeechResult(preferences: update, weightsReady: true)
+        }
+
+        let audioOutput = HeadlessAudioPlaybackOutput()
+        let playbackService = AudioPlaybackService(speech: backend, output: audioOutput)
+        let app = SpeechTestFixtures.makeAppModel(backend: backend, playback: playbackService)
+        await app.bootstrap()
+        await app.openDocument(path: "/tmp/sample.epub")
+
+        // Start narrating sentence 1 in initial "default" voice.
+        await app.playPause()
+        let startedSentence1Default = await waitUntil {
+            app.playback.state == PlaybackState.playing
+                && audioOutput.playedCount() == 1
+                && app.playback.activeRequest?.text == "First sentence."
+                && app.playback.activeRequest?.voice == "default"
+        }
+        #expect(startedSentence1Default)
+
+        var appliedCount = 0
+        var dismissedCount = 0
+        let fixture = HostedSpeechFixture(
+            rootView: SpeechSettingsSheet(
+                appModel: app,
+                onApplied: { appliedCount += 1 },
+                onDismiss: { dismissedCount += 1 }
+            ),
+            size: NSSize(width: 660, height: 800)
+        )
+        defer { fixture.close() }
+
+        // 1) Select non-default model voice "Maya" while sentence 1 is playing -> restarts sentence 1 in "Maya".
+        await app.setVoice("Maya")
+        fixture.layoutAndSettle()
+        let switchedToMaya = await waitUntil {
+            app.preferences.activeVoice == "Maya"
+                && app.speechSettings.activeVoice == "Maya"
+                && app.playback.state == PlaybackState.playing
+                && audioOutput.playedCount() == 2
+                && app.playback.activeRequest?.text == "First sentence."
+                && app.playback.activeRequest?.voice == "Maya"
+        }
+        #expect(switchedToMaya)
+
+        // Press Apply AND Return with unchanged (backend, repo) drafts -> ZERO redundant configureSpeech RPC!
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.applyButton))
+        let appliedOnce = await waitUntil { appliedCount == 1 }
+        #expect(appliedOnce)
+        #expect(fixture.performKeyEquivalent(characters: "\r", keyCode: 36))
+        let appliedTwice = await waitUntil { appliedCount == 2 }
+        #expect(appliedTwice)
+        #expect(await backend.configureSpeechRequests.isEmpty)
+        #expect(app.preferences.activeVoice == "Maya")
+
+        // Finish sentence 1 -> advances automatically to sentence 2 in "Maya" (never reverting to "default")!
+        audioOutput.emitFinishedForLatest()
+        let advancedToSentence2Maya = await waitUntil {
+            app.document.position == ReadingPosition(sectionIndex: 0, chunkIndex: 1)
+                && app.playback.state == PlaybackState.playing
+                && audioOutput.playedCount() == 3
+                && app.playback.activeRequest?.text == "Second sentence."
+                && app.playback.activeRequest?.voice == "Maya"
+        }
+        #expect(advancedToSentence2Maya)
+        let synthVoicesAfterSentence2 = await backend.synthesizeRequests.filter {
+            $0.text == "Second sentence." && $0.voice == "Maya"
+        }
+        #expect(!synthVoicesAfterSentence2.isEmpty)
+
+        // 2) Configure local Phonon model (1 explicit configureSpeech RPC), rewind to sentence 1,
+        //    choose "Custom…", type "Emma" WITHOUT clicking "Apply Voice", and click main "Apply"!
+        app.setSpeechBackendDraft("")
+        app.setSpeechModelRepoDraft("owner/custom-phonon")
+        fixture.layoutAndSettle()
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.applyButton))
+        let configuredPhonon = await waitUntil {
+            appliedCount == 3
+                && !app.speechSettings.activeTarget.isRemote
+                && app.speechSettings.activeTarget.model?.repo == "owner/custom-phonon"
+        }
+        #expect(configuredPhonon)
+        #expect(await backend.configureSpeechRequests.count == 1)
+
+        await app.readFrom(chunkIndex: 0)
+        let playingPhononSentence1 = await waitUntil {
+            app.document.position == ReadingPosition(sectionIndex: 0, chunkIndex: 0)
+                && app.playback.state == PlaybackState.playing
+                && app.playback.activeRequest?.voice == "default"
+        }
+        #expect(playingPhononSentence1)
+
+        // Enter Custom… voice mode on the Phonon model, then type "Emma" into customVoiceField
+        // WITHOUT clicking the secondary "Apply Voice" button, and click the main "Apply" button!
+        await app.setVoice("InitialCustom")
+        let enteredCustomMode = await waitUntil {
+            app.preferences.activeVoice == "InitialCustom"
+                && app.playback.state == PlaybackState.playing
+                && app.playback.activeRequest?.voice == "InitialCustom"
+        }
+        #expect(enteredCustomMode)
+        fixture.layoutAndSettle()
+        #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField) != nil)
+        #expect(fixture.setAccessibilityText(identifier: SpeechAccessibilityID.customVoiceField, value: "Emma"))
+
+        // Click main Apply button directly -> commits "Emma", calls onApplied, fires ZERO redundant configureSpeech RPC!
+        let playedBeforeEmma = audioOutput.playedCount()
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.applyButton))
+        let committedEmmaViaApply = await waitUntil {
+            appliedCount == 4
+                && app.preferences.activeVoice == "Emma"
+                && app.speechSettings.activeVoice == "Emma"
+                && app.playback.state == PlaybackState.playing
+                && audioOutput.playedCount() > playedBeforeEmma
+                && app.playback.activeRequest?.text == "First sentence."
+                && app.playback.activeRequest?.voice == "Emma"
+        }
+        #expect(committedEmmaViaApply)
+        #expect(await backend.configureSpeechRequests.count == 1)
+
+        // Finish sentence 1 -> sentence 2 plays in custom voice "Emma"!
+        audioOutput.emitFinishedForLatest()
+        let advancedToSentence2Emma = await waitUntil {
+            app.document.position == ReadingPosition(sectionIndex: 0, chunkIndex: 1)
+                && app.playback.state == PlaybackState.playing
+                && app.playback.activeRequest?.text == "Second sentence."
+                && app.playback.activeRequest?.voice == "Emma"
+        }
+        #expect(advancedToSentence2Emma)
+
+        // 3) Type a new custom voice "Oliver" into the Custom… field and click "Done" -> commits "Oliver" and dismisses!
+        fixture.layoutAndSettle()
+        #expect(fixture.setAccessibilityText(identifier: SpeechAccessibilityID.customVoiceField, value: "Oliver"))
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.doneButton))
+        #expect(dismissedCount == 1)
+        let committedOliverViaDone = await waitUntil {
+            app.preferences.activeVoice == "Oliver"
+                && app.speechSettings.activeVoice == "Oliver"
+                && app.playback.activeRequest?.voice == "Oliver"
+        }
+        #expect(committedOliverViaDone)
+        #expect(await backend.configureSpeechRequests.count == 1)
+
+        await app.shutdown()
+    }
+
+    @Test("Returning from a custom Phonon voice to a preset voice clears customVoiceDraft so opening Custom… and pressing Done or Escape never reverts to the old custom voice")
+    func returningToPresetVoiceClearsCustomVoiceDraftOnDoneAndEscape() async throws {
+        let localPhononModel = SpeechModel(
+            repo: "owner/custom-phonon",
+            engine: .phonon,
+            path: "/tmp/cached-hf-model",
+            device: "mps",
+            voices: ["default"],
+            isManaged: false
+        )
+        let backend = MockSpeechBackend(
+            initResult: InitResult(
+                preferences: ReaderPreferences(
+                    speechBackend: "",
+                    speechModel: localPhononModel,
+                    speechModelVoice: "default"
+                ),
+                weightsReady: true,
+                selectedModelCached: true
+            )
+        )
+
+        let app = SpeechTestFixtures.makeAppModel(backend: backend)
+        await app.bootstrap()
+
+        var dismissedCount = 0
+        let fixture = HostedSpeechFixture(
+            rootView: SpeechSettingsSheet(
+                appModel: app,
+                onDismiss: { dismissedCount += 1 }
+            ),
+            size: NSSize(width: 640, height: 760)
+        )
+        defer { fixture.close() }
+
+        #expect(app.speechSettings.supportsCustomVoice)
+        #expect(app.speechSettings.activeVoice == "default")
+        #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField) == nil)
+
+        // 1. Choose "Custom…" in the voice picker, enter "Emma", and commit it.
+        #expect(selectPopUpItem(in: fixture, identifier: SpeechAccessibilityID.voicePicker, title: "Custom…"))
+        #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField) != nil)
+        #expect(fixture.setAccessibilityText(identifier: SpeechAccessibilityID.customVoiceField, value: "Emma"))
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.customVoiceApplyButton))
+
+        let committedEmma = await waitUntil {
+            app.preferences.activeVoice == "Emma"
+                && app.speechSettings.activeVoice == "Emma"
+                && app.speechSettings.isUsingCustomVoice
+        }
+        #expect(committedEmma)
+
+        // 2. Switch back to preset voice "Default" ("default") via the voice picker.
+        #expect(selectPopUpItem(in: fixture, identifier: SpeechAccessibilityID.voicePicker, title: "Default"))
+        let switchedBackToDefault = await waitUntil {
+            app.preferences.activeVoice == "default"
+                && app.speechSettings.activeVoice == "default"
+                && !app.speechSettings.isUsingCustomVoice
+        }
+        #expect(switchedBackToDefault)
+        fixture.layoutAndSettle()
+        #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField) == nil)
+
+        let patchesBeforeInspectingCustom = await backend.preferencesPatches.count
+
+        // 3. Re-open the "Custom…" option without typing a new voice -> field starts empty and Apply Voice is disabled.
+        #expect(selectPopUpItem(in: fixture, identifier: SpeechAccessibilityID.voicePicker, title: "Custom…"))
+        let customField = try #require(fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField))
+        let draftText = (HostedSpeechFixture.accessibilityValueString(of: customField) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(draftText.isEmpty)
+        if let applyVoiceBtn = fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceApplyButton) {
+            #expect(!HostedSpeechFixture.accessibilityEnabled(of: applyVoiceBtn))
+        }
+
+        // 4. Press Done AND Escape without typing -> active preset voice stays "default" and never reverts to "Emma".
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.doneButton))
+        #expect(dismissedCount == 1)
+        #expect(fixture.performKeyEquivalent(characters: "\u{1b}", keyCode: 53))
+        #expect(dismissedCount == 2)
+
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(app.preferences.activeVoice == "default")
+        #expect(app.speechSettings.activeVoice == "default")
+        #expect(await backend.preferencesPatches.count == patchesBeforeInspectingCustom)
+
+        // 5. Also verify external model-driven voice sync (`syncCustomVoiceFromModel()`):
+        //    commit "Emma" programmatically, switch back to "default" programmatically,
+        //    open "Custom…" without typing, and press Done -> stays "default".
+        await app.setVoice("Emma")
+        fixture.layoutAndSettle()
+        #expect(app.speechSettings.activeVoice == "Emma")
+        await app.setVoice("default")
+        fixture.layoutAndSettle()
+        #expect(app.speechSettings.activeVoice == "default")
+
+        let patchesAfterProgrammaticReset = await backend.preferencesPatches.count
+        #expect(selectPopUpItem(in: fixture, identifier: SpeechAccessibilityID.voicePicker, title: "Custom…"))
+        let customFieldAfterSync = try #require(
+            fixture.accessibilityElement(identifier: SpeechAccessibilityID.customVoiceField)
+        )
+        let draftAfterSync = (HostedSpeechFixture.accessibilityValueString(of: customFieldAfterSync) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(draftAfterSync.isEmpty)
+        #expect(fixture.pressAccessibilityElement(identifier: SpeechAccessibilityID.doneButton))
+        #expect(dismissedCount == 3)
+
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(app.preferences.activeVoice == "default")
+        #expect(app.speechSettings.activeVoice == "default")
+        #expect(await backend.preferencesPatches.count == patchesAfterProgrammaticReset)
+
+        await app.shutdown()
+    }
+}
+
+@MainActor
+private final class MenuTrackingInterceptor: NSObject {
+    let targetTitle: String
+    var menu: NSMenu?
+    var index: Int?
+
+    init(targetTitle: String) {
+        self.targetTitle = targetTitle
+    }
+
+    @objc func menuDidBeginTracking(_ notification: Notification) {
+        guard let trackedMenu = notification.object as? NSMenu else { return }
+        trackedMenu.update()
+        if let idx = trackedMenu.items.firstIndex(where: { $0.title == targetTitle }) {
+            menu = trackedMenu
+            index = idx
+        }
+        // `didBeginTrackingNotification` fires right before AppKit enters `.eventTracking`
+        // (`NSEventTrackingRunLoopMode`); firing on `.common` cancels tracking on the very first tick.
+        let cancelTimer = Timer(
+            timeInterval: 0.001,
+            target: trackedMenu,
+            selector: #selector(NSMenu.cancelTrackingWithoutAnimation),
+            userInfo: nil,
+            repeats: false
+        )
+        RunLoop.main.add(cancelTimer, forMode: .common)
+    }
+}
+
+@MainActor
+private func selectPopUpItem(
+    in fixture: HostedSpeechFixture,
+    identifier: String,
+    title: String
+) -> Bool {
+    guard let pickerElement = fixture.accessibilityElement(identifier: identifier) else {
+        return false
+    }
+
+    let interceptor = MenuTrackingInterceptor(targetTitle: title)
+    NotificationCenter.default.addObserver(
+        interceptor,
+        selector: #selector(MenuTrackingInterceptor.menuDidBeginTracking(_:)),
+        name: NSMenu.didBeginTrackingNotification,
+        object: nil
+    )
+    defer {
+        NotificationCenter.default.removeObserver(
+            interceptor,
+            name: NSMenu.didBeginTrackingNotification,
+            object: nil
+        )
+    }
+
+    if let popUp = pickerElement as? NSPopUpButton, let menu = popUp.menu {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        if let idx = menu.items.firstIndex(where: { $0.title == title }) {
+            popUp.selectItem(at: idx)
+            menu.performActionForItem(at: idx)
+            fixture.layoutAndSettle(passes: 3)
+            return true
+        }
+    }
+
+    var candidates: [AnyObject] = [pickerElement]
+    if let children = pickerElement.accessibilityChildren?() {
+        for child in children {
+            candidates.append(child as AnyObject)
+        }
+    }
+
+    for candidate in candidates where interceptor.menu == nil {
+        if candidate.accessibilityPerformPress?() == true, interceptor.menu != nil {
+            break
+        }
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        if interceptor.menu == nil {
+            _ = candidate.accessibilityPerformShowMenu?()
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    guard let menu = interceptor.menu, let idx = interceptor.index else {
+        return false
+    }
+    menu.performActionForItem(at: idx)
+    fixture.layoutAndSettle(passes: 3)
+    return true
 }
 
 private final class LockedFlag: @unchecked Sendable {

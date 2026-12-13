@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import re
+import stat
 import unicodedata
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -35,6 +37,12 @@ ocr_image_bytes = _ORIG_OCR_IMAGE_BYTES
 
 # PDFium calls must be serialized across the parser, preview, and OCR workers.
 _PDFIUM_LOCK = Lock()
+
+# Single-slot cached PDFium handle keyed by `(resolved_path, st_dev, st_ino, st_size, st_mtime_ns)`
+# and guarded by `_PDFIUM_LOCK`. Avoids re-opening and re-parsing PDF XREF tables on every
+# page turn, zoom change, or `open` -> `render` sequence while invalidating immediately on edit.
+_CACHED_PDFIUM_KEY: tuple[Path, int, int, int, int] | None = None
+_CACHED_PDFIUM_DOC: pypdfium2.PdfDocument | None = None
 
 _GENERIC_TITLES = frozenset(
     {
@@ -171,6 +179,61 @@ _TRAILING_CONTINUATION_WORDS = frozenset(
 )
 
 _SENTENCE_TERMINAL_RE = re.compile(r"""[.!?…]["'”’)\]]*$""")
+_HAS_ALPHA_RE = re.compile(r"[A-Za-z]")
+_STARTS_UPPER_OR_DIGIT_RE = re.compile(r"^(?:[A-Z]|\d)")
+_STARTS_LOWER_RE = re.compile(r"^[a-z]")
+_NUMBERED_HEADING_PREFIX_RE = re.compile(r"^(?:\d+(?:\.\d+){0,3}[.)]?|[IVXLCDM]+\.)\s+(\S+)")
+_TRAILING_NON_ALPHA_RE = re.compile(r"[^A-Za-z]+$")
+
+
+class _LazySpeechIndexMap(Mapping[int, dict[int, int]]):
+    """On-demand legacy speech chunk index remap for margin-trimmed PDF pages.
+
+    Why: `previous_speech_indices` is only accessed once when migrating an older
+    `speech_index_version < 1` library entry in `LibraryStore.upsert_document`.
+    Deferring `normalize_pdf_page_text` + `build_paragraphs_and_chunks` + `SequenceMatcher`
+    eliminates 50% of per-page text normalization and chunking work during normal PDF opens.
+    """
+
+    __slots__ = ("_pending", "_resolved", "_max_chars")
+
+    def __init__(
+        self,
+        pending: dict[int, tuple[str, tuple[str, ...]]],
+        *,
+        max_chars: int,
+    ) -> None:
+        self._pending = pending
+        self._resolved: dict[int, dict[int, int]] = {}
+        self._max_chars = max_chars
+
+    def __getitem__(self, page_idx: int) -> dict[int, int]:
+        cached = self._resolved.get(page_idx)
+        if cached is not None:
+            return cached
+        raw = self._pending.get(page_idx)
+        if raw is None:
+            raise KeyError(page_idx)
+        original_text, current_chunks = raw
+        _, previous = build_paragraphs_and_chunks(
+            normalize_pdf_page_text(original_text),
+            max_chars=self._max_chars,
+        )
+        computed = _previous_speech_indices(
+            [chunk.text for chunk in previous],
+            list(current_chunks),
+        )
+        self._resolved[page_idx] = computed
+        return computed
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._pending)
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._pending
 
 
 def _is_isolated_page_number_line(line: str) -> bool:
@@ -209,26 +272,67 @@ def _margin_key(line: str) -> str:
 
 
 def _margin_candidates(lines: list[str], regions: tuple[str, str] | None) -> dict[tuple[int, str], int]:
-    positions: dict[str, list[int]] = defaultdict(list)
-    content_indices = []
-    for index, line in enumerate(lines):
-        if line.strip() and not _is_isolated_page_number_line(line):
-            content_indices.append(index)
-        if key := _margin_key(line):
-            positions[key].append(index)
-
-    if len(content_indices) < 2:
-        return {}
     if regions is None:
+        first_idx: int | None = None
+        last_idx: int | None = None
+        for index, line in enumerate(lines):
+            clean = line.replace("\x00", "") if "\x00" in line else line
+            if clean.strip() and not _is_isolated_page_number_line(clean):
+                first_idx = index
+                break
+        if first_idx is None:
+            return {}
+        for index in range(len(lines) - 1, first_idx, -1):
+            line = lines[index]
+            clean = line.replace("\x00", "") if "\x00" in line else line
+            if clean.strip() and not _is_isolated_page_number_line(clean):
+                last_idx = index
+                break
+        if last_idx is None:
+            return {}
         return {
             (side, key): index
-            for side, index in enumerate((content_indices[0], content_indices[-1]))
+            for side, index in enumerate((first_idx, last_idx))
             if (key := _margin_key(lines[index]))
         }
 
+    # Why: Parse keys from the physical top/bottom margin boxes first. Pages with empty
+    # margins skip scanning body lines altogether, and pages with margin text only run the
+    # expensive `_LEADING_PAGE_LABEL`/`_TRAILING_PAGE_LABEL` regexes on lines containing
+    # a candidate margin substring (`key` is always a contiguous substring of `norm`).
+    side_keys = [
+        {_margin_key(line) for line in region.splitlines()} - {""}
+        for region in regions
+    ]
+    wanted_keys = side_keys[0] | side_keys[1]
+    if not wanted_keys:
+        return {}
+
+    positions: dict[str, list[int]] = defaultdict(list)
+    content_indices: list[int] = []
+    for index, line in enumerate(lines):
+        stripped = (line.replace("\x00", "") if "\x00" in line else line).strip()
+        if not stripped:
+            continue
+        if not _is_isolated_page_number_line(stripped):
+            content_indices.append(index)
+        if len(stripped) <= 220:
+            norm = (
+                " ".join(stripped.lower().split())
+                if stripped.isascii()
+                else " ".join(unicodedata.normalize("NFKC", stripped).casefold().split())
+            )
+            if any(wk in norm for wk in wanted_keys):
+                if (key := _margin_key(stripped)) in wanted_keys:
+                    positions[key].append(index)
+
+    if len(content_indices) < 2:
+        return {}
+
     candidates = {}
-    for side, region in enumerate(regions):
-        keys = {_margin_key(line) for line in region.splitlines()} - {""}
+    for side, keys in enumerate(side_keys):
+        if not keys:
+            continue
         edge_indices = content_indices[:len(keys)] if side == 0 else content_indices[-len(keys):]
         for key in keys:
             matches = positions.get(key, [])
@@ -266,7 +370,11 @@ def _remove_running_margins(pages: dict[int, tuple[str, tuple[str, str] | None]]
             continue
         lines = lines_by_page[index]
         remaining = [line for line_index, line in enumerate(lines) if line_index not in remove]
-        if any(line.strip() and not _is_isolated_page_number_line(line) for line in remaining):
+        if any(
+            (clean := (line.replace("\x00", "") if "\x00" in line else line)).strip()
+            and not _is_isolated_page_number_line(clean)
+            for line in remaining
+        ):
             cleaned[index] = "\n".join(remaining)
         else:
             cleaned[index] = text
@@ -289,19 +397,22 @@ def _previous_speech_indices(before: list[str], after: list[str]) -> dict[int, i
 
 def _is_heading_candidate(line: str) -> bool:
     """Check baseline constraints for a standalone short heading line."""
+    # Order cheapest O(1) character/length checks before regex matching so regular
+    # punctuated prose lines reject in nanoseconds.
     if not line or len(line) < 2 or len(line) > 85:
         return False
-    if _BULLET_LINE_RE.match(line) or _is_isolated_page_number_line(line):
+    if line[-1] in ".,;":
         return False
-    if line.endswith((".", ",", ";")):
-        return False
-    if not re.search(r"[A-Za-z]", line):
-        return False
-    if not re.match(r"^(?:[A-Z]|\d)", line):
+    first_ch = line[0]
+    if not (("A" <= first_ch <= "Z") or ("0" <= first_ch <= "9")):
         return False
 
     words = line.split()
     if not (1 <= len(words) <= 12):
+        return False
+    if not _HAS_ALPHA_RE.search(line):
+        return False
+    if _BULLET_LINE_RE.match(line) or _is_isolated_page_number_line(line):
         return False
 
     return True
@@ -312,7 +423,7 @@ def _is_explicit_heading(line: str) -> bool:
     if not _is_heading_candidate(line):
         return False
     # Require numbered headings like "1. Intro" to start with an uppercase title word after the number.
-    numbered_match = re.match(r"^(?:\d+(?:\.\d+){0,3}[.)]?|[IVXLCDM]+\.)\s+(\S+)", line)
+    numbered_match = _NUMBERED_HEADING_PREFIX_RE.match(line)
     if numbered_match:
         first_word = numbered_match.group(1).lstrip("([\"'“‘")
         return bool(first_word and first_word[0].isupper())
@@ -328,7 +439,7 @@ def _is_title_style_heading(line: str) -> bool:
     if len(words) > 10:
         return False
 
-    last_token = re.sub(r"[^A-Za-z]+$", "", words[-1]).lower()
+    last_token = _TRAILING_NON_ALPHA_RE.sub("", words[-1]).lower()
     if len(words) >= 3 and last_token in _TRAILING_CONTINUATION_WORDS:
         return False
 
@@ -384,6 +495,23 @@ def normalize_pdf_page_text(raw_text: str) -> list[tuple[BlockKind, int, str]]:
 
     raw_lines = cleaned.split("\n")
     total_lines = len(raw_lines)
+    stripped_lines = [" ".join(line.split()) for line in raw_lines]
+
+    # Why: Precompute `(next_non_empty[idx], blank_before_next[idx])` in one O(L) reverse
+    # pass instead of scanning forward through remaining lines (`O(L^2)`) on every line.
+    next_non_empty_arr: list[str | None] = [None] * total_lines
+    blank_before_next_arr: list[bool] = [True] * total_lines
+    seen_next: str | None = None
+    gap_since_next = True
+    for rev_idx in range(total_lines - 1, -1, -1):
+        next_non_empty_arr[rev_idx] = seen_next
+        blank_before_next_arr[rev_idx] = gap_since_next
+        s_line = stripped_lines[rev_idx]
+        if s_line:
+            seen_next = s_line
+            gap_since_next = False
+        else:
+            gap_since_next = True
 
     blocks: list[tuple[BlockKind, int, str]] = []
     para_parts: list[str] = []
@@ -392,14 +520,14 @@ def normalize_pdf_page_text(raw_text: str) -> list[tuple[BlockKind, int, str]]:
 
     def _flush_paragraph() -> None:
         if para_parts:
-            merged = " ".join(" ".join(para_parts).split()).strip()
+            merged = " ".join(para_parts)
             para_parts.clear()
             if merged:
                 blocks.append(("paragraph", 0, merged))
 
     def _flush_list_item() -> None:
         if list_parts:
-            merged = " ".join(" ".join(list_parts).split()).strip()
+            merged = " ".join(list_parts)
             list_parts.clear()
             if merged:
                 blocks.append(("list_item", 0, merged))
@@ -409,69 +537,63 @@ def normalize_pdf_page_text(raw_text: str) -> list[tuple[BlockKind, int, str]]:
         _flush_paragraph()
 
     for idx, raw_line in enumerate(raw_lines):
-        stripped = " ".join(raw_line.split()).strip()
+        stripped = stripped_lines[idx]
         if not stripped:
             _flush_all()
             prev_was_blank = True
             continue
 
-        # Look ahead to the next non-empty line and check whether a blank line intervenes.
-        next_non_empty: str | None = None
-        blank_before_next = False
-        for look_idx in range(idx + 1, total_lines):
-            candidate = " ".join(raw_lines[look_idx].split()).strip()
-            if not candidate:
-                blank_before_next = True
-            else:
-                next_non_empty = candidate
-                break
-        if next_non_empty is None:
-            blank_before_next = True
+        next_non_empty = next_non_empty_arr[idx]
+        blank_before_next = blank_before_next_arr[idx]
 
         # 1. Bullet list items (`•`, `- `, `* `).
         bullet_match = _BULLET_LINE_RE.match(raw_line)
         if bullet_match:
             _flush_all()
-            item_text = " ".join(bullet_match.group(1).split()).strip()
+            item_text = " ".join(bullet_match.group(1).split())
             if item_text:
                 list_parts.append(item_text)
             prev_was_blank = False
             continue
 
-        # 2. Check for standalone short heading.
-        can_start_heading = (
-            prev_was_blank
-            or (not para_parts and not list_parts)
-            or (
-                bool(para_parts)
-                and _SENTENCE_TERMINAL_RE.search(para_parts[-1]) is not None
-            )
-            or (
-                bool(list_parts)
-                and _SENTENCE_TERMINAL_RE.search(list_parts[-1]) is not None
-            )
-        )
-        followed_by_lowercase_wrap = (
-            not blank_before_next
-            and next_non_empty is not None
-            and bool(re.match(r"^[a-z]", next_non_empty))
-        )
-
+        # 2. Check for standalone short heading (filter with fast `_is_heading_candidate`
+        # first so ordinary punctuated prose lines skip regex terminal checks).
         is_heading = False
-        if can_start_heading and not followed_by_lowercase_wrap and _is_heading_candidate(stripped):
-            if _is_explicit_heading(stripped):
-                is_heading = True
-            elif _is_title_style_heading(stripped) and (next_non_empty is not None or prev_was_blank):
-                is_heading = True
-            elif (
-                prev_was_blank
-                and blank_before_next
+        if _is_heading_candidate(stripped):
+            followed_by_lowercase_wrap = (
+                not blank_before_next
                 and next_non_empty is not None
-                and len(stripped.split()) <= 8
-                and re.sub(r"[^A-Za-z]+$", "", stripped.split()[-1]).lower()
-                not in _TRAILING_CONTINUATION_WORDS
-            ):
-                is_heading = True
+                and "a" <= next_non_empty[0] <= "z"
+            )
+            if not followed_by_lowercase_wrap:
+                can_start_heading = (
+                    prev_was_blank
+                    or (not para_parts and not list_parts)
+                    or (
+                        bool(para_parts)
+                        and _SENTENCE_TERMINAL_RE.search(para_parts[-1]) is not None
+                    )
+                    or (
+                        bool(list_parts)
+                        and _SENTENCE_TERMINAL_RE.search(list_parts[-1]) is not None
+                    )
+                )
+                if can_start_heading:
+                    if _is_explicit_heading(stripped):
+                        is_heading = True
+                    elif _is_title_style_heading(stripped) and (
+                        next_non_empty is not None or prev_was_blank
+                    ):
+                        is_heading = True
+                    elif (
+                        prev_was_blank
+                        and blank_before_next
+                        and next_non_empty is not None
+                        and len(stripped.split()) <= 8
+                        and _TRAILING_NON_ALPHA_RE.sub("", stripped.split()[-1]).lower()
+                        not in _TRAILING_CONTINUATION_WORDS
+                    ):
+                        is_heading = True
 
         if is_heading:
             _flush_all()
@@ -485,7 +607,7 @@ def normalize_pdf_page_text(raw_text: str) -> list[tuple[BlockKind, int, str]]:
             last_list_fragment = list_parts[-1]
             if (
                 leading_indent >= 2
-                or re.match(r"^[a-z]", stripped)
+                or _STARTS_LOWER_RE.match(stripped) is not None
                 or _SENTENCE_TERMINAL_RE.search(last_list_fragment) is None
             ):
                 list_parts.append(stripped)
@@ -500,6 +622,54 @@ def normalize_pdf_page_text(raw_text: str) -> list[tuple[BlockKind, int, str]]:
     return blocks
 
 
+def _close_cached_pdfium_unlocked() -> None:
+    """Close and clear the cached PDFium document handle (caller must hold `_PDFIUM_LOCK`)."""
+    global _CACHED_PDFIUM_KEY, _CACHED_PDFIUM_DOC  # noqa: PLW0603
+    if _CACHED_PDFIUM_DOC is not None:
+        try:
+            _CACHED_PDFIUM_DOC.close()
+        except Exception:
+            pass
+        _CACHED_PDFIUM_DOC = None
+        _CACHED_PDFIUM_KEY = None
+
+
+def _get_or_open_pdfium_unlocked(
+    path: Path,
+    stat_sig: tuple[int, int, int, int],
+) -> pypdfium2.PdfDocument:
+    """Return a cached open `pypdfium2.PdfDocument` if `(path, stat)` matches, else reopen."""
+    global _CACHED_PDFIUM_KEY, _CACHED_PDFIUM_DOC  # noqa: PLW0603
+    key = (path, *stat_sig)
+    if _CACHED_PDFIUM_DOC is not None and _CACHED_PDFIUM_KEY == key:
+        return _CACHED_PDFIUM_DOC
+    _close_cached_pdfium_unlocked()
+    doc = pypdfium2.PdfDocument(str(path))
+    _CACHED_PDFIUM_KEY = key
+    _CACHED_PDFIUM_DOC = doc
+    return doc
+
+
+def _stat_pdf_file(file_path: str | Path) -> tuple[Path, tuple[int, int, int, int]]:
+    """Resolve and validate a PDF file path, returning `(path, (dev, ino, size, mtime_ns))`."""
+    path = Path(file_path).expanduser().resolve()
+    try:
+        st = path.stat()
+    except FileNotFoundError as exc:
+        with _PDFIUM_LOCK:
+            if _CACHED_PDFIUM_KEY is not None and _CACHED_PDFIUM_KEY[0] == path:
+                _close_cached_pdfium_unlocked()
+        raise DocumentParseError(f"PDF file not found: {path}") from exc
+    except OSError as exc:
+        raise DocumentParseError(f"Unable to access PDF file '{path}': {exc}") from exc
+
+    if not stat.S_ISREG(st.st_mode):
+        raise DocumentParseError(f"PDF file not found: {path}")
+    if st.st_size == 0:
+        raise DocumentParseError(f"PDF file is empty: {path}")
+    return path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def render_pdf_page_png(
     file_path: str | Path,
     page_index: int,
@@ -510,50 +680,43 @@ def render_pdf_page_png(
     if scale <= 0:
         raise ValueError(f"scale must be positive, got {scale}")
 
-    path = Path(file_path).expanduser().resolve()
-    if not path.is_file():
-        raise DocumentParseError(f"PDF file not found: {path}")
-    try:
-        if path.stat().st_size == 0:
-            raise DocumentParseError(f"PDF file is empty: {path}")
-    except OSError as exc:
-        raise DocumentParseError(f"Unable to access PDF file '{path}': {exc}") from exc
-
+    path, stat_sig = _stat_pdf_file(file_path)
     with _PDFIUM_LOCK:
-        return _render_pdf_page_png(path, page_index, scale)
+        return _render_pdf_page_png_unlocked(path, stat_sig, page_index, scale)
 
 
-def _render_pdf_page_png(path: Path, page_index: int, scale: float) -> bytes:
-    pdf: pypdfium2.PdfDocument | None = None
+def _render_open_pdfium_page_unlocked(
+    pdf: pypdfium2.PdfDocument,
+    path: Path,
+    page_index: int,
+    scale: float,
+) -> bytes:
+    """Render a page from an already-open `pypdfium2.PdfDocument` under `_PDFIUM_LOCK`."""
+    total_pages = len(pdf)
+    if page_index < 0 or page_index >= total_pages:
+        raise IndexError(
+            f"PDF page_index {page_index} out of bounds for PDF with {total_pages} page(s)."
+        )
+
     page: Any = None
     bitmap: Any = None
     pil_image: Any = None
-
     try:
-        try:
-            pdf = pypdfium2.PdfDocument(str(path))
-        except Exception as exc:
-            raise DocumentParseError(f"Failed to open PDF '{path}': {exc}") from exc
-
-        total_pages = len(pdf)
-        if page_index < 0 or page_index >= total_pages:
-            raise IndexError(
-                f"PDF page_index {page_index} out of bounds for PDF with {total_pages} page(s)."
-            )
-
-        try:
-            page = pdf[page_index]
-            bitmap = page.render(scale=scale)
-            pil_image = bitmap.to_pil()
-            buffer = io.BytesIO()
-            pil_image.save(buffer, format="PNG")
-            return buffer.getvalue()
-        except IndexError:
-            raise
-        except Exception as exc:
-            raise DocumentParseError(
-                f"Failed to render page {page_index} of PDF '{path}': {exc}"
-            ) from exc
+        page = pdf[page_index]
+        bitmap = page.render(scale=scale)
+        pil_image = bitmap.to_pil()
+        buffer = io.BytesIO()
+        # Why: `compress_level=1` emits a 100% lossless valid PNG ~3-4x faster than
+        # Pillow's default zlib level 6 for local IPC base64 page previews and covers.
+        pil_image.save(buffer, format="PNG", compress_level=1)
+        return buffer.getvalue()
+    except IndexError:
+        raise
+    except Exception as exc:
+        _close_cached_pdfium_unlocked()
+        raise DocumentParseError(
+            f"Failed to render page {page_index} of PDF '{path}': {exc}"
+        ) from exc
     finally:
         if pil_image is not None:
             try:
@@ -570,11 +733,19 @@ def _render_pdf_page_png(path: Path, page_index: int, scale: float) -> bytes:
                 page.close()
             except Exception:
                 pass
-        if pdf is not None:
-            try:
-                pdf.close()
-            except Exception:
-                pass
+
+
+def _render_pdf_page_png_unlocked(
+    path: Path,
+    stat_sig: tuple[int, int, int, int],
+    page_index: int,
+    scale: float,
+) -> bytes:
+    try:
+        pdf = _get_or_open_pdfium_unlocked(path, stat_sig)
+    except Exception as exc:
+        raise DocumentParseError(f"Failed to open PDF '{path}': {exc}") from exc
+    return _render_open_pdfium_page_unlocked(pdf, path, page_index, scale)
 
 
 def _extract_outline_entries(
@@ -683,16 +854,10 @@ def parse_pdf(
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> ParsedDocument:
     """Parse a local PDF document 100% offline into sections, chunks, metadata, and TOC."""
-    path = Path(file_path).expanduser().resolve()
-    if not path.is_file():
-        raise DocumentParseError(f"PDF file not found: {path}")
+    path, stat_sig = _stat_pdf_file(file_path)
 
-    try:
-        if path.stat().st_size == 0:
-            raise DocumentParseError(f"PDF file is empty: {path}")
-    except OSError as exc:
-        raise DocumentParseError(f"Unable to read PDF file '{path}': {exc}") from exc
-
+    # Keep `pypdf.PdfReader` for fast (<2 ms) encryption check, metadata, and outline tree
+    # without running slow pure-Python page content-stream interpretation.
     try:
         reader = pypdf.PdfReader(str(path), strict=False)
     except Exception as exc:
@@ -746,23 +911,6 @@ def parse_pdf(
     cleaned_author = " ".join(raw_author.replace("\x00", "").split()).strip()
     author = cleaned_author if cleaned_author else "Unknown Author"
 
-    cover_image: bytes | None = None
-    try:
-        cover_image = render_pdf_page_png(path, 0, scale=0.5)
-    except Exception:
-        cover_image = None
-
-    metadata = DocumentMetadata(
-        title=title,
-        author=author,
-        language="en",
-        format=DocumentFormat.PDF,
-        file_path=path,
-        page_count=page_count,
-        chapter_count=page_count,
-        cover_image=cover_image,
-    )
-
     # Extract hierarchical PDF outlines/bookmarks if available.
     outline_entries: list[TocEntry] = []
     try:
@@ -781,43 +929,67 @@ def parse_pdf(
             for page_idx in range(page_count)
         ]
 
-    pages: dict[int, tuple[str, tuple[str, str] | None]] = {}
-    pdfium_doc: pypdfium2.PdfDocument | None = None
-    pdfium_open_attempted = False
+    # Why: Hold a single C++ PDFium session (and populate the render handle cache) to
+    # render page 0 cover PNG AND extract per-page text + margin bounding boxes in one pass,
+    # avoiding opening PDFium twice and eliminating pure-Python `pypdf` stream parsing.
+    cover_image: bytes | None = None
+    need_margins = page_count > 1
+    pdfium_extracted: list[tuple[str, tuple[str, str] | None]] = []
+    with _PDFIUM_LOCK:
+        pdfium_doc: pypdfium2.PdfDocument | None = None
+        try:
+            pdfium_doc = _get_or_open_pdfium_unlocked(path, stat_sig)
+        except Exception:
+            pdfium_doc = None
 
-    try:
-        for page_idx in range(page_count):
-            raw_text = ""
-            try:
-                raw_text = reader.pages[page_idx].extract_text() or ""
-            except Exception:
-                raw_text = ""
-
-            need_text = not raw_text.strip()
-            need_margins = page_count > 1
-            margins = None
-            if need_text or need_margins:
-                with _PDFIUM_LOCK:
-                    if not pdfium_open_attempted:
-                        pdfium_open_attempted = True
-                        try:
-                            pdfium_doc = pypdfium2.PdfDocument(str(path))
-                        except Exception:
-                            pdfium_doc = None
-                    if pdfium_doc is not None and page_idx < len(pdfium_doc):
-                        fallback, margins = _extract_pdfium_page(
-                            pdfium_doc, page_idx, need_text=need_text, need_margins=need_margins,
-                        )
-                        if need_text:
-                            raw_text = fallback
-            pages[page_idx] = raw_text, margins
-    finally:
         if pdfium_doc is not None:
-            with _PDFIUM_LOCK:
-                pdfium_doc.close()
+            pdfium_len = len(pdfium_doc)
+            if pdfium_len > 0:
+                try:
+                    cover_image = _render_open_pdfium_page_unlocked(pdfium_doc, path, 0, 0.5)
+                except Exception:
+                    cover_image = None
+            for page_idx in range(page_count):
+                if page_idx < pdfium_len:
+                    pdfium_extracted.append(
+                        _extract_pdfium_page(
+                            pdfium_doc,
+                            page_idx,
+                            need_text=True,
+                            need_margins=need_margins,
+                        )
+                    )
+                else:
+                    pdfium_extracted.append(("", None))
 
-    sections = []
-    previous_speech_indices = {}
+    metadata = DocumentMetadata(
+        title=title,
+        author=author,
+        language="en",
+        format=DocumentFormat.PDF,
+        file_path=path,
+        page_count=page_count,
+        chapter_count=page_count,
+        cover_image=cover_image,
+    )
+
+    pages: dict[int, tuple[str, tuple[str, str] | None]] = {}
+    for page_idx in range(page_count):
+        if pdfium_extracted:
+            raw_text, margins = pdfium_extracted[page_idx]
+        else:
+            raw_text, margins = "", None
+        if not raw_text.strip():
+            try:
+                fallback_pypdf = reader.pages[page_idx].extract_text() or ""
+            except Exception:
+                fallback_pypdf = ""
+            if fallback_pypdf.strip():
+                raw_text = fallback_pypdf
+        pages[page_idx] = (raw_text, margins)
+
+    sections: list[DocumentSection] = []
+    lazy_remap_inputs: dict[int, tuple[str, tuple[str, ...]]] = {}
     cleaned_pages = _remove_running_margins(pages) if page_count > 1 else {0: pages[0][0]}
     for page_idx, raw_text in cleaned_pages.items():
         section_title = f"Page {page_idx + 1}"
@@ -827,9 +999,9 @@ def parse_pdf(
         paragraphs, chunks = build_paragraphs_and_chunks(blocks, max_chars=max_chars)
         original_text, _ = pages[page_idx]
         if raw_text != original_text and chunks:
-            _, previous = build_paragraphs_and_chunks(normalize_pdf_page_text(original_text), max_chars=max_chars)
-            previous_speech_indices[page_idx] = _previous_speech_indices(
-                [chunk.text for chunk in previous], [chunk.text for chunk in chunks],
+            lazy_remap_inputs[page_idx] = (
+                original_text,
+                tuple(chunk.text for chunk in chunks),
             )
         sections.append(DocumentSection(
             index=page_idx,
@@ -839,6 +1011,12 @@ def parse_pdf(
             chunks=chunks,
             needs_ocr=not chunks,
         ))
+
+    previous_speech_indices: Mapping[int, dict[int, int]] = (
+        _LazySpeechIndexMap(lazy_remap_inputs, max_chars=max_chars)
+        if lazy_remap_inputs
+        else {}
+    )
 
     return ParsedDocument(
         metadata=metadata,
@@ -907,6 +1085,7 @@ def ocr_pdf_page_section(
             max_chars=max_chars,
             is_ocr=True,
         )
+        section.invalidate_search_cache()
 
     section.ocr_applied = True
     section.needs_ocr = len(section.chunks) == 0

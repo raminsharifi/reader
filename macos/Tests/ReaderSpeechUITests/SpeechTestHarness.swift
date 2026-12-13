@@ -500,6 +500,7 @@ actor MockSpeechBackend: ReaderBackendServicing {
     private(set) var startCount = 0
     private(set) var initCount = 0
     private(set) var preferencesPatches: [PreferencesPatch] = []
+    private(set) var synthesizeRequests: [SynthesizeSpeechRequest] = []
     private(set) var listSpeechModelsRequests: [ListSpeechModelsRequest] = []
     private(set) var configureSpeechRequests: [ConfigureSpeechRequest] = []
     private(set) var exportRequests: [ExportAudioRequest] = []
@@ -576,7 +577,8 @@ actor MockSpeechBackend: ReaderBackendServicing {
     }
 
     func synthesize(_ request: SynthesizeSpeechRequest) async throws -> SynthesizeSpeechResult {
-        SynthesizeSpeechResult(wavData: SpeechTestFixtures.makeMinimalWAVData())
+        synthesizeRequests.append(request)
+        return SynthesizeSpeechResult(wavData: SpeechTestFixtures.makeMinimalWAVData())
     }
 
     func listSpeechModels(_ request: ListSpeechModelsRequest) async throws -> ListSpeechModelsResult {
@@ -685,6 +687,17 @@ final class HeadlessAudioPlaybackOutput: AudioPlaybackOutput, @unchecked Sendabl
 
     func setVolume(_ volume: Double) {
         lock.withLock { currentVolume = volume }
+    }
+
+    func playedCount() -> Int {
+        lock.withLock { playedIDs.count }
+    }
+
+    func emitFinishedForLatest() {
+        let (id, handler) = lock.withLock { (playedIDs.last, eventHandler) }
+        if let id {
+            handler?(.finished(playbackID: id))
+        }
     }
 }
 
@@ -816,7 +829,7 @@ enum SpeechTestFixtures {
     @MainActor
     static func makeAppModel(
         backend: MockSpeechBackend = MockSpeechBackend(),
-        playback: MockSpeechPlaybackService = MockSpeechPlaybackService()
+        playback: any AudioPlaybackServicing = MockSpeechPlaybackService()
     ) -> AppModel {
         AppModel(services: ReaderServices(backend: backend, playback: playback))
     }

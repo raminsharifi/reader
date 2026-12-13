@@ -95,6 +95,46 @@ public struct SpeechSettingsSheet: View {
         settings.isLoadingCatalog || settings.catalogError != nil || !settings.catalogModels.isEmpty
     }
 
+    /// Non-empty trimmed custom voice draft waiting to be committed when the `Custom…` voice field
+    /// is visible on a custom-voice-capable target and differs from the active voice.
+    private var pendingCustomVoiceToCommit: String? {
+        guard isShowingCustomVoiceInput, settings.supportsCustomVoice else {
+            return nil
+        }
+        let trimmed = customVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != settings.activeVoice else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// True when the validated `(backendURLDraft, modelRepoDraft)` pair already matches the ready,
+    /// error-free active speech target, so pressing **Apply** or `Return` after selecting a voice
+    /// does not fire a redundant `configure_speech` RPC that could clobber the chosen voice.
+    private var draftMatchesReadyActiveTarget: Bool {
+        let validation = draftValidation
+        guard validation.isValid,
+              let normalizedBackend = validation.normalizedBackend,
+              let normalizedRepo = validation.normalizedRepo,
+              settings.configurationError == nil,
+              (settings.activeTarget.isRemote || settings.isSelectedModelCached)
+        else {
+            return false
+        }
+
+        if normalizedBackend.isEmpty {
+            return !settings.activeTarget.isRemote
+                && (settings.activeTarget.model?.repo ?? "") == normalizedRepo
+        } else {
+            let activeBackend = (try? SpeechTarget.normalizeBackendURL(settings.activeTarget.backend))
+                ?? settings.activeTarget.backend.trimmingCharacters(in: .whitespacesAndNewlines)
+            return settings.activeTarget.isRemote
+                && activeBackend == normalizedBackend
+                && !normalizedRepo.isEmpty
+                && settings.activeTarget.model?.repo == normalizedRepo
+        }
+    }
+
     public var body: some View {
         let palette = style.palette
 
@@ -163,7 +203,11 @@ public struct SpeechSettingsSheet: View {
         .observeSpeechContainerWidth($measuredWidth)
         .onAppear {
             syncCustomVoiceFromModel()
-            focusedField = .modelRepo
+            if settings.isUsingCustomVoice {
+                focusedField = .customVoice
+            } else if settings.activeTarget.usesBundledModel && settings.availableVoices.count <= 1 {
+                focusedField = .modelRepo
+            }
         }
         .onChange(of: settings.activeTarget) { _, _ in
             syncCustomVoiceFromModel()
@@ -540,6 +584,12 @@ public struct SpeechSettingsSheet: View {
 
     private var doneButton: some View {
         Button("Done") {
+            if appModel.canConfigureSpeech, let pendingVoice = pendingCustomVoiceToCommit {
+                let model = appModel
+                Task {
+                    await model.setVoice(pendingVoice)
+                }
+            }
             onDismiss?()
         }
         .buttonStyle(ReaderButtonStyle(variant: .secondary))
@@ -560,6 +610,19 @@ public struct SpeechSettingsSheet: View {
     // MARK: - Actions
 
     private func applyConfiguration() {
+        guard appModel.canConfigureSpeech else { return }
+        if draftMatchesReadyActiveTarget {
+            let pendingVoice = pendingCustomVoiceToCommit
+            let model = appModel
+            let callback = onApplied
+            Task {
+                if let pendingVoice {
+                    await model.setVoice(pendingVoice)
+                }
+                callback?()
+            }
+            return
+        }
         performConfigurationAttempt(
             .configure(backend: settings.backendURLDraft, repo: settings.modelRepoDraft)
         )
@@ -639,11 +702,9 @@ public struct SpeechSettingsSheet: View {
         if settings.isUsingCustomVoice {
             isShowingCustomVoiceInput = true
             customVoiceDraft = settings.activeVoice
-        } else if !settings.supportsCustomVoice {
-            isShowingCustomVoiceInput = false
-            customVoiceDraft = ""
         } else {
             isShowingCustomVoiceInput = false
+            customVoiceDraft = ""
         }
     }
 }

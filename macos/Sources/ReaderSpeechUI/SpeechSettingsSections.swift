@@ -296,14 +296,15 @@ struct SpeechVoiceSectionView: View {
         switch option {
         case let .preset(rawValue, _):
             isShowingCustomVoiceInput = false
+            customVoiceDraft = ""
             Task {
                 await appModel.setVoice(rawValue)
             }
         case .custom:
             isShowingCustomVoiceInput = true
-            if appModel.speechSettings.isUsingCustomVoice {
-                customVoiceDraft = appModel.speechSettings.activeVoice
-            }
+            customVoiceDraft = appModel.speechSettings.isUsingCustomVoice
+                ? appModel.speechSettings.activeVoice
+                : ""
             focusedField.wrappedValue = .customVoice
         }
     }

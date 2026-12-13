@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from typing import Any
 from desktop_reader.models import BookmarkEntry, LibraryEntry, ParsedDocument
 
 MAX_RECENT_ENTRIES = 30
+_MISSING_STAT: tuple[int, int, int, int] = (-1, -1, -1, -1)
 
 DEFAULT_PREFERENCES: dict[str, Any] = {
     "theme": "dark",
@@ -171,6 +173,9 @@ class LibraryStore:
         self._lock = threading.RLock()
         self._preferences: dict[str, Any] = dict(DEFAULT_PREFERENCES)
         self._entries: list[LibraryEntry] = []
+        self._index_by_norm_path: dict[str, int] = {}
+        self._loaded_stat: tuple[int, int, int, int] | None = None
+        self._disk_payload_valid: bool = False
         self._last_timestamp: datetime | None = None
 
         self._load_unlocked()
@@ -180,6 +185,36 @@ class LibraryStore:
         """Return the resolved path to the backing library JSON file."""
         return self._storage_path
 
+    def _stat_storage_unlocked(self) -> tuple[int, int, int, int]:
+        """Return `(st_dev, st_ino, st_size, st_mtime_ns)` or `_MISSING_STAT` in 1 syscall."""
+        try:
+            st = os.stat(self._storage_path)
+        except OSError:
+            return _MISSING_STAT
+        if not stat.S_ISREG(st.st_mode):
+            return _MISSING_STAT
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+    def _rebuild_index_unlocked(self) -> None:
+        """Synchronize the O(1) normalized file-path -> entry index lookup map."""
+        index_map: dict[str, int] = {}
+        for idx, entry in enumerate(self._entries):
+            index_map.setdefault(entry.file_path, idx)
+        self._index_by_norm_path = index_map
+
+    def _reload_if_changed_unlocked(self) -> None:
+        """Skip disk read + JSON parse when `(dev, ino, size, mtime_ns)` is unchanged.
+
+        Why: Previously every `get_preferences`, `list_recent`, and `update_position` call
+        re-read and JSON-decoded `library.json` from disk. Checking a single `os.stat`
+        tuple (~2 µs) serves in-memory state on cache hits while still detecting external
+        in-place edits (`st_size`/`st_mtime_ns` change) and atomic replacements (`st_ino`).
+        """
+        current_stat = self._stat_storage_unlocked()
+        if self._loaded_stat is not None and current_stat == self._loaded_stat:
+            return
+        self._load_unlocked(stat_hint=current_stat)
+
     def _next_iso_timestamp(self) -> str:
         """Generate a monotonically increasing UTC ISO-8601 timestamp."""
         now = datetime.now(timezone.utc)
@@ -188,24 +223,36 @@ class LibraryStore:
         self._last_timestamp = now
         return now.isoformat()
 
-    def _load_unlocked(self) -> None:
+    def _load_unlocked(self, *, stat_hint: tuple[int, int, int, int] | None = None) -> None:
         """Load state from disk, recovering gracefully from missing or corrupt JSON."""
-        if not self._storage_path.is_file():
+        current_stat = stat_hint if stat_hint is not None else self._stat_storage_unlocked()
+        if current_stat == _MISSING_STAT:
             self._preferences = dict(DEFAULT_PREFERENCES)
             self._entries = []
+            self._index_by_norm_path = {}
+            self._loaded_stat = _MISSING_STAT
+            self._disk_payload_valid = False
             return
 
         try:
             raw_text = self._storage_path.read_text(encoding="utf-8")
+            # Re-stat after read so `_loaded_stat` reflects the exact file version parsed.
+            post_stat = self._stat_storage_unlocked()
             payload = json.loads(raw_text)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             self._preferences = dict(DEFAULT_PREFERENCES)
             self._entries = []
+            self._index_by_norm_path = {}
+            self._loaded_stat = self._stat_storage_unlocked()
+            self._disk_payload_valid = False
             return
 
         if not isinstance(payload, dict):
             self._preferences = dict(DEFAULT_PREFERENCES)
             self._entries = []
+            self._index_by_norm_path = {}
+            self._loaded_stat = post_stat
+            self._disk_payload_valid = False
             return
 
         merged_prefs = dict(DEFAULT_PREFERENCES)
@@ -226,6 +273,9 @@ class LibraryStore:
 
         parsed_entries.sort(key=lambda e: e.last_opened_iso, reverse=True)
         self._entries = parsed_entries[:MAX_RECENT_ENTRIES]
+        self._rebuild_index_unlocked()
+        self._loaded_stat = post_stat
+        self._disk_payload_valid = True
 
         for entry in self._entries:
             if entry.last_opened_iso:
@@ -242,6 +292,7 @@ class LibraryStore:
         """Atomically persist current preferences and entries to JSON."""
         self._entries.sort(key=lambda e: e.last_opened_iso, reverse=True)
         self._entries = self._entries[:MAX_RECENT_ENTRIES]
+        self._rebuild_index_unlocked()
 
         payload = {
             "version": 1,
@@ -264,7 +315,12 @@ class LibraryStore:
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
             os.replace(tmp_name, self._storage_path)
+            # Capture the brand-new inode + mtime + size created by `os.replace`.
+            self._loaded_stat = self._stat_storage_unlocked()
+            self._disk_payload_valid = True
         except BaseException:
+            self._loaded_stat = None
+            self._disk_payload_valid = False
             try:
                 if os.path.exists(tmp_name):
                     os.unlink(tmp_name)
@@ -274,27 +330,42 @@ class LibraryStore:
 
     def _find_entry_index_unlocked(self, file_path: str | Path) -> int | None:
         norm_target = _normalize_file_path(file_path)
-        for idx, entry in enumerate(self._entries):
-            if _normalize_file_path(entry.file_path) == norm_target:
-                return idx
+        idx = self._index_by_norm_path.get(norm_target)
+        if idx is not None:
+            return idx
 
         resolved_target = _safe_resolve_path(file_path)
-        for idx, entry in enumerate(self._entries):
+        idx = self._index_by_norm_path.get(resolved_target)
+        if idx is not None:
+            return idx
+
+        for fallback_idx, entry in enumerate(self._entries):
             if _safe_resolve_path(entry.file_path) == resolved_target:
-                return idx
+                return fallback_idx
 
         return None
 
     def get_preferences(self) -> dict[str, Any]:
         """Return a copy of the stored desktop GUI preferences merged with defaults."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             return dict(self._preferences)
 
     def update_preferences(self, **kwargs: Any) -> dict[str, Any]:
         """Update one or more desktop GUI preferences and persist to disk."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
+            if (
+                self._disk_payload_valid
+                and self._loaded_stat != _MISSING_STAT
+                and all(
+                    k in self._preferences
+                    and self._preferences[k] == v
+                    and type(self._preferences[k]) is type(v)
+                    for k, v in kwargs.items()
+                )
+            ):
+                return dict(self._preferences)
             self._preferences.update(kwargs)
             self._save_unlocked()
             return dict(self._preferences)
@@ -302,18 +373,13 @@ class LibraryStore:
     def list_recent(self) -> list[LibraryEntry]:
         """Return up to 30 recent documents ordered by last_opened_iso descending."""
         with self._lock:
-            self._load_unlocked()
-            sorted_entries = sorted(
-                self._entries,
-                key=lambda e: e.last_opened_iso,
-                reverse=True,
-            )[:MAX_RECENT_ENTRIES]
-            return [_clone_entry(e) for e in sorted_entries]
+            self._reload_if_changed_unlocked()
+            return [_clone_entry(e) for e in self._entries[:MAX_RECENT_ENTRIES]]
 
     def get_entry(self, file_path: str | Path) -> LibraryEntry | None:
         """Look up a single LibraryEntry by its file path."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             idx = self._find_entry_index_unlocked(file_path)
             if idx is None:
                 return None
@@ -331,7 +397,7 @@ class LibraryStore:
     ) -> LibraryEntry:
         """Insert or update a document entry in the library while preserving bookmarks."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             norm_path = _normalize_file_path(doc.metadata.file_path)
             idx = self._find_entry_index_unlocked(norm_path)
             existing = self._entries[idx] if idx is not None else None
@@ -391,13 +457,17 @@ class LibraryStore:
     ) -> None:
         """Update the saved reading position for an existing library document."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             idx = self._find_entry_index_unlocked(file_path)
             if idx is None:
                 return
             entry = self._entries[idx]
-            entry.last_section_index = max(0, int(section_index))
-            entry.last_chunk_index = max(0, int(chunk_index))
+            new_sec = max(0, int(section_index))
+            new_chk = max(0, int(chunk_index))
+            if entry.last_section_index == new_sec and entry.last_chunk_index == new_chk:
+                return
+            entry.last_section_index = new_sec
+            entry.last_chunk_index = new_chk
             self._save_unlocked()
 
     def add_bookmark(
@@ -409,7 +479,7 @@ class LibraryStore:
     ) -> BookmarkEntry:
         """Add or update a bookmark at (section_index, chunk_index) without duplicating."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             sec_idx = max(0, int(section_index))
             chk_idx = max(0, int(chunk_index))
             clean_label = label.strip() or f"Section {sec_idx + 1}, Chunk {chk_idx + 1}"
@@ -455,7 +525,7 @@ class LibraryStore:
     ) -> None:
         """Remove a bookmark matching (section_index, chunk_index) if present."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             idx = self._find_entry_index_unlocked(file_path)
             if idx is None:
                 return
@@ -474,7 +544,7 @@ class LibraryStore:
     def remove_entry(self, file_path: str | Path) -> None:
         """Remove a document entry from the library if present."""
         with self._lock:
-            self._load_unlocked()
+            self._reload_if_changed_unlocked()
             idx = self._find_entry_index_unlocked(file_path)
             if idx is None:
                 return

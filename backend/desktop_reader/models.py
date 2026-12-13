@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Literal
 
-from app.text_chunker import DEFAULT_MAX_CHARS, chunk_text_for_speech, clean_text_for_speech
+from app.text_chunker import DEFAULT_MAX_CHARS, chunk_text_strings, clean_text_for_speech
 
 
 class DocumentFormat(str, Enum):
@@ -76,6 +77,41 @@ class DocumentSection:
     images: list[EmbeddedImage] = field(default_factory=list)
     needs_ocr: bool = False
     ocr_applied: bool = False
+    # Lazy lowercase full-text search index (excluded from init/repr/equality).
+    _search_cache_len: int = field(default=-1, init=False, repr=False, compare=False)
+    _search_cache_first: SpeechChunk | None = field(default=None, init=False, repr=False, compare=False)
+    _search_cache_last: SpeechChunk | None = field(default=None, init=False, repr=False, compare=False)
+    _search_section_lower: str = field(default="", init=False, repr=False, compare=False)
+    _search_chunks_lower: tuple[str, ...] = field(default=(), init=False, repr=False, compare=False)
+
+    def invalidate_search_cache(self) -> None:
+        """Invalidate cached lowercase search strings after OCR or chunk mutation."""
+        self._search_cache_len = -1
+        self._search_cache_first = None
+        self._search_cache_last = None
+        self._search_section_lower = ""
+        self._search_chunks_lower = ()
+
+    def get_lower_search_index(self) -> tuple[str, tuple[str, ...]]:
+        """Return `(joined_section_lower, per_chunk_lower)` built lazily and auto-validated."""
+        chunks = self.chunks
+        n = len(chunks)
+        first = chunks[0] if n else None
+        last = chunks[-1] if n else None
+        if (
+            n != self._search_cache_len
+            or first is not self._search_cache_first
+            or last is not self._search_cache_last
+        ):
+            lower_chunks = tuple(c.text.lower() for c in chunks)
+            # NUL separator prevents false multi-word matches across chunk boundaries while
+            # allowing a single C-level substring skip per non-matching section.
+            self._search_section_lower = "\x00".join(lower_chunks)
+            self._search_chunks_lower = lower_chunks
+            self._search_cache_len = n
+            self._search_cache_first = first
+            self._search_cache_last = last
+        return self._search_section_lower, self._search_chunks_lower
 
     @property
     def plain_text(self) -> str:
@@ -151,7 +187,7 @@ class ParsedDocument:
     metadata: DocumentMetadata
     sections: list[DocumentSection]
     toc: list[TocEntry] = field(default_factory=list)
-    previous_speech_indices: dict[int, dict[int, int]] = field(default_factory=dict)
+    previous_speech_indices: Mapping[int, dict[int, int]] = field(default_factory=dict)
 
     @property
     def total_sections(self) -> int:
@@ -166,22 +202,49 @@ class ParsedDocument:
         needle = query.strip()
         if not needle:
             return []
-        if not case_sensitive:
-            needle_cmp = needle.lower()
-        else:
-            needle_cmp = needle
+        needle_len = len(needle)
 
         hits: list[SearchHit] = []
+        if not case_sensitive:
+            needle_cmp = needle.lower()
+            for section in self.sections:
+                if not section.chunks:
+                    continue
+                section_lower, chunks_lower = section.get_lower_search_index()
+                # Fast C-level section skip avoids iterating chunks on non-matching pages/chapters.
+                if needle_cmp not in section_lower:
+                    continue
+                for chunk, haystack in zip(section.chunks, chunks_lower):
+                    pos = haystack.find(needle_cmp)
+                    if pos != -1:
+                        text = chunk.text
+                        start = max(0, pos - 40)
+                        end = min(len(text), pos + needle_len + 60)
+                        prefix = "…" if start > 0 else ""
+                        suffix = "…" if end < len(text) else ""
+                        snippet = f"{prefix}{text[start:end].strip()}{suffix}"
+                        hits.append(
+                            SearchHit(
+                                section_index=section.index,
+                                section_title=section.title,
+                                chunk_index=chunk.chunk_index,
+                                snippet=snippet,
+                            )
+                        )
+                        if len(hits) >= max_hits:
+                            return hits
+            return hits
+
         for section in self.sections:
             for chunk in section.chunks:
-                haystack = chunk.text if case_sensitive else chunk.text.lower()
-                pos = haystack.find(needle_cmp)
+                text = chunk.text
+                pos = text.find(needle)
                 if pos != -1:
                     start = max(0, pos - 40)
-                    end = min(len(chunk.text), pos + len(needle) + 60)
+                    end = min(len(text), pos + needle_len + 60)
                     prefix = "…" if start > 0 else ""
-                    suffix = "…" if end < len(chunk.text) else ""
-                    snippet = f"{prefix}{chunk.text[start:end].strip()}{suffix}"
+                    suffix = "…" if end < len(text) else ""
+                    snippet = f"{prefix}{text[start:end].strip()}{suffix}"
                     hits.append(
                         SearchHit(
                             section_index=section.index,
@@ -215,46 +278,56 @@ def build_paragraphs_and_chunks(
     chunks: list[SpeechChunk] = []
 
     for kind, heading_level, raw_text in raw_blocks:
-        if not raw_text or not raw_text.strip():
+        if not raw_text:
             continue
 
-        display_text = " ".join(raw_text.split()).strip()
+        # Fast path when upstream PDF/EPUB normalizers already collapsed whitespace.
+        if (
+            raw_text.isascii()
+            and "  " not in raw_text
+            and "\n" not in raw_text
+            and "\r" not in raw_text
+            and "\t" not in raw_text
+            and "\x0b" not in raw_text
+            and "\x0c" not in raw_text
+        ):
+            display_text = raw_text.strip()
+        else:
+            display_text = " ".join(raw_text.split())
         if not display_text:
             continue
 
-        raw_chunk_dicts = chunk_text_for_speech(
+        raw_chunk_texts = chunk_text_strings(
             display_text,
             max_chars=max_chars,
             pack_sentences=False,
         )
-        if not raw_chunk_dicts:
+        if not raw_chunk_texts:
             cleaned = clean_text_for_speech(display_text, include_image_alts=False)
             if not cleaned:
                 continue
-            raw_chunk_dicts = [{"index": 0, "text": cleaned}]
+            raw_chunk_texts = [cleaned]
 
         para_idx = len(paragraphs)
-        para_chunk_indices: list[int] = []
         is_heading = kind == "heading"
+        chunk_is_ocr = is_ocr or kind == "ocr"
 
-        for item in raw_chunk_dicts:
-            chunk_text = str(item["text"]).strip()
-            if not chunk_text:
-                continue
-            c_idx = len(chunks)
-            chunks.append(
-                SpeechChunk(
-                    chunk_index=c_idx,
-                    text=chunk_text,
-                    paragraph_index=para_idx,
-                    is_heading=is_heading,
-                    is_ocr=is_ocr or kind == "ocr",
-                )
-            )
-            para_chunk_indices.append(c_idx)
-
-        if not para_chunk_indices:
+        valid_texts = [t for t in (item_text.strip() for item_text in raw_chunk_texts) if t]
+        if not valid_texts:
             continue
+
+        base_idx = len(chunks)
+        chunks.extend(
+            SpeechChunk(
+                chunk_index=base_idx + offset,
+                text=chunk_text,
+                paragraph_index=para_idx,
+                is_heading=is_heading,
+                is_ocr=chunk_is_ocr,
+            )
+            for offset, chunk_text in enumerate(valid_texts)
+        )
+        para_chunk_indices = list(range(base_idx, base_idx + len(valid_texts)))
 
         paragraphs.append(
             ParagraphBlock(

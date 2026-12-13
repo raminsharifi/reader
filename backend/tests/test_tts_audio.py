@@ -69,3 +69,71 @@ def test_shared_inference_and_cache_isolation(monkeypatch):
     speak(1)
     assert len(calls) == 6
     assert engine._pcm_bytes == engine._pcm_limit
+
+
+def test_cold_model_load_does_not_block_cached_pcm_or_loaded_check(monkeypatch):
+    import threading
+
+    cold_load_entered = threading.Event()
+    release_cold_load = threading.Event()
+
+    class FakeTTS:
+        def __init__(self, model, **options):
+            self.model = model
+            if model == "slow-cold-model":
+                cold_load_entered.set()
+                release_cold_load.wait(timeout=3.0)
+
+        def stream(self, text, voice):
+            yield np.full(1200, 0.25, dtype=np.float32)
+
+    monkeypatch.setattr("app.tts_engine._import_ptts", lambda: SimpleNamespace(TTS=FakeTTS))
+    engine = PhononTTSEngine()
+
+    # Warm up "fast-model" so its instance and PCM entry are cached.
+    warm_wav = engine.synthesize_wav("cached phrase", voice="Easton", model="fast-model", speed=1.0)
+    assert warm_wav.startswith(b"RIFF")
+
+    cold_thread_result = []
+    cold_thread = threading.Thread(
+        target=lambda: cold_thread_result.append(
+            engine.synthesize_wav("cold phrase", voice="Easton", model="slow-cold-model", speed=1.0)
+        )
+    )
+    cold_thread.start()
+    try:
+        assert cold_load_entered.wait(timeout=2.0)
+        # While "slow-cold-model" is blocked inside `ptts.TTS(...)`, `is_model_loaded`
+        # and cached synthesis on "fast-model" must return immediately without blocking!
+        assert engine.is_model_loaded is True
+        fast_hit = engine.synthesize_wav("cached phrase", voice="Easton", model="fast-model", speed=1.25)
+        assert fast_hit.startswith(b"RIFF")
+    finally:
+        release_cold_load.set()
+        cold_thread.join(timeout=3.0)
+
+    assert len(cold_thread_result) == 1 and cold_thread_result[0].startswith(b"RIFF")
+
+
+def test_clean_text_for_speech_strips_non_ascii_unicode_numbered_lists_consistently():
+    from app.text_chunker import clean_text_for_speech
+
+    # Arabic-Indic numerals (`١`, `٢`)
+    arabic_plain = "١. First item\n٢) Second item"
+    arabic_with_md = "١. First item\n٢) **Second** item"
+    assert clean_text_for_speech(arabic_plain) == "First item Second item"
+    assert clean_text_for_speech(arabic_plain) == clean_text_for_speech(arabic_with_md)
+
+    # Fullwidth numerals (`１`, `２`)
+    assert clean_text_for_speech("１. Fullwidth item") == "Fullwidth item"
+    assert clean_text_for_speech("１. Fullwidth item") == clean_text_for_speech("１. **Fullwidth** item")
+    assert (
+        clean_text_for_speech("１. Fullwidth item\n２) Second fullwidth")
+        == "Fullwidth item Second fullwidth"
+    )
+
+    # Devanagari numerals (`१`, `२`)
+    devanagari_plain = "१. First Devanagari\n२) Second Devanagari"
+    devanagari_with_md = "१. _First_ Devanagari\n२) Second Devanagari"
+    assert clean_text_for_speech(devanagari_plain) == "First Devanagari Second Devanagari"
+    assert clean_text_for_speech(devanagari_plain) == clean_text_for_speech(devanagari_with_md)

@@ -1314,7 +1314,33 @@ public final class AppModel {
                     return
                 }
 
+                let priorTarget = self.preferences.speechTarget
+                let priorActiveVoice = self.preferences.activeVoice
+                let priorModelVoice = self.preferences.current.speechModelVoice
+                let nextTarget = result.preferences.speechTarget
+
+                let shouldPreservePriorModelVoice: Bool = {
+                    guard let priorModel = priorTarget.model,
+                          let nextModel = nextTarget.model,
+                          SpeechSettingsModel.normalizedBackendKey(priorTarget.backend)
+                              == SpeechSettingsModel.normalizedBackendKey(nextTarget.backend),
+                          priorModel.repo == nextModel.repo,
+                          result.preferences.speechModelVoice == ReaderPreferences.defaultModelVoice,
+                          priorModelVoice != ReaderPreferences.defaultModelVoice,
+                          (nextModel.supportsCustomVoice || nextModel.availableVoices.contains(priorModelVoice))
+                    else {
+                        return false
+                    }
+                    return true
+                }()
+
                 self.preferences.apply(result.preferences)
+                if shouldPreservePriorModelVoice {
+                    let preserveVoicePatch = PreferencesPatch.voice(priorModelVoice, for: nextTarget)
+                    self.preferences.apply(preserveVoicePatch)
+                    self.enqueuePreferencesPersistence(preserveVoicePatch)
+                }
+
                 let backendChanged = self.speechSettings.completeConfiguring(
                     preferences: self.preferences.current,
                     weightsReady: result.weightsReady
@@ -1330,6 +1356,12 @@ public final class AppModel {
                         : "Using \(model.repo) on \(device.uppercased())"
                 } else {
                     self.statusMessage = "Using the default local model"
+                }
+
+                let targetOrVoiceChanged = self.preferences.speechTarget != priorTarget
+                    || self.preferences.activeVoice != priorActiveVoice
+                guard targetOrVoiceChanged else {
+                    return
                 }
 
                 let wasActive = self.hasActiveOrPreparingPlayback

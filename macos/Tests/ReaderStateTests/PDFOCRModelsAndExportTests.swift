@@ -565,6 +565,147 @@ struct PDFOCRModelsAndExportTests {
         await app.shutdown()
     }
 
+    @Test("Re-configuring identical (backend, repo) preserves valid non-default model voice without interrupting active playback, and switching repo resets to default")
+    func configureSpeechPreservesValidModelVoiceOnSameTargetAndResetsOnNewRepo() async throws {
+        let modelA = SpeechModel(
+            repo: "owner/multi-voice-tts",
+            engine: .transformers,
+            path: "/models/multi-voice-tts",
+            device: "mps",
+            voices: ["default", "Maya", "Liam"]
+        )
+        let modelPhonon = SpeechModel(
+            repo: "gradium/phonon-custom",
+            engine: .phonon,
+            path: nil,
+            device: "cuda",
+            voices: ["default"],
+            isManaged: false
+        )
+        let modelB = SpeechModel(
+            repo: "owner/different-model",
+            engine: .transformers,
+            path: "/models/different-model",
+            device: "mps",
+            voices: ["default", "Maya"]
+        )
+
+        actor GateToggle {
+            var enabled = false
+            func set(_ value: Bool) { enabled = value }
+        }
+        let inFlightGate = TestGate()
+        let shouldGateConfig = GateToggle()
+        let backend = MockBackendService(
+            initResult: InitResult(
+                preferences: ReaderPreferences(
+                    speechBackend: "",
+                    speechModel: modelA,
+                    speechModelVoice: "default"
+                ),
+                weightsReady: true
+            )
+        )
+        await backend.setConfigureSpeechHandler { req, _ in
+            if await shouldGateConfig.enabled {
+                await inFlightGate.enterAndWait()
+            }
+            if req.backend.isEmpty && req.repo == "owner/multi-voice-tts" {
+                let update = try SpeechPreferencesUpdate(
+                    speechBackend: "",
+                    speechModel: modelA,
+                    speechModelVoice: "default"
+                )
+                return ConfigureSpeechResult(preferences: update, weightsReady: true)
+            }
+            if req.backend == "https://phonon.example.ts.net" && req.repo == "gradium/phonon-custom" {
+                let update = try SpeechPreferencesUpdate(
+                    speechBackend: req.backend,
+                    speechModel: modelPhonon,
+                    speechModelVoice: "default"
+                )
+                return ConfigureSpeechResult(preferences: update, weightsReady: true)
+            }
+            let update = try SpeechPreferencesUpdate(
+                speechBackend: "",
+                speechModel: modelB,
+                speechModelVoice: "default"
+            )
+            return ConfigureSpeechResult(preferences: update, weightsReady: true)
+        }
+
+        let playback = MockPlaybackService()
+        let app = AppModel(services: makeTestServices(backend: backend, playback: playback))
+        await app.bootstrap()
+        await app.openDocument(path: "/books/voice-persist.epub")
+
+        // 1) Start narrating sentence 1 and select non-default model voice "Maya".
+        await app.playPause()
+        #expect(app.playback.isActive)
+        await app.setVoice("Maya")
+        #expect(app.preferences.activeVoice == "Maya")
+        #expect(app.preferences.current.speechModelVoice == "Maya")
+        #expect(app.playback.activeRequest?.text == "First sentence.")
+        #expect(app.playback.activeRequest?.voice == "Maya")
+
+        let cacheClearsAfterSetVoice = await playback.clearCacheCount
+        let stopsAfterSetVoice = await playback.stopCount
+        let playsAfterSetVoice = await playback.playedRequests.count
+
+        // 2) Re-configuring the identical ("", "owner/multi-voice-tts") returns speech_model_voice="default"
+        //    from the worker, yet AppModel preserves "Maya", re-persists it, and does NOT interrupt sentence 1!
+        await app.configureSpeech(backend: "", repo: "owner/multi-voice-tts")
+        #expect(app.preferences.current.speechModelVoice == "Maya")
+        #expect(app.preferences.activeVoice == "Maya")
+        #expect(app.speechSettings.activeVoice == "Maya")
+        #expect(await playback.clearCacheCount == cacheClearsAfterSetVoice)
+        #expect(await playback.stopCount == stopsAfterSetVoice)
+        #expect(await playback.playedRequests.count == playsAfterSetVoice)
+
+        // Advancing from sentence 1 to sentence 2 continues narrating in "Maya" (zero revert to "default")!
+        await playback.emitEndOfMedia()
+        await playback.waitForAllEventsConsumed()
+        #expect(app.document.position == ReadingPosition(sectionIndex: 0, chunkIndex: 1))
+        #expect(app.playback.activeRequest?.text == "Second sentence.")
+        #expect(app.playback.activeRequest?.voice == "Maya")
+
+        // 3) In-flight race: `setVoice("Liam")` called while same-target `configureSpeech` is in flight -> "Liam" wins!
+        await shouldGateConfig.set(true)
+        let inFlightConfig = Task { await app.configureSpeech(backend: "", repo: "owner/multi-voice-tts") }
+        await inFlightGate.waitUntilEntered()
+        await app.setVoice("Liam")
+        #expect(app.preferences.activeVoice == "Liam")
+        await shouldGateConfig.set(false)
+        await inFlightGate.release()
+        await inFlightConfig.value
+        #expect(app.preferences.activeVoice == "Liam")
+        #expect(app.speechSettings.activeVoice == "Liam")
+        #expect(app.playback.activeRequest?.voice == "Liam")
+
+        // 4) Switching to a DIFFERENT repo resets speechModelVoice to "default" and restarts playback.
+        await app.configureSpeech(backend: "", repo: "owner/different-model")
+        #expect(app.preferences.speechTarget.model?.repo == "owner/different-model")
+        #expect(app.preferences.current.speechModelVoice == "default")
+        #expect(app.preferences.activeVoice == "default")
+        #expect(app.playback.activeRequest?.voice == "default")
+
+        // 5) Custom voice ("Emma") on a Phonon model is also preserved across same-(backend, repo) re-configure
+        //    even when the backend URL draft carries a trailing slash.
+        await app.configureSpeech(backend: "https://phonon.example.ts.net", repo: "gradium/phonon-custom")
+        await app.setVoice("Emma")
+        #expect(app.preferences.activeVoice == "Emma")
+        await app.configureSpeech(backend: "https://phonon.example.ts.net/", repo: "gradium/phonon-custom")
+        #expect(app.preferences.activeVoice == "Emma")
+        #expect(app.speechSettings.activeVoice == "Emma")
+
+        await app.shutdown()
+
+        let persistedModelVoices = await backend.preferencesPatches.compactMap(\.speechModelVoice)
+        #expect(persistedModelVoices.contains("Maya"))
+        #expect(persistedModelVoices.contains("Liam"))
+        #expect(persistedModelVoices.contains("Emma"))
+    }
+
     @Test("WAV export reports progress, uses clamped speed even with live rate, and survives search races")
     func wavExportProgressAndSearchRaces() async throws {
         let exportGate = TestGate()

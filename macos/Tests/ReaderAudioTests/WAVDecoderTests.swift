@@ -412,4 +412,149 @@ struct WAVDecoderTests {
             Issue.record("Expected CancellationError, got \(error)")
         }
     }
+
+    @Test("Exact PCM16 boundary accuracy, odd-byte-offset unaligned slices, custom blockAlign padding, and multi-chunk (>4096) SIMD & contiguous decoding")
+    func exactPCM16AccuracyUnalignedSlicesAndMultiChunkSIMD() throws {
+        // 1) Exact Int16 boundary samples (-32768, -16384, -1, 0, 1, 16384, 32767) on mono & stereo,
+        //    tested on both 2-byte-aligned and 1-byte-shifted (odd-aligned) Data slices across >4096 frames.
+        let boundarySamples: [Int16] = [-32_768, -16_384, -1, 0, 1, 16_384, 32_767]
+        let multiChunkFrameCount = 10_005 // Spans 3 chunks: 4096 + 4096 + 1813
+
+        func makeExactPCM16WAV(
+            sampleRate: UInt32,
+            channels: UInt16,
+            frameCount: Int,
+            extraPaddingBytesPerFrame: UInt16 = 0,
+            sampleAt: (Int, Int) -> Int16
+        ) -> Data {
+            let blockAlign = channels * 2 + extraPaddingBytesPerFrame
+            let dataByteCount = frameCount * Int(blockAlign)
+            var wav = Data(capacity: 44 + dataByteCount)
+            wav.append(contentsOf: "RIFF".utf8)
+            WAVFixtureBuilder.appendUInt32LE(&wav, UInt32(36 + dataByteCount))
+            wav.append(contentsOf: "WAVEfmt ".utf8)
+            WAVFixtureBuilder.appendUInt32LE(&wav, 16)
+            WAVFixtureBuilder.appendUInt16LE(&wav, 1) // PCM
+            WAVFixtureBuilder.appendUInt16LE(&wav, channels)
+            WAVFixtureBuilder.appendUInt32LE(&wav, sampleRate)
+            WAVFixtureBuilder.appendUInt32LE(&wav, sampleRate * UInt32(blockAlign))
+            WAVFixtureBuilder.appendUInt16LE(&wav, blockAlign)
+            WAVFixtureBuilder.appendUInt16LE(&wav, 16)
+            wav.append(contentsOf: "data".utf8)
+            WAVFixtureBuilder.appendUInt32LE(&wav, UInt32(dataByteCount))
+
+            let pcm = [UInt8](unsafeUninitializedCapacity: dataByteCount) { buffer, count in
+                var idx = 0
+                for frame in 0..<frameCount {
+                    for ch in 0..<Int(channels) {
+                        let s = sampleAt(frame, ch)
+                        let u = UInt16(bitPattern: s)
+                        buffer[idx] = UInt8(truncatingIfNeeded: u)
+                        buffer[idx + 1] = UInt8(truncatingIfNeeded: u >> 8)
+                        idx += 2
+                    }
+                    for padIdx in 0..<Int(extraPaddingBytesPerFrame) {
+                        buffer[idx] = UInt8(truncatingIfNeeded: 0xA5 ^ padIdx)
+                        idx += 1
+                    }
+                }
+                count = dataByteCount
+            }
+            wav.append(contentsOf: pcm)
+            return wav
+        }
+
+        // Mono >4096 frames (aligned + odd-byte-offset unaligned Data slice)
+        let monoWAV = makeExactPCM16WAV(sampleRate: 24_000, channels: 1, frameCount: multiChunkFrameCount) { frame, _ in
+            boundarySamples[frame % boundarySamples.count]
+        }
+        var oddPrefixedMono = Data([0x7F]) // 1-byte prefix forces odd memory alignment for PCM data
+        oddPrefixedMono.append(monoWAV)
+        let unalignedMonoSlice = oddPrefixedMono[1..<oddPrefixedMono.count]
+
+        for payload in [monoWAV, unalignedMonoSlice] {
+            let decoded = try WAVDecoder.decode(payload)
+            #expect(decoded.sampleRate == 24_000)
+            #expect(decoded.channelCount == 1)
+            #expect(decoded.frameCount == multiChunkFrameCount)
+
+            // Verify exact bit-level conversion at boundaries and across chunk transitions (4095, 4096, 8191, 8192, last)
+            #expect(decoded.channels[0][0] == -1.0) // -32768 -> -1.0
+            #expect(decoded.channels[0][3] == 0.0) // 0 -> 0.0
+            #expect(decoded.channels[0][6] == Float(32_767) / 32_768.0) // 32767 -> 32767.0 / 32768.0
+
+            for frame in [0, 1, 2, 3, 4, 5, 6, 4_095, 4_096, 4_097, 8_191, 8_192, multiChunkFrameCount - 1] {
+                let expectedInt16 = boundarySamples[frame % boundarySamples.count]
+                let expectedFloat = Float(expectedInt16) / 32_768.0
+                #expect(decoded.channels[0][frame] == expectedFloat)
+            }
+        }
+
+        // Stereo >4096 frames (aligned + odd-byte-offset unaligned Data slice)
+        let stereoWAV = makeExactPCM16WAV(sampleRate: 48_000, channels: 2, frameCount: multiChunkFrameCount) { frame, ch in
+            boundarySamples[(frame + ch * 3) % boundarySamples.count]
+        }
+        var oddPrefixedStereo = Data([0x55])
+        oddPrefixedStereo.append(stereoWAV)
+        let unalignedStereoSlice = oddPrefixedStereo[1..<oddPrefixedStereo.count]
+
+        for payload in [stereoWAV, unalignedStereoSlice] {
+            let decoded = try WAVDecoder.decode(payload)
+            #expect(decoded.sampleRate == 48_000)
+            #expect(decoded.channelCount == 2)
+            #expect(decoded.frameCount == multiChunkFrameCount)
+
+            for frame in [0, 1, 2, 3, 4, 5, 6, 4_095, 4_096, 8_191, 8_192, multiChunkFrameCount - 1] {
+                let expectedL = Float(boundarySamples[frame % boundarySamples.count]) / 32_768.0
+                let expectedR = Float(boundarySamples[(frame + 3) % boundarySamples.count]) / 32_768.0
+                #expect(decoded.channels[0][frame] == expectedL)
+                #expect(decoded.channels[1][frame] == expectedR)
+            }
+        }
+
+        // Multi-channel (3ch) + custom blockAlign padding (blockAlign = 3*2 + 2 = 8 > 6)
+        let paddedTriChannelWAV = makeExactPCM16WAV(
+            sampleRate: 24_000,
+            channels: 3,
+            frameCount: 4_200,
+            extraPaddingBytesPerFrame: 2
+        ) { frame, ch in
+            boundarySamples[(frame + ch * 2) % boundarySamples.count]
+        }
+        let decodedTri = try WAVDecoder.decode(paddedTriChannelWAV)
+        #expect(decodedTri.channelCount == 3)
+        #expect(decodedTri.frameCount == 4_200)
+        for ch in 0..<3 {
+            for frame in [0, 4_095, 4_096, 4_199] {
+                let expected = Float(boundarySamples[(frame + ch * 2) % boundarySamples.count]) / 32_768.0
+                #expect(decodedTri.channels[ch][frame] == expected)
+            }
+        }
+    }
+
+    @Test("Mid-decode cooperative cancellation across multi-chunk aligned, unaligned mono, and stereo PCM16 buffers")
+    func midDecodeChunkCancellationAcrossAlignedUnalignedAndStereo() {
+        let frameCount = 24_000 // 6 chunks of 4,096 frames -> checks 1..4 header/pre-alloc, checks 5..10 per chunk
+        let monoAligned = WAVFixtureBuilder.makeWAV(sampleRate: 24_000, channels: 1, frameCount: frameCount, encoding: .pcm16)
+        var oddPrefixed = Data([0xEE])
+        oddPrefixed.append(monoAligned)
+        let monoUnaligned = oddPrefixed[1..<oddPrefixed.count]
+        let stereoAligned = WAVFixtureBuilder.makeWAV(sampleRate: 48_000, channels: 2, frameCount: frameCount, encoding: .pcm16)
+
+        // Cancel on check #7 (after chunk 0 [0..<4096] and chunk 1 [4096..<8192] have already decoded via SIMD/pointers,
+        // right before chunk 2 [8192..<12288]) — must throw ReaderError.cancelled cleanly with zero partial buffer leaks.
+        for payload in [monoAligned, monoUnaligned, stereoAligned] {
+            var checks = 0
+            do {
+                _ = try WAVDecoder.decode(payload) {
+                    checks += 1
+                    return checks >= 7
+                }
+                Issue.record("Expected mid-decode cancellation on check 7")
+            } catch let error {
+                #expect(error == .cancelled)
+                #expect(checks == 7)
+            }
+        }
+    }
 }

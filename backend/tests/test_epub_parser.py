@@ -145,3 +145,40 @@ def test_worker_serves_epub_search_bookmarks_and_resume(tmp_path):
     assert entry["bookmarks"][0]["label"] == "Final passage"
     with pytest.raises(ValueError, match="document has changed"):
         reopened.execute("search", {"document": 1, "query": "passage"})
+
+
+def test_epub_skips_unreferenced_font_decompression_and_refreshes_search_after_ocr(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "fonts.epub"
+    cover = _write_epub(path, 3)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("OPS/fonts/heavy.ttf", b"\x00\x01\x00\x00" * 4096)
+        archive.writestr("OPS/styles/book.css", "body { font-family: serif; }")
+
+    read_entries: list[str] = []
+    orig_read = zipfile.ZipFile.read
+
+    def tracked_read(self: zipfile.ZipFile, name, *args, **kwargs):
+        entry_name = name.filename if isinstance(name, zipfile.ZipInfo) else str(name)
+        read_entries.append(entry_name)
+        return orig_read(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", tracked_read)
+    doc = open_document(path)
+    assert "OPS/fonts/heavy.ttf" not in read_entries
+    assert "OPS/styles/book.css" not in read_entries
+    assert doc.metadata.cover_image == cover
+
+    # Prime the lazy lowercase search index, then verify OCR invalidates it cleanly.
+    assert doc.search("Opening")[0].section_index == 0
+    assert doc.search("Diagram insight") == []
+
+    monkeypatch.setattr(
+        firecrawl_ocr,
+        "ocr_image_bytes",
+        lambda image_bytes, *, max_chunk_chars: {"success": True, "text": "Diagram insight."},
+    )
+    ocr_epub_section_images(doc.sections[0])
+    hits = doc.search("diagram insight")
+    assert len(hits) == 1 and hits[0].section_index == 0

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from functools import lru_cache
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.speech_models import SpeechModel, SpeechModelError, normalize_repo, prepare_model, synthesize_model
-from app.tts_engine import MAX_SPEED, MIN_SPEED
+from app.tts_engine import MAX_SPEED, MIN_SPEED, singleflight_lru
 
 app = FastAPI(title="Phonon Reader Speech Server")
 _prepare_lock = asyncio.Lock()
@@ -48,7 +47,9 @@ async def selected_model(repo: str) -> SpeechModel:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@lru_cache(maxsize=64)
+# Thread-safe singleflight LRU so concurrent `/api/speech/tts` threads requesting
+# identical `(text, voice, lang, speed, model)` coalesce onto one synthesis pass.
+@singleflight_lru(maxsize=64)
 def _wave(text: str, voice: str, lang: str, speed: float, model: SpeechModel) -> bytes:
     return synthesize_model(text, voice, lang, speed, model)
 

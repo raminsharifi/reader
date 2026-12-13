@@ -516,3 +516,102 @@ def test_error_handling_and_open_document_integration(tmp_path: Path) -> None:
     assert parsed.total_sections == 3
     assert parsed.total_chunks >= 4
     assert all(len(c.text) <= 160 for s in parsed.sections for c in s.chunks)
+
+
+def test_lazy_speech_index_map_defers_computation_and_render_cache_invalidates_on_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from desktop_reader.parsers import pdf_parser
+
+    # 1. Margin-trimmed PDF creates `_LazySpeechIndexMap` without eagerly computing diffs.
+    writer = pypdf.PdfWriter()
+    for page_no in (1, 2):
+        _add_text_page(
+            writer,
+            [
+                (65, 754, 10, "Recurring Header"),
+                (0, -90, 12, f"Body sentence A on page {page_no}. Body sentence B on page {page_no}."),
+            ],
+        )
+    margin_pdf = tmp_path / "lazy_remap.pdf"
+    writer.write(margin_pdf)
+
+    doc = parse_pdf(margin_pdf)
+    remap = doc.previous_speech_indices
+    assert isinstance(remap, pdf_parser._LazySpeechIndexMap)
+    assert len(remap) == 2
+    assert 0 in remap
+    assert remap._resolved == {}  # Not computed during `parse_pdf`!
+
+    page0_map = remap.get(0)
+    assert page0_map == {0: 0, 1: 0, 2: 1}
+    assert 0 in remap._resolved and 1 not in remap._resolved
+
+    # 2. Cached `pypdfium2.PdfDocument` render handle reuses open handle on unchanged PDF
+    # and invalidates immediately when the file is edited on disk.
+    render_pdf = tmp_path / "cached_render.pdf"
+    w1 = pypdf.PdfWriter()
+    w1.add_blank_page(width=200, height=300)
+    w1.write(render_pdf)
+
+    orig_pdf_doc = pdf_parser.pypdfium2.PdfDocument
+    opens = 0
+
+    def tracked_pdf_doc(*args, **kwargs):
+        nonlocal opens
+        opens += 1
+        return orig_pdf_doc(*args, **kwargs)
+
+    with pdf_parser._PDFIUM_LOCK:
+        pdf_parser._close_cached_pdfium_unlocked()
+    monkeypatch.setattr(pdf_parser.pypdfium2, "PdfDocument", tracked_pdf_doc)
+
+    png1 = render_pdf_page_png(render_pdf, 0, scale=1.0)
+    png2 = render_pdf_page_png(render_pdf, 0, scale=1.5)
+    assert opens == 1  # Second render reused the cached PDFium document handle!
+    with Image.open(io.BytesIO(png1)) as im1, Image.open(io.BytesIO(png2)) as im2:
+        assert im1.size == (200, 300)
+        assert im2.size == (300, 450)
+
+    # Overwrite the PDF on disk with different page dimensions and page count.
+    w2 = pypdf.PdfWriter()
+    w2.add_blank_page(width=320, height=240)
+    w2.add_blank_page(width=320, height=240)
+    w2.write(render_pdf)
+
+    png_edited = render_pdf_page_png(render_pdf, 1, scale=1.0)
+    assert opens == 2  # File stat change invalidated the old handle and opened the edited PDF!
+    with Image.open(io.BytesIO(png_edited)) as im_ed:
+        assert im_ed.size == (320, 240)
+
+
+def test_remove_running_margins_strips_ascii_headers_with_embedded_nul_bytes_and_ascii_whitespace() -> None:
+    from desktop_reader.parsers.pdf_parser import _margin_candidates, _remove_running_margins
+
+    pages_with_regions = {
+        0: (
+            "Research\x00 Notes\nFirst page body sentence.\nReader\x00 Press | 1",
+            ("Research\x00 Notes", "Reader\x00 Press | 1"),
+        ),
+        1: (
+            "Research \x00 Notes\nSecond page body sentence.\nReader \x00 Press | 2",
+            ("Research \x00 Notes", "Reader \x00 Press | 2"),
+        ),
+        2: (
+            "R\x00e\x00s\x00e\x00a\x00r\x00c\x00h\x00 Notes\nThird page body sentence.\nReader Press\x00 | 3",
+            ("R\x00e\x00s\x00e\x00a\x00r\x00c\x00h\x00 Notes", "Reader Press\x00 | 3"),
+        ),
+    }
+    cleaned = _remove_running_margins(pages_with_regions)
+    assert cleaned == {
+        0: "First page body sentence.",
+        1: "Second page body sentence.",
+        2: "Third page body sentence.",
+    }
+
+    # Direct `_margin_candidates` check with embedded NULs and ASCII vertical-tab / form-feed / CR whitespace.
+    cands = _margin_candidates(
+        ["Research\x00\x0bNotes", "Main body paragraph.", "Reader\x0cPress\r | 9"],
+        ("Research Notes", "Reader Press | 9"),
+    )
+    assert cands == {(0, "research notes"): 0, (1, "reader press"): 2}

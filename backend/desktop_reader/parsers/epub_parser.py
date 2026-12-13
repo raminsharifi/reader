@@ -159,16 +159,41 @@ _HTML_MEDIA_TYPES = frozenset(
 
 @dataclass(slots=True)
 class _ArchiveItem:
-    """Normalized manifest or zip resource inside an EPUB container."""
+    """Normalized manifest or zip resource inside an EPUB container with lazy decompression.
+
+    Why: EPUB archives frequently bundle multi-MB embedded fonts (`.ttf`/`.otf`/`.woff`),
+    stylesheets, and unreferenced assets. Backing `_ArchiveItem.data` lazily with the open
+    `ZipFile` during `parse_epub` avoids reading or decompressing any unreferenced entry.
+    """
 
     item_id: str
     opf_href: str
     zip_path: str
     media_type: str
     properties: set[str] = field(default_factory=set)
-    data: bytes | None = None
+    _data: bytes | None = None
     is_cover_item: bool = False
     is_nav_item: bool = False
+    _zf: zipfile.ZipFile | None = field(default=None, repr=False, compare=False)
+    _zip_entry: str = field(default="", repr=False, compare=False)
+    _loaded: bool = field(default=True, repr=False, compare=False)
+
+    @property
+    def data(self) -> bytes | None:
+        if not self._loaded:
+            self._loaded = True
+            if self._zf is not None and self._zip_entry:
+                self._data = _read_zip_entry_safe(self._zf, self._zip_entry)
+        return self._data
+
+    @data.setter
+    def data(self, value: bytes | None) -> None:
+        self._data = value
+        self._loaded = True
+
+    @property
+    def has_source(self) -> bool:
+        return self._data is not None or (not self._loaded and bool(self._zip_entry))
 
 
 @dataclass(slots=True)
@@ -491,9 +516,9 @@ def _find_cover_bytes(
     """Locate cover image bytes across EPUB 2 and EPUB 3 conventions."""
     # 1. Explicit ITEM_COVER or manifest properties="cover-image"
     for item in items:
-        if (item.is_cover_item or "cover-image" in item.properties) and item.data:
+        if item.is_cover_item or "cover-image" in item.properties:
             if item.media_type.startswith("image/") or item.is_cover_item:
-                if not item.media_type.startswith("application/xhtml"):
+                if not item.media_type.startswith("application/xhtml") and item.data:
                     return item.data
 
     # 2. OPF <meta name="cover" content="..."> pointing to an item ID or href
@@ -522,7 +547,7 @@ def _find_cover_bytes(
 
     # 3. XHTML cover wrapper (properties="cover" or <guide><reference type="cover">)
     for item in items:
-        if "cover" in item.properties and item.data and not item.media_type.startswith("image/"):
+        if "cover" in item.properties and not item.media_type.startswith("image/") and item.data:
             extracted = _extract_first_image_from_xhtml(
                 item.data,
                 html_dir=posixpath.dirname(item.zip_path),
@@ -549,19 +574,23 @@ def _find_cover_bytes(
                 if extracted:
                     return extracted
 
-    # 4. Manifest image item with "cover" in ID or filename
+    # 4. Manifest image item with "cover" in ID or filename (filter name/ID BEFORE
+    # touching `item.data` so non-cover assets remain compressed in the ZIP).
     for item in items:
-        if not item.data:
-            continue
-        is_image = item.media_type.startswith("image/") or _sniff_image_media_type(
-            item.data, item.opf_href
-        ).startswith("image/")
-        if not is_image or item.media_type in _HTML_MEDIA_TYPES:
+        if item.media_type in _HTML_MEDIA_TYPES:
             continue
         id_lower = (item.item_id or "").lower()
         name_lower = posixpath.basename(item.opf_href or item.zip_path).lower()
-        if "cover" in id_lower or "cover" in name_lower:
-            return item.data
+        if "cover" not in id_lower and "cover" not in name_lower:
+            continue
+        raw_data = item.data
+        if not raw_data:
+            continue
+        is_image = item.media_type.startswith("image/") or _sniff_image_media_type(
+            raw_data, item.opf_href
+        ).startswith("image/")
+        if is_image:
+            return raw_data
 
     return None
 
@@ -936,7 +965,7 @@ def _load_via_ebooklib(
             zip_path=zip_path,
             media_type=media_type,
             properties=props,
-            data=data,
+            _data=data,
             is_cover_item=is_cover,
             is_nav_item=is_nav,
         )
@@ -969,7 +998,9 @@ def _load_via_ebooklib(
                 opf_href=rel_href,
                 zip_path=exact_name.replace("\\", "/"),
                 media_type=(guessed_mime or "").lower(),
-                data=_read_zip_entry_safe(zf, exact_name),
+                _zf=zf,
+                _zip_entry=exact_name,
+                _loaded=False,
             )
         )
 
@@ -1043,7 +1074,13 @@ def _load_via_zip_opf_fallback(
     opf_zip_path: str,
     zip_lower_map: dict[str, str],
 ) -> _RawEpubPackage:
-    """Fallback OPF + ZipFile EPUB loader when `ebooklib` fails on quirky archives."""
+    """Primary single-pass OPF + lazy-ZipFile EPUB loader.
+
+    Why: `ebooklib.epub.read_epub` re-opens the ZIP archive a second time and eagerly
+    decompresses every entry (including multi-MB embedded fonts and CSS). Parsing the
+    OPF XML directly from the open `ZipFile` with lazy `_ArchiveItem` reads touches only
+    OPF, TOC, cover, spine XHTML chapters, and chapter-referenced images.
+    """
     opf_entry = zip_lower_map.get(opf_zip_path.lower(), opf_zip_path)
     opf_bytes = _read_zip_entry_safe(zf, opf_entry)
     if not opf_bytes:
@@ -1077,7 +1114,7 @@ def _load_via_zip_opf_fallback(
                 if m is child:
                     continue
                 mname = _local_xml_name(m.tag)
-                text_val = _clean_metadata_text(m.text or "")
+                text_val = _clean_metadata_text("".join(m.itertext()))
                 if mname == "title" and text_val:
                     titles.append(text_val)
                 elif mname == "creator" and text_val:
@@ -1088,11 +1125,19 @@ def _load_via_zip_opf_fallback(
                     publishers.append(text_val)
                 elif mname == "description" and text_val:
                     descriptions.append(text_val)
+                elif mname == "cover":
+                    c_id = (m.attrib.get("content") or text_val).strip()
+                    if c_id:
+                        cover_meta_ids.append(c_id)
                 elif mname == "meta":
-                    if (m.attrib.get("name") or "").strip().lower() == "cover":
+                    meta_name = (m.attrib.get("name") or "").strip().lower()
+                    meta_prop = (m.attrib.get("property") or "").strip().lower()
+                    if meta_name == "cover":
                         c_id = (m.attrib.get("content") or text_val).strip()
                         if c_id:
                             cover_meta_ids.append(c_id)
+                    elif meta_prop == "cover-image" and text_val:
+                        cover_meta_ids.append(text_val)
         elif section_name == "manifest":
             for it in list(child):
                 if _local_xml_name(it.tag) != "item":
@@ -1115,7 +1160,6 @@ def _load_via_zip_opf_fallback(
                 if exact_entry is None:
                     stripped = _strip_leading_parent_segments(opf_href)
                     exact_entry = zip_lower_map.get(stripped.lower())
-                data = _read_zip_entry_safe(zf, exact_entry) if exact_entry else None
 
                 arch_item = _ArchiveItem(
                     item_id=item_id,
@@ -1123,9 +1167,11 @@ def _load_via_zip_opf_fallback(
                     zip_path=(exact_entry or zip_path).replace("\\", "/"),
                     media_type=media_type,
                     properties=props,
-                    data=data,
                     is_cover_item="cover-image" in props,
                     is_nav_item="nav" in props,
+                    _zf=zf if exact_entry else None,
+                    _zip_entry=exact_entry or "",
+                    _loaded=(exact_entry is None),
                 )
                 items.append(arch_item)
                 if item_id:
@@ -1161,7 +1207,9 @@ def _load_via_zip_opf_fallback(
                 opf_href=rel_href,
                 zip_path=exact_name.replace("\\", "/"),
                 media_type=(guessed_mime or "").lower(),
-                data=_read_zip_entry_safe(zf, exact_name),
+                _zf=zf,
+                _zip_entry=exact_name,
+                _loaded=False,
             )
         )
 
@@ -1171,7 +1219,12 @@ def _load_via_zip_opf_fallback(
     seen_paths: set[str] = set()
     for idref in spine_idrefs:
         arch_item = items_by_id.get(idref)
-        if arch_item is not None and arch_item.data is not None and arch_item.zip_path not in seen_paths:
+        if arch_item is None:
+            for key in _candidate_lookup_keys(idref, base_dir=opf_dir, opf_dir=opf_dir):
+                arch_item = exact_lookup.get(key) or lower_lookup.get(key.lower())
+                if arch_item is not None:
+                    break
+        if arch_item is not None and arch_item.has_source and arch_item.zip_path not in seen_paths:
             seen_paths.add(arch_item.zip_path)
             spine_items.append(arch_item)
 
@@ -1180,7 +1233,7 @@ def _load_via_zip_opf_fallback(
         for arch_item in items:
             ext = posixpath.splitext(arch_item.zip_path)[1].lower()
             if (
-                arch_item.data is not None
+                arch_item.has_source
                 and (arch_item.media_type in _HTML_MEDIA_TYPES or ext in (".xhtml", ".html", ".htm"))
                 and arch_item.zip_path not in seen_paths
             ):
@@ -1190,14 +1243,14 @@ def _load_via_zip_opf_fallback(
     if not spine_items:
         raise DocumentParseError("EPUB archive contains no readable XHTML/HTML chapters.")
 
-    nav_item = next((it for it in items if it.is_nav_item and it.data), None)
+    nav_item = next((it for it in items if it.is_nav_item and it.has_source), None)
     ncx_item = items_by_id.get(spine_toc_id) if spine_toc_id else None
-    if ncx_item is None or not ncx_item.data:
+    if ncx_item is None or not ncx_item.has_source:
         ncx_item = next(
             (
                 it
                 for it in items
-                if it.data
+                if it.has_source
                 and (
                     it.media_type == "application/x-dtbncx+xml"
                     or it.zip_path.lower().endswith(".ncx")
@@ -1386,19 +1439,9 @@ def _extract_chapter_content(
         if not _is_generic_chapter_title(raw_t, item.opf_href):
             html_title = raw_t
 
-    # Pre-strip <head>, <script>, <style>, TOC <nav>, and hidden tags before walking.
-    for bad in list(soup.find_all(list(_SKIP_TAG_NAMES))):
-        if isinstance(bad, Tag):
-            bad.decompose()
-
-    for nav in list(soup.find_all("nav")):
-        if isinstance(nav, Tag) and (item.is_nav_item or _is_aux_nav_element(nav)):
-            nav.decompose()
-
-    for tag in list(soup.find_all(True)):
-        if isinstance(tag, Tag) and tag.attrs is not None and _is_hidden_element(tag):
-            tag.decompose()
-
+    # Why: `_walk` already prunes `_SKIP_TAG_NAMES`, `_is_hidden_element`, and auxiliary
+    # `<nav>` subtrees at every visited `Tag` in O(1), avoiding three eager `soup.find_all`
+    # full-DOM list allocations and in-place `.decompose()` tree mutations per chapter.
     raw_blocks: list[tuple[BlockKind, int, str]] = []
     images: list[EmbeddedImage] = []
     inline_parts: list[str] = []
@@ -1469,7 +1512,16 @@ def _extract_chapter_content(
             _flush(active_kind, active_level)
             svg_aria = str(node.get("aria-label") or "").strip()
             for img_el in node.find_all("image"):
-                if not isinstance(img_el, Tag):
+                if not isinstance(img_el, Tag) or _is_hidden_element(img_el):
+                    continue
+                parent = img_el.parent
+                hidden_anc = False
+                while isinstance(parent, Tag) and parent is not node:
+                    if _is_hidden_element(parent):
+                        hidden_anc = True
+                        break
+                    parent = parent.parent
+                if hidden_anc:
                     continue
                 href = _get_svg_image_href(img_el)
                 alt = str(img_el.get("alt") or img_el.get("aria-label") or svg_aria or "").strip()
@@ -1729,21 +1781,22 @@ def parse_epub(
     with zf_ctx as zf:
         opf_zip_path, zip_lower_map = _locate_opf_in_zip(zf)
         try:
+            pkg = _load_via_zip_opf_fallback(zf, opf_zip_path, zip_lower_map)
+        except Exception:  # noqa: BLE001 - fall back to ebooklib only if direct OPF parse fails
             pkg = _load_via_ebooklib(resolved_path, zf, opf_zip_path, zip_lower_map)
-        except DocumentParseError:
-            pkg = _load_via_zip_opf_fallback(zf, opf_zip_path, zip_lower_map)
-        except Exception:  # noqa: BLE001 - fall back to clean zipfile + OPF XML reader
-            pkg = _load_via_zip_opf_fallback(zf, opf_zip_path, zip_lower_map)
 
-    all_candidates: list[_ChapterCandidate] = [
-        _extract_chapter_content(
-            spine_item,
-            pkg,
-            max_chars=max_chars,
-            include_image_alts=include_image_alts,
-        )
-        for spine_item in pkg.spine_items
-    ]
+        all_candidates: list[_ChapterCandidate] = [
+            _extract_chapter_content(
+                spine_item,
+                pkg,
+                max_chars=max_chars,
+                include_image_alts=include_image_alts,
+            )
+            for spine_item in pkg.spine_items
+        ]
+        # Detach the open ZipFile handle from lazy archive items before closing `zf`.
+        for arch_item in pkg.path_lookup.values():
+            arch_item._zf = None
 
     if not all_candidates:
         raise DocumentParseError(f"No readable chapters found in EPUB: {resolved_path}")
@@ -1884,6 +1937,7 @@ def ocr_epub_section_images(
                     is_ocr=True,
                 )
             )
+        section.invalidate_search_cache()
 
     if any_ocr_succeeded:
         section.ocr_applied = True

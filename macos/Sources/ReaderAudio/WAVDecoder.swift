@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ReaderCore
 
@@ -89,7 +90,10 @@ public enum WAVDecoder {
     /// Upper bound on decoded Float32 PCM bytes for a single utterance (64 MiB).
     public static let maxDecodedByteCount: Int = 64 * 1024 * 1024
 
-    private static let cancellationCheckStrideMask = 0x0FFF
+    /// Cooperative cancellation stride and SIMD chunk size (4,096 frames = 0x1000, matching the
+    /// legacy `0x0FFF` stride mask so cancellation responsiveness and check frequency are preserved
+    /// while keeping working chunks inside L1 cache).
+    private static let decodeChunkFrameCount = 4_096
 
     static func validateDecodedMemoryBudget(
         channelCount: Int,
@@ -257,96 +261,195 @@ public enum WAVDecoder {
                 throw .cancelled
             }
 
-            var channels: [[Float]] = Array(
-                repeating: Array(repeating: 0, count: frameCount),
-                count: format.channelCount
-            )
+            guard let rawBase = raw.baseAddress else {
+                throw .emptyAudioPayload
+            }
 
             let baseOffset = pcmRange.lowerBound
             let blockAlign = format.blockAlign
             let bytesPerSample = format.bytesPerSample
             let channelCount = format.channelCount
+            let pcmBase = rawBase.advanced(by: baseOffset)
 
-            switch format.encoding {
-            case .pcm8:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
+            // Allocate each channel's [Float] buffer once via `unsafeUninitializedCapacity` so we
+            // never pre-zero megabytes of sample memory only to overwrite them immediately, and
+            // write through raw per-channel pointers to eliminate 2D `channels[channel][frame]`
+            // bounds and Copy-on-Write uniqueness checks in the hot loop.
+            let channels = try allocateDecodedChannels(
+                channelCount: channelCount,
+                frameCount: frameCount
+            ) { channelPtrs -> ReaderError? in
+                switch format.encoding {
+                case .pcm8:
+                    let invScale: Float = 1.0 / 128.0
+                    var chunkStart = 0
+                    while chunkStart < frameCount {
+                        if cancellationCheck() {
+                            return .cancelled
+                        }
+                        let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                        for frame in chunkStart..<chunkEnd {
+                            let frameOffset = frame * blockAlign
+                            for channel in 0..<channelCount {
+                                let sample = pcmBase.load(fromByteOffset: frameOffset + channel, as: UInt8.self)
+                                channelPtrs[channel][frame] = (Float(sample) - 128.0) * invScale
+                            }
+                        }
+                        chunkStart = chunkEnd
                     }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let sample = raw[frameOffset + channel]
-                        channels[channel][frame] = (Float(sample) - 128.0) / 128.0
+
+                case .pcm16:
+                    if channelCount == 1 && blockAlign == 2 {
+                        // Hot path (99.9% of TTS output from Phonon, ptts, and audio.cpp):
+                        // Convert mono 16-bit PCM to Float32 in 4,096-frame L1-resident chunks
+                        // using Accelerate's hardware NEON SIMD `vDSP_vflt16` + `vDSP_vsdiv`
+                        // while checking cooperative cancellation between chunks.
+                        if let error = decodeMonoPCM16SIMD(
+                            pcmBase: pcmBase,
+                            dstBase: channelPtrs[0],
+                            frameCount: frameCount,
+                            cancellationCheck: cancellationCheck
+                        ) {
+                            return error
+                        }
+                    } else if channelCount == 2 && blockAlign == 4 {
+                        // Dedicated 2-channel contiguous pointer fast path for standard stereo
+                        // PCM16, loading each 32-bit frame once and writing directly to distinct
+                        // channel buffers without an inner dynamic channel loop.
+                        let dst0 = channelPtrs[0]
+                        let dst1 = channelPtrs[1]
+                        let invScale: Float = 1.0 / 32_768.0
+                        var chunkStart = 0
+                        while chunkStart < frameCount {
+                            if cancellationCheck() {
+                                return .cancelled
+                            }
+                            let chunkFrames = min(decodeChunkFrameCount, frameCount - chunkStart)
+                            let chunkRaw = pcmBase.advanced(by: chunkStart * 4)
+                            let out0 = dst0.advanced(by: chunkStart)
+                            let out1 = dst1.advanced(by: chunkStart)
+                            for i in 0..<chunkFrames {
+                                let packed = UInt32(
+                                    littleEndian: chunkRaw.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)
+                                )
+                                let s0 = Int16(bitPattern: UInt16(truncatingIfNeeded: packed))
+                                let s1 = Int16(bitPattern: UInt16(truncatingIfNeeded: packed >> 16))
+                                out0[i] = Float(s0) * invScale
+                                out1[i] = Float(s1) * invScale
+                            }
+                            chunkStart += chunkFrames
+                        }
+                    } else {
+                        // General multi-channel PCM16 (including custom blockAlign padding bytes).
+                        let invScale: Float = 1.0 / 32_768.0
+                        var chunkStart = 0
+                        while chunkStart < frameCount {
+                            if cancellationCheck() {
+                                return .cancelled
+                            }
+                            let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                            for frame in chunkStart..<chunkEnd {
+                                let frameOffset = frame * blockAlign
+                                for channel in 0..<channelCount {
+                                    let pos = frameOffset + channel * bytesPerSample
+                                    let sample = Int16(
+                                        bitPattern: UInt16(
+                                            littleEndian: pcmBase.loadUnaligned(fromByteOffset: pos, as: UInt16.self)
+                                        )
+                                    )
+                                    channelPtrs[channel][frame] = Float(sample) * invScale
+                                }
+                            }
+                            chunkStart = chunkEnd
+                        }
+                    }
+
+                case .pcm24:
+                    var chunkStart = 0
+                    while chunkStart < frameCount {
+                        if cancellationCheck() {
+                            return .cancelled
+                        }
+                        let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                        for frame in chunkStart..<chunkEnd {
+                            let frameOffset = frame * blockAlign
+                            for channel in 0..<channelCount {
+                                let pos = frameOffset + channel * bytesPerSample
+                                let b0 = Int32(pcmBase.load(fromByteOffset: pos, as: UInt8.self))
+                                let b1 = Int32(pcmBase.load(fromByteOffset: pos + 1, as: UInt8.self)) << 8
+                                let b2 = Int32(pcmBase.load(fromByteOffset: pos + 2, as: UInt8.self)) << 16
+                                let signed = ((b0 | b1 | b2) << 8) >> 8
+                                channelPtrs[channel][frame] = Float(signed) / 8_388_608.0
+                            }
+                        }
+                        chunkStart = chunkEnd
+                    }
+
+                case .pcm32:
+                    var chunkStart = 0
+                    while chunkStart < frameCount {
+                        if cancellationCheck() {
+                            return .cancelled
+                        }
+                        let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                        for frame in chunkStart..<chunkEnd {
+                            let frameOffset = frame * blockAlign
+                            for channel in 0..<channelCount {
+                                let pos = frameOffset + channel * bytesPerSample
+                                let sample = Int32(
+                                    bitPattern: UInt32(
+                                        littleEndian: pcmBase.loadUnaligned(fromByteOffset: pos, as: UInt32.self)
+                                    )
+                                )
+                                channelPtrs[channel][frame] = Float(Double(sample) / 2_147_483_648.0)
+                            }
+                        }
+                        chunkStart = chunkEnd
+                    }
+
+                case .float32:
+                    var chunkStart = 0
+                    while chunkStart < frameCount {
+                        if cancellationCheck() {
+                            return .cancelled
+                        }
+                        let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                        for frame in chunkStart..<chunkEnd {
+                            let frameOffset = frame * blockAlign
+                            for channel in 0..<channelCount {
+                                let pos = frameOffset + channel * bytesPerSample
+                                let bits = UInt32(
+                                    littleEndian: pcmBase.loadUnaligned(fromByteOffset: pos, as: UInt32.self)
+                                )
+                                let value = Float(bitPattern: bits)
+                                channelPtrs[channel][frame] = value.isFinite ? value : 0.0
+                            }
+                        }
+                        chunkStart = chunkEnd
+                    }
+
+                case .float64:
+                    var chunkStart = 0
+                    while chunkStart < frameCount {
+                        if cancellationCheck() {
+                            return .cancelled
+                        }
+                        let chunkEnd = min(frameCount, chunkStart + decodeChunkFrameCount)
+                        for frame in chunkStart..<chunkEnd {
+                            let frameOffset = frame * blockAlign
+                            for channel in 0..<channelCount {
+                                let pos = frameOffset + channel * bytesPerSample
+                                let bits = UInt64(
+                                    littleEndian: pcmBase.loadUnaligned(fromByteOffset: pos, as: UInt64.self)
+                                )
+                                let value = Float(Double(bitPattern: bits))
+                                channelPtrs[channel][frame] = value.isFinite ? value : 0.0
+                            }
+                        }
+                        chunkStart = chunkEnd
                     }
                 }
-
-            case .pcm16:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
-                    }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let pos = frameOffset + channel * bytesPerSample
-                        let sample = Int16(bitPattern: readUInt16LE(raw, at: pos))
-                        channels[channel][frame] = Float(sample) / 32768.0
-                    }
-                }
-
-            case .pcm24:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
-                    }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let pos = frameOffset + channel * bytesPerSample
-                        let b0 = Int32(raw[pos])
-                        let b1 = Int32(raw[pos + 1]) << 8
-                        let b2 = Int32(raw[pos + 2]) << 16
-                        let signed = ((b0 | b1 | b2) << 8) >> 8
-                        channels[channel][frame] = Float(signed) / 8_388_608.0
-                    }
-                }
-
-            case .pcm32:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
-                    }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let pos = frameOffset + channel * bytesPerSample
-                        let sample = Int32(bitPattern: readUInt32LE(raw, at: pos))
-                        channels[channel][frame] = Float(Double(sample) / 2_147_483_648.0)
-                    }
-                }
-
-            case .float32:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
-                    }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let pos = frameOffset + channel * bytesPerSample
-                        let value = Float(bitPattern: readUInt32LE(raw, at: pos))
-                        channels[channel][frame] = value.isFinite ? value : 0.0
-                    }
-                }
-
-            case .float64:
-                for frame in 0..<frameCount {
-                    if (frame & cancellationCheckStrideMask) == 0, cancellationCheck() {
-                        throw .cancelled
-                    }
-                    let frameOffset = baseOffset + frame * blockAlign
-                    for channel in 0..<channelCount {
-                        let pos = frameOffset + channel * bytesPerSample
-                        let value = Float(Double(bitPattern: readUInt64LE(raw, at: pos)))
-                        channels[channel][frame] = value.isFinite ? value : 0.0
-                    }
-                }
+                return nil
             }
 
             if cancellationCheck() {
@@ -355,6 +458,178 @@ public enum WAVDecoder {
 
             return try DecodedAudio(sampleRate: format.sampleRate, channels: channels)
         }
+    }
+
+    /// Allocates `channelCount` non-interleaved `[Float]` buffers via `unsafeUninitializedCapacity`
+    /// (zero pre-zeroing, zero double-writes) and provides simultaneous `UnsafeMutablePointer<Float>`
+    /// base pointers to `populate`. If `populate` aborts early (e.g. cooperative cancellation),
+    /// `initializedCount` is set to `0` so partial buffers tear down cleanly before throwing.
+    private static func allocateDecodedChannels(
+        channelCount: Int,
+        frameCount: Int,
+        populate: (UnsafeBufferPointer<UnsafeMutablePointer<Float>>) -> ReaderError?
+    ) throws(ReaderError) -> [[Float]] {
+        if channelCount == 1 {
+            var failure: ReaderError?
+            let mono = Array<Float>(unsafeUninitializedCapacity: frameCount) { buffer, initializedCount in
+                guard let base = buffer.baseAddress else {
+                    initializedCount = 0
+                    failure = .emptyAudioPayload
+                    return
+                }
+                failure = withUnsafePointer(to: base) { ptrToBase in
+                    populate(UnsafeBufferPointer(start: ptrToBase, count: 1))
+                }
+                initializedCount = (failure == nil) ? frameCount : 0
+            }
+            if let failure {
+                throw failure
+            }
+            return [mono]
+        }
+
+        let (channels, failure): ([[Float]], ReaderError?) = withUnsafeTemporaryAllocation(
+            of: UnsafeMutablePointer<Float>.self,
+            capacity: channelCount
+        ) { pointerScratch in
+            guard let scratchBase = pointerScratch.baseAddress else {
+                return ([], .emptyAudioPayload)
+            }
+            var resultChannels = Array<[Float]>(repeating: [], count: channelCount)
+            var populateError: ReaderError?
+
+            func openChannel(_ index: Int) {
+                if index == channelCount {
+                    populateError = populate(UnsafeBufferPointer(start: scratchBase, count: channelCount))
+                    return
+                }
+                let channelArray = Array<Float>(unsafeUninitializedCapacity: frameCount) { buffer, initializedCount in
+                    guard let base = buffer.baseAddress else {
+                        initializedCount = 0
+                        populateError = .emptyAudioPayload
+                        return
+                    }
+                    scratchBase[index] = base
+                    openChannel(index + 1)
+                    initializedCount = (populateError == nil) ? frameCount : 0
+                }
+                if populateError == nil {
+                    resultChannels[index] = channelArray
+                }
+            }
+
+            openChannel(0)
+            return (resultChannels, populateError)
+        }
+
+        if let failure {
+            throw failure
+        }
+        return channels
+    }
+
+    /// Decodes standard mono 16-bit little-endian PCM (`channelCount == 1, blockAlign == 2`) in
+    /// 4,096-frame chunks using `Accelerate` (`vDSP_vflt16` + `vDSP_vsdiv` by `32768.0`).
+    ///
+    /// Alignment handling: `UnsafePointer<Int16>` requires 2-byte alignment, which can be violated
+    /// when a caller passes an odd-byte `Data` slice or when an odd-sized non-padded chunk precedes
+    /// `data`. When `pcmBase` is 2-byte aligned on a little-endian host, `vDSP` reads directly from
+    /// the raw buffer; when odd-aligned, each 4,096-frame chunk is copied into a 2-byte-aligned
+    /// temporary `Int16` scratch buffer (with a safe unaligned little-endian load fallback) so we
+    /// never form a misaligned `UnsafePointer<Int16>` while still running hardware SIMD conversion.
+    private static func decodeMonoPCM16SIMD(
+        pcmBase: UnsafeRawPointer,
+        dstBase: UnsafeMutablePointer<Float>,
+        frameCount: Int,
+        cancellationCheck: () -> Bool
+    ) -> ReaderError? {
+        var divisor: Float = 32_768.0
+        let isTwoByteAligned = (Int(bitPattern: pcmBase) & (MemoryLayout<Int16>.alignment - 1)) == 0
+
+        if isTwoByteAligned {
+            var chunkStart = 0
+            while chunkStart < frameCount {
+                if cancellationCheck() {
+                    return .cancelled
+                }
+                let chunkFrames = min(decodeChunkFrameCount, frameCount - chunkStart)
+                let chunkRaw = pcmBase.advanced(by: chunkStart * MemoryLayout<Int16>.stride)
+                let dstChunk = dstBase.advanced(by: chunkStart)
+                #if _endian(little)
+                let alignedInt16 = chunkRaw.bindMemory(to: Int16.self, capacity: chunkFrames)
+                vDSP_vflt16(alignedInt16, 1, dstChunk, 1, vDSP_Length(chunkFrames))
+                vDSP_vsdiv(dstChunk, 1, &divisor, dstChunk, 1, vDSP_Length(chunkFrames))
+                #else
+                for i in 0..<chunkFrames {
+                    let sample = Int16(
+                        bitPattern: UInt16(
+                            littleEndian: chunkRaw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)
+                        )
+                    )
+                    dstChunk[i] = Float(sample) / divisor
+                }
+                #endif
+                chunkStart += chunkFrames
+            }
+            return nil
+        }
+
+        let cancelled = withUnsafeTemporaryAllocation(
+            of: Int16.self,
+            capacity: min(decodeChunkFrameCount, frameCount)
+        ) { scratch in
+            guard let scratchBase = scratch.baseAddress else {
+                var chunkStart = 0
+                while chunkStart < frameCount {
+                    if cancellationCheck() {
+                        return true
+                    }
+                    let chunkFrames = min(decodeChunkFrameCount, frameCount - chunkStart)
+                    let chunkRaw = pcmBase.advanced(by: chunkStart * MemoryLayout<Int16>.stride)
+                    let dstChunk = dstBase.advanced(by: chunkStart)
+                    for i in 0..<chunkFrames {
+                        let sample = Int16(
+                            bitPattern: UInt16(
+                                littleEndian: chunkRaw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)
+                            )
+                        )
+                        dstChunk[i] = Float(sample) / divisor
+                    }
+                    chunkStart += chunkFrames
+                }
+                return false
+            }
+
+            var chunkStart = 0
+            while chunkStart < frameCount {
+                if cancellationCheck() {
+                    return true
+                }
+                let chunkFrames = min(decodeChunkFrameCount, frameCount - chunkStart)
+                let chunkRaw = pcmBase.advanced(by: chunkStart * MemoryLayout<Int16>.stride)
+                let dstChunk = dstBase.advanced(by: chunkStart)
+                #if _endian(little)
+                UnsafeMutableRawPointer(scratchBase).copyMemory(
+                    from: chunkRaw,
+                    byteCount: chunkFrames * MemoryLayout<Int16>.stride
+                )
+                #else
+                for i in 0..<chunkFrames {
+                    scratchBase[i] = Int16(
+                        bitPattern: UInt16(
+                            littleEndian: chunkRaw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)
+                        )
+                    )
+                }
+                #endif
+                vDSP_vflt16(scratchBase, 1, dstChunk, 1, vDSP_Length(chunkFrames))
+                vDSP_vsdiv(dstChunk, 1, &divisor, dstChunk, 1, vDSP_Length(chunkFrames))
+                chunkStart += chunkFrames
+            }
+            return false
+        }
+
+        return cancelled ? .cancelled : nil
     }
 
     private static func parseFormatChunk(

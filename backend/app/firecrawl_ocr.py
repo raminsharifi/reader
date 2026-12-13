@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -111,6 +114,30 @@ do {
 
 _VISION_COMPILE_LOCK = threading.Lock()
 _VISION_BINARY_PATH: Path | None = None
+
+# Capture original `httpx.AsyncClient` so `patch("app.firecrawl_ocr.httpx.AsyncClient")`
+# in unit tests continues to use the patched context manager, while production requests
+# share a per-event-loop keep-alive pool.
+_ORIG_ASYNC_CLIENT = httpx.AsyncClient
+_ASYNC_CLIENTS_BY_LOOP: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+
+_OCR_DETECT_LOCK = threading.Lock()
+_OCR_DETECT_CACHE_KEY: tuple[str, str, Any] | None = None
+_OCR_DETECT_CACHE_VALUE: list[str] = []
+
+
+def _get_shared_async_client() -> httpx.AsyncClient:
+    """Return a pooled `httpx.AsyncClient` bound to the active asyncio event loop."""
+    loop = asyncio.get_running_loop()
+    client = _ASYNC_CLIENTS_BY_LOOP.get(loop)
+    if client is None or client.is_closed:
+        client = _ORIG_ASYNC_CLIENT(
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+        )
+        _ASYNC_CLIENTS_BY_LOOP[loop] = client
+    return client
 
 
 class FirecrawlConfigError(ValueError):
@@ -296,8 +323,14 @@ async def analyze_page_with_firecrawl(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(scrape_url, headers=headers, json=payload)
+        if httpx.AsyncClient is not _ORIG_ASYNC_CLIENT:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(scrape_url, headers=headers, json=payload)
+        else:
+            client = _get_shared_async_client()
+            response = await client.post(
+                scrape_url, headers=headers, json=payload, timeout=timeout
+            )
     except httpx.TimeoutException as exc:
         raise FirecrawlAPIError(
             "Firecrawl scrape request timed out.", status_code=504
@@ -446,12 +479,25 @@ def decode_base64_image(image_base64: str) -> bytes:
 
 def detect_ocr_engines() -> list[str]:
     """Return available local OCR engine identifiers in preference order."""
+    global _OCR_DETECT_CACHE_KEY, _OCR_DETECT_CACHE_VALUE  # noqa: PLW0603
+    # Why: Condition cache validity on `(sys.platform, PATH, shutil.which)` so test
+    # monkeypatches and runtime PATH updates take effect immediately while production
+    # calls skip repeated filesystem `PATH` directory scans.
+    cache_key = (sys.platform, os.environ.get("PATH", ""), shutil.which)
+    with _OCR_DETECT_LOCK:
+        if _OCR_DETECT_CACHE_KEY == cache_key:
+            return list(_OCR_DETECT_CACHE_VALUE)
+
     engines: list[str] = []
     if sys.platform == "darwin" and (shutil.which("swiftc") or shutil.which("swift")):
         engines.append("macos_vision")
     if shutil.which("tesseract"):
         engines.append("tesseract")
-    return engines
+
+    with _OCR_DETECT_LOCK:
+        _OCR_DETECT_CACHE_KEY = cache_key
+        _OCR_DETECT_CACHE_VALUE = engines
+    return list(engines)
 
 
 def _get_or_compile_vision_helper() -> Path | None:

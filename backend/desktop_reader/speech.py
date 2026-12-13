@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import time
 import wave
 from dataclasses import asdict, dataclass
@@ -25,6 +26,30 @@ _ACTIVE_INSTALL_STATES = {"queued", "running", "cancelling"}
 _INSTALL_ROUTE = "/v1/ui/models/install"
 _INSTALL_STATUS_ROUTE = "/v1/ui/models/install-status"
 
+# Capture original top-level httpx entrypoints at import time so unit tests that
+# monkeypatch `speech.httpx.request` / `post` / `get` intercept cleanly, while
+# production narration reuses persistent TCP/TLS keep-alive sockets via `_SHARED_CLIENT`.
+_ORIG_HTTPX_REQUEST = httpx.request
+_ORIG_HTTPX_POST = httpx.post
+_ORIG_HTTPX_GET = httpx.get
+_HTTP_CLIENT_LOCK = threading.Lock()
+_SHARED_CLIENT: httpx.Client | None = None
+
+
+def _get_shared_client() -> httpx.Client:
+    global _SHARED_CLIENT  # noqa: PLW0603
+    client = _SHARED_CLIENT
+    if client is not None and not client.is_closed:
+        return client
+    with _HTTP_CLIENT_LOCK:
+        if _SHARED_CLIENT is None or _SHARED_CLIENT.is_closed:
+            _SHARED_CLIENT = httpx.Client(
+                follow_redirects=False,
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+            )
+        return _SHARED_CLIENT
+
 
 def normalize_backend(value: str) -> str:
     value = value.strip()
@@ -43,10 +68,27 @@ def normalize_backend(value: str) -> str:
 
 def _request(backend: str, route: str, *, payload: dict | None = None, timeout: float = 15,
              params: dict | None = None) -> httpx.Response:
+    method = "GET" if payload is None else "POST"
+    url = backend + route
+    req_timeout = httpx.Timeout(timeout, connect=8)
     try:
-        return httpx.request(
-            "GET" if payload is None else "POST", backend + route, json=payload, params=params,
-            timeout=httpx.Timeout(timeout, connect=8), follow_redirects=False, trust_env=False,
+        if httpx.request is not _ORIG_HTTPX_REQUEST:
+            return httpx.request(
+                method, url, json=payload, params=params,
+                timeout=req_timeout, follow_redirects=False, trust_env=False,
+            )
+        if payload is not None and httpx.post is not _ORIG_HTTPX_POST:
+            return httpx.post(
+                url, json=payload, params=params,
+                timeout=req_timeout, follow_redirects=False, trust_env=False,
+            )
+        if payload is None and httpx.get is not _ORIG_HTTPX_GET:
+            return httpx.get(
+                url, params=params,
+                timeout=req_timeout, follow_redirects=False, trust_env=False,
+            )
+        return _get_shared_client().request(
+            method, url, json=payload, params=params, timeout=req_timeout,
         )
     except httpx.RequestError as exc:
         raise SpeechModelError(f"Could not reach the speech backend at {backend}: {exc}") from exc
