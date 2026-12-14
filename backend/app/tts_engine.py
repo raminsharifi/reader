@@ -232,6 +232,77 @@ def resolve_model_source(settings: Settings | None = None) -> str:
     return (cfg.phonon_model or "hf://gradium/phonon-31m-en").strip()
 
 
+def resolve_ptts_runtime_device(
+    ptts_mod: Any,
+    explicit_device: str | None = None,
+    settings: Settings | None = None,
+) -> str | None:
+    """Select the fastest hardware accelerator supported by `ptts` (`cuda` -> `metal` -> `cpu`).
+
+    When `ptts_mod` is a test stub without `available_devices()`, returns `explicit_device`
+    unchanged so existing unit-test mocks receive identical constructor arguments.
+    """
+    raw_explicit = (explicit_device or "").strip().lower()
+    avail_fn = getattr(ptts_mod, "available_devices", None)
+    avail = [str(d).strip().lower() for d in (avail_fn() if callable(avail_fn) else ())]
+    if not avail:
+        return explicit_device
+
+    cfg = settings or get_settings()
+    requested = raw_explicit or (getattr(cfg, "reader_tts_device", "auto") or "auto").strip().lower()
+    has_cuda = any(d.startswith("cuda") for d in avail)
+    has_metal = any(d.startswith("metal") for d in avail)
+
+    if requested == "cpu":
+        return "cpu"
+    if requested == "cuda":
+        return "cuda" if has_cuda else explicit_device or "cuda"
+    if requested in {"metal", "mps"}:
+        return "metal" if has_metal else (explicit_device or "metal")
+
+    # Auto mode: prefer NVIDIA CUDA, then Apple Silicon Metal GPU, then CPU.
+    if has_cuda:
+        return "cuda"
+    if has_metal:
+        return "metal"
+    return "cpu"
+
+
+def _instantiate_ptts_for_hardware(
+    ptts_mod: Any,
+    *,
+    model: str,
+    lang: str,
+    quant: str,
+    explicit_device: str | None,
+) -> Any:
+    """Instantiate `ptts.TTS` on the optimal hardware device.
+
+    On Apple Silicon Metal (`device="metal"`), `ptts` runs unquantized `f32` safetensors directly
+    on the Metal GPU (`Metal (Apple M...)`) and raises `NotImplementedError` if a CPU/CUDA-only
+    quantization like `q8`/`q8_0` is passed. We therefore pass `quant=None` on Metal and fall back
+    to quantized CPU weights only if `auto` mode lacks cached safetensors while offline.
+    """
+    cfg = get_settings()
+    target_device = resolve_ptts_runtime_device(ptts_mod, explicit_device, cfg)
+    strict_metal = (
+        (explicit_device or "").strip().lower() in {"metal", "mps"}
+        or (getattr(cfg, "reader_tts_device", "auto") or "auto").strip().lower() in {"metal", "mps"}
+    )
+
+    if target_device == "metal":
+        metal_quant = None if (not quant or quant.strip().lower().startswith("q")) else quant
+        try:
+            return ptts_mod.TTS(model, lang=lang, quant=metal_quant, device="metal")
+        except (NotImplementedError, FileNotFoundError, OSError, RuntimeError):
+            if strict_metal:
+                raise
+            return ptts_mod.TTS(model, lang=lang, quant=quant, device="cpu")
+
+    device_args = {"device": target_device} if target_device else {}
+    return ptts_mod.TTS(model, lang=lang, quant=quant, **device_args)
+
+
 class PhononTTSEngine:
     """Thread-safe lazy singleton manager for Gradium Phonon TTS instances."""
 
@@ -263,6 +334,20 @@ class PhononTTSEngine:
         """Return True once at least one Phonon model instance has been initialized."""
         with self._init_lock:
             return len(self._instances) > 0
+
+    def active_device_description(self) -> str:
+        """Return the hardware device of the loaded `ptts` instance (e.g. `Metal (Apple M3 Pro)`)."""
+        with self._init_lock:
+            for inst in self._instances.values():
+                dev = str(getattr(inst, "device", "") or "").strip()
+                if dev:
+                    return dev
+        try:
+            ptts_mod = _import_ptts()
+            resolved = resolve_ptts_runtime_device(ptts_mod, self._device)
+            return resolved or "cpu"
+        except Exception:  # noqa: BLE001
+            return "cpu"
 
     @staticmethod
     def is_local_weights_ready() -> bool:
@@ -317,8 +402,13 @@ class PhononTTSEngine:
 
             ptts_mod = _import_ptts()
             try:
-                device_args = {"device": self._device} if self._device else {}
-                instance = ptts_mod.TTS(model, lang=lang, quant=quant, **device_args)
+                instance = _instantiate_ptts_for_hardware(
+                    ptts_mod,
+                    model=model,
+                    lang=lang,
+                    quant=quant,
+                    explicit_device=self._device,
+                )
             except Exception as exc:  # noqa: BLE001
                 with self._init_lock:
                     if self._load_locks.get(key) is load_lock:
@@ -402,7 +492,13 @@ class PhononTTSEngine:
                 # Another request may have completed while we waited.
                 cached = self._cached_pcm(key)
                 if cached is None:
-                    cached = _read_stream(tts.stream(cleaned, voice=resolved_voice), sample_rate)
+                    try:
+                        stream = tts.stream(cleaned, voice=resolved_voice)
+                    except LookupError:
+                        registered = tuple(getattr(tts, "voices", ()) or ())
+                        fallback_voice = "Easton" if "Easton" in registered else "default"
+                        stream = tts.stream(cleaned, voice=fallback_voice)
+                    cached = _read_stream(stream, sample_rate)
                     rate, samples = cached
                     if samples.size and samples.nbytes <= self._pcm_limit and len(cleaned) <= 4096:
                         with self._init_lock:

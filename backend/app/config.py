@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     phonon_sample_rate: int = 24000
 
     reader_tts_model: str = "gradium/phonon-31m-en"
-    reader_tts_device: Literal["auto", "cpu", "cuda"] = "auto"
+    reader_tts_device: Literal["auto", "cpu", "cuda", "metal", "mps"] = "auto"
 
     host: str = "127.0.0.1"
     port: int = 8765

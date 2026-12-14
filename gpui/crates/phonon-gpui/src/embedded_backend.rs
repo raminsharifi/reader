@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::DateTime;
 use phonon_cuda_ssh::{
     ComputeTarget, CudaBootstrapStage, CudaSshManager, CudaStatus, DEFAULT_AUDIO_CPP_PACKAGE,
-    SpeechRouter,
+    HardwareScoringTarget, SpeechRouter, assess_catalog_model,
 };
 use phonon_engine::{
     AudioPlayer, BlockKind as EngineBlockKind, DocumentFormat as EngineDocFormat,
@@ -25,6 +25,7 @@ use crate::backend::{
     DocumentFormat, DocumentSection, EngineReadiness, LibraryEntry, LoadedDocument,
     ModelCatalogEntry, ModelSettings, PlaybackSnapshot, PlaybackStatus, ReaderBackendHandle,
     SearchHit, SectionBlock, SpeechChunk, TocItem, VoiceOption, WavExportProgress,
+    sort_model_catalog_downloaded_first,
 };
 use crate::image_util::{synthesize_pdf_page_png, synthesize_seeded_cover_png};
 use crate::theme::{ReaderTheme, clamp_font_size};
@@ -50,6 +51,7 @@ struct EmbeddedState {
     utterance_generation: u64,
     utterance_audio_started: bool,
     model_settings: ModelSettings,
+    local_speech_model: Option<Value>,
     catalog: Vec<ModelCatalogEntry>,
     compute_mode: ComputeMode,
     connect_generation: u64,
@@ -137,7 +139,16 @@ impl EmbeddedPhononBackend {
         };
 
         let mut backend_url = prefs.speech_backend.clone().unwrap_or_default();
-        let model_id = prefs
+        let saved_local_model = prefs.speech_model.as_ref().and_then(|v| {
+            let obj = v.as_object()?;
+            let has_path = obj
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.trim().is_empty());
+            let is_managed = obj.get("managed").and_then(Value::as_bool) == Some(true);
+            (has_path && !is_managed).then(|| v.clone())
+        });
+        let mut model_id = prefs
             .speech_model
             .as_ref()
             .and_then(|v| v.get("repo"))
@@ -146,7 +157,6 @@ impl EmbeddedPhononBackend {
             .unwrap_or(DEFAULT_SPEECH_MODEL_ID)
             .to_string();
 
-        let catalog = default_model_catalog(&model_id);
         let local_summary = router.local_hardware().engine_label();
 
         let saved_cuda_mode = prefs
@@ -178,7 +188,7 @@ impl EmbeddedPhononBackend {
             None
         };
 
-        let compute_mode = if let Some(raw_direct_url) = candidate_direct_url
+        let (compute_mode, local_speech_model) = if let Some(raw_direct_url) = candidate_direct_url
             && let Ok(restored_url) = router.restore_direct_url_target(raw_direct_url)
         {
             backend_url = restored_url.clone();
@@ -190,15 +200,28 @@ impl EmbeddedPhononBackend {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Remote CUDA Speech Server")
                 .to_string();
-            ComputeMode::ConnectedRemoteUrl {
-                url: restored_url,
-                gpu_name,
-            }
+            (
+                ComputeMode::ConnectedRemoteUrl {
+                    url: restored_url,
+                    gpu_name,
+                },
+                None,
+            )
         } else {
-            ComputeMode::LocalHardware {
-                summary: local_summary,
+            // Starting on local Mac/Linux hardware (an ephemeral SSH tunnel is not connected at launch):
+            // drop any remote-only `audio.cpp` model descriptor so local Metal/MPS synthesis runs cleanly.
+            backend_url.clear();
+            if saved_local_model.is_none() {
+                model_id = DEFAULT_SPEECH_MODEL_ID.to_string();
             }
+            (
+                ComputeMode::LocalHardware {
+                    summary: local_summary,
+                },
+                saved_local_model,
+            )
         };
+        let catalog = default_model_catalog(&model_id);
 
         Self {
             service,
@@ -225,6 +248,7 @@ impl EmbeddedPhononBackend {
                     backend_url,
                     model_id,
                 },
+                local_speech_model,
                 catalog,
                 compute_mode,
                 connect_generation: 0,
@@ -828,7 +852,7 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
         let _ = self.save_reading_progress(document_id, section_index, chunk_index);
         self.player.stop();
 
-        let (snapshot, generation, voice_name, speed) = {
+        let (snapshot, generation, voice_name, cache_voice_key, local_model, speed) = {
             let mut guard = self
                 .state
                 .lock()
@@ -839,17 +863,20 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             guard.playback.section_index = section_index;
             guard.playback.chunk_index = chunk_index;
             let voice = Self::active_voice_display_name(&guard);
+            let cache_key = format!("{}@{voice}", guard.model_settings.model_id);
             let spd = guard.playback.speed;
             (
                 guard.playback.clone(),
                 guard.utterance_generation,
                 voice,
+                cache_key,
+                guard.local_speech_model.clone(),
                 spd,
             )
         };
 
         // Fast path: play immediately on 20-entry decoded PCM LRU cache hit!
-        if let Some(cached) = self.player.get_cached(text, &voice_name, f64::from(speed)) {
+        if let Some(cached) = self.player.get_cached(text, &cache_voice_key, f64::from(speed)) {
             self.player
                 .play_pcm16(cached.samples.clone(), cached.sample_rate)?;
             if let Ok(mut guard) = self.state.lock()
@@ -867,7 +894,13 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
         let text_owned = text.to_string();
 
         thread::spawn(move || {
-            let wav_res = router.synthesize(&text_owned, &voice_name, "en", 1.0);
+            let wav_res = router.synthesize_with_local_model(
+                &text_owned,
+                &voice_name,
+                "en",
+                1.0,
+                local_model.as_ref(),
+            );
             let (samples_24k, rate) = match wav_res {
                 Ok(wav_bytes) => match decode_wav_to_pcm16_24k(&wav_bytes) {
                     Ok(pcm) => (pcm, SAMPLE_RATE),
@@ -877,7 +910,13 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             };
 
             let stretched = adjust_speed_wsola(&samples_24k, rate, f64::from(speed));
-            let cached = player.put_cached(&text_owned, &voice_name, f64::from(speed), stretched, rate);
+            let cached = player.put_cached(
+                &text_owned,
+                &cache_voice_key,
+                f64::from(speed),
+                stretched,
+                rate,
+            );
 
             if let Ok(mut guard) = state_arc.lock()
                 && guard.utterance_generation == generation
@@ -1029,11 +1068,27 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             guard.connect_generation = guard.connect_generation.wrapping_add(1);
         }
 
+        let mut prepared_local_model: Option<Value> = None;
         if settings.backend_url.is_empty() {
             let _ = self.router.use_local_hardware();
+            if settings.model_id != DEFAULT_SPEECH_MODEL_ID {
+                prepared_local_model = self
+                    .router
+                    .local_hardware()
+                    .prepare_local_model(&settings.model_id)
+                    .map_err(|e| anyhow!("{e}"))?;
+                if let Some(ref m) = prepared_local_model
+                    && let Some(repo) = m.get("repo").and_then(Value::as_str)
+                {
+                    settings.model_id = repo.to_string();
+                }
+            }
             let mut patch = serde_json::Map::new();
             patch.insert("speech_backend".into(), Value::String(String::new()));
-            patch.insert("speech_model".into(), json!({}));
+            patch.insert(
+                "speech_model".into(),
+                prepared_local_model.clone().unwrap_or_else(|| json!({})),
+            );
             patch.insert("cuda_mode".into(), Value::String("local".into()));
             patch.insert("cuda_prompt_dismissed".into(), Value::Bool(true));
             let _ = self.service.update_preferences(&patch);
@@ -1078,7 +1133,14 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                 item.installed = true;
             }
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         guard.model_settings = settings.clone();
+        guard.local_speech_model = prepared_local_model;
+        if settings.backend_url.is_empty() {
+            guard.compute_mode = ComputeMode::LocalHardware {
+                summary: self.router.local_hardware().engine_label(),
+            };
+        }
         Ok(settings)
     }
 
@@ -1093,6 +1155,7 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
         for item in &mut guard.catalog {
             item.active = item.id == defaults.model_id;
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         guard.model_settings = defaults.clone();
         Ok(defaults)
     }
@@ -1134,12 +1197,16 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                     id: e.id,
                     name: e.name,
                     family: "audio.cpp v0.9.8".to_string(),
-                    size_mb: 85,
+                    size_mb: e.size_mb.max(1),
                     installed: e.installed,
                     download_progress: e.installed.then_some(1.0),
+                    run_score: e.run_score,
+                    run_fit: e.run_fit,
+                    release_date: e.release_date,
                 })
                 .collect();
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         Ok(guard.catalog.clone())
     }
 
@@ -1149,9 +1216,16 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             bail!("Model ID must not be empty.");
         }
 
+        let mut prepared_local: Option<Value> = None;
         if !matches!(self.router.active_target(), ComputeTarget::LocalHardware) {
             self.router
                 .configure_speech(None, trimmed, None)
+                .map_err(|e| anyhow!("{e}"))?;
+        } else if trimmed != DEFAULT_SPEECH_MODEL_ID && trimmed.contains('/') {
+            prepared_local = self
+                .router
+                .local_hardware()
+                .prepare_local_model(trimmed)
                 .map_err(|e| anyhow!("{e}"))?;
         }
 
@@ -1159,6 +1233,9 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             .state
             .lock()
             .map_err(|_| anyhow!("embedded state mutex poisoned"))?;
+        if matches!(self.router.active_target(), ComputeTarget::LocalHardware) {
+            guard.local_speech_model = prepared_local;
+        }
         let mut selected = None;
         for entry in &mut guard.catalog {
             if entry.id == trimmed {
@@ -1173,18 +1250,29 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
 
         guard.model_settings.model_id = trimmed.to_string();
         if let Some(found) = selected {
+            sort_model_catalog_downloaded_first(&mut guard.catalog);
             Ok(found)
         } else {
+            let a = assess_catalog_model(
+                trimmed,
+                trimmed,
+                None,
+                &HardwareScoringTarget::detect_local(),
+            );
             let custom = ModelCatalogEntry {
                 id: trimmed.to_string(),
                 name: trimmed.to_string(),
                 family: "Phonon TTS".to_string(),
-                size_mb: 85,
+                size_mb: a.size_mb,
                 installed: true,
                 active: true,
                 download_progress: Some(1.0),
+                run_score: a.run_score,
+                run_fit: a.run_fit,
+                release_date: a.release_date,
             };
             guard.catalog.push(custom.clone());
+            sort_model_catalog_downloaded_first(&mut guard.catalog);
             Ok(custom)
         }
     }
@@ -1226,6 +1314,10 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                 .detach_to_local_hardware()
                 .map_err(|e| anyhow!("{e}"))?;
             guard.model_settings.backend_url.clear();
+            guard.local_speech_model = None;
+            if !guard.model_settings.model_id.contains('/') {
+                guard.model_settings.model_id = DEFAULT_SPEECH_MODEL_ID.to_string();
+            }
             guard.compute_mode = local_mode.clone();
             let _ = self.service.update_preferences(&patch);
             (was_remote || old_mgr.is_some(), old_mgr)
@@ -1431,6 +1523,11 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                                     let _ = service.update_preferences(&patch);
 
                                     guard.model_settings.backend_url.clear();
+                                    guard.local_speech_model = None;
+                                    if !guard.model_settings.model_id.contains('/') {
+                                        guard.model_settings.model_id =
+                                            DEFAULT_SPEECH_MODEL_ID.to_string();
+                                    }
                                     guard.compute_mode = ComputeMode::LocalHardware {
                                         summary: router.local_hardware().engine_label(),
                                     };
@@ -1488,6 +1585,10 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                         let _ = service.update_preferences(&patch);
 
                         guard.model_settings.backend_url.clear();
+                        guard.local_speech_model = None;
+                        if !guard.model_settings.model_id.contains('/') {
+                            guard.model_settings.model_id = DEFAULT_SPEECH_MODEL_ID.to_string();
+                        }
                         guard.compute_mode = ComputeMode::LocalHardware {
                             summary: router.local_hardware().engine_label(),
                         };
@@ -1584,7 +1685,7 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             error: None,
         };
 
-        let (voice_name, speed) = {
+        let (voice_name, local_model, speed) = {
             let mut guard = self
                 .state
                 .lock()
@@ -1592,6 +1693,7 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             guard.wav_export = Some(initial.clone());
             (
                 Self::active_voice_display_name(&guard),
+                guard.local_speech_model.clone(),
                 f64::from(guard.playback.speed),
             )
         };
@@ -1608,7 +1710,13 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                 &out_path,
                 |sentence| {
                     let raw_wav = router
-                        .synthesize(sentence, &voice_name, "en", 1.0)
+                        .synthesize_with_local_model(
+                            sentence,
+                            &voice_name,
+                            "en",
+                            1.0,
+                            local_model.as_ref(),
+                        )
                         .map_err(|e| EngineError::InvalidOperation(e.to_string()))?;
                     if (speed - 1.0).abs() <= 1e-3 {
                         return Ok(raw_wav);
@@ -1757,36 +1865,81 @@ fn default_voices() -> Vec<VoiceOption> {
     ]
 }
 
+fn is_hf_repo_cached_locally(repo_id: &str) -> bool {
+    let hub_dir = std::env::var_os("HF_HUB_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HF_HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join("hub"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache/huggingface/hub"))
+        });
+    let Some(hub) = hub_dir else {
+        return false;
+    };
+    let folder = format!("models--{}", repo_id.replace('/', "--"));
+    let snapshots = hub.join(folder).join("snapshots");
+    fs::read_dir(snapshots)
+        .ok()
+        .is_some_and(|mut it| it.any(|e| e.ok().is_some_and(|d| d.path().is_dir())))
+}
+
 fn default_model_catalog(active_id: &str) -> Vec<ModelCatalogEntry> {
-    vec![
+    let hw = HardwareScoringTarget::detect_local();
+    let make_entry = |id: &str, name: &str, family: &str, installed: bool| {
+        let a = assess_catalog_model(id, name, None, &hw);
         ModelCatalogEntry {
-            id: DEFAULT_SPEECH_MODEL_ID.to_string(),
-            name: "Phonon 31M English (q8)".to_string(),
-            family: "Gradium Phonon".to_string(),
-            size_mb: 65,
-            installed: true,
-            active: active_id == DEFAULT_SPEECH_MODEL_ID,
-            download_progress: Some(1.0),
-        },
-        ModelCatalogEntry {
-            id: DEFAULT_AUDIO_CPP_PACKAGE.to_string(),
-            name: "Phonon 31m English Q8_0 GGUF".to_string(),
-            family: "audio.cpp v0.9.8".to_string(),
-            size_mb: 65,
-            installed: true,
-            active: active_id == DEFAULT_AUDIO_CPP_PACKAGE,
-            download_progress: Some(1.0),
-        },
-        ModelCatalogEntry {
-            id: "kokoro_82m_q8_0".to_string(),
-            name: "Kokoro 82M Q8_0 GGUF".to_string(),
-            family: "audio.cpp v0.9.8".to_string(),
-            size_mb: 168,
-            installed: false,
-            active: active_id == "kokoro_82m_q8_0",
-            download_progress: None,
-        },
-    ]
+            id: id.to_string(),
+            name: name.to_string(),
+            family: family.to_string(),
+            size_mb: a.size_mb,
+            installed,
+            active: active_id == id,
+            download_progress: installed.then_some(1.0),
+            run_score: a.run_score,
+            run_fit: a.run_fit,
+            release_date: a.release_date,
+        }
+    };
+    let mut items = vec![
+        make_entry(
+            DEFAULT_SPEECH_MODEL_ID,
+            "Phonon 31M English",
+            "Gradium Phonon",
+            true,
+        ),
+        make_entry(
+            DEFAULT_AUDIO_CPP_PACKAGE,
+            "Phonon 31m English Q8_0 GGUF",
+            "audio.cpp v0.9.8",
+            true,
+        ),
+        make_entry(
+            "facebook/mms-tts-eng",
+            "Meta MMS-TTS English",
+            "Hugging Face VITS",
+            is_hf_repo_cached_locally("facebook/mms-tts-eng") || active_id == "facebook/mms-tts-eng",
+        ),
+        make_entry(
+            "kokoro_82m_q8_0",
+            "Kokoro 82M Q8_0 GGUF",
+            "audio.cpp v0.9.8",
+            active_id == "kokoro_82m_q8_0",
+        ),
+        make_entry(
+            "qwen3_tts_0_6b_customvoice_q8_0",
+            "Qwen3 TTS 12Hz 0.6B CustomVoice Q8_0",
+            "audio.cpp v0.9.8",
+            active_id == "qwen3_tts_0_6b_customvoice_q8_0",
+        ),
+    ];
+    sort_model_catalog_downloaded_first(&mut items);
+    items
 }
 
 fn write_demo_epub_archive(target: &Path) -> Result<()> {

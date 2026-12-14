@@ -177,6 +177,19 @@ public struct SpeechSettingsSheet: View {
                                 selectCatalogEntry(entry)
                             }
                         )
+                    } else if settings.backendURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        LocalMacModelsQuickSectionView(
+                            appModel: appModel,
+                            style: style,
+                            onSelectRepo: { repo in
+                                if repo == "gradium/phonon-31m-en" && settings.activeTarget.model == nil {
+                                    resetToLocalDefault()
+                                } else {
+                                    appModel.setSpeechModelRepoDraft(repo)
+                                    performConfigurationAttempt(.configure(backend: "", repo: repo))
+                                }
+                            }
+                        )
                     }
 
                     if settings.isConfiguring {

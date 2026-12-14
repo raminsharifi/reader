@@ -250,3 +250,130 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
     }
     assert!(dead, "Local audiocpp_server sidecar PID {sidecar_pid} must be terminated on Drop");
 }
+
+#[cfg(unix)]
+#[test]
+fn managed_local_python_neural_sidecar_streams_raw_24khz_wav_and_cleans_up_on_drop() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let tmp = tempfile::Builder::new()
+        .prefix("phonon-neural-sidecar-test-")
+        .tempdir()
+        .expect("tempdir");
+
+    let backend_dir = tmp.path().join("backend");
+    let venv_bin = backend_dir.join(".venv/bin");
+    let dr_dir = backend_dir.join("desktop_reader");
+    let model_dir = tmp.path().join("cached-model");
+    fs::create_dir_all(&venv_bin).expect("create venv bin");
+    fs::create_dir_all(&dr_dir).expect("create desktop_reader");
+    fs::create_dir_all(&model_dir).expect("create model dir");
+    fs::write(model_dir.join("model.safetensors"), b"SAFETENSORS").expect("write weights");
+    fs::write(
+        backend_dir.join(".env"),
+        format!("PHONON_MODEL_DIR={}\n", model_dir.display()),
+    )
+    .expect("write .env");
+    fs::write(dr_dir.join("local_neural_sidecar.py"), "# stub\n").expect("write sidecar marker");
+
+    let pid_file = tmp.path().join("neural_sidecar.pid");
+    let fake_python = venv_bin.join("python");
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import json, math, os, struct, sys
+
+with open({pid_file:?}, "w") as f:
+    f.write(str(os.getpid()))
+
+out = sys.stdout.buffer
+
+def make_wav():
+    sr = 24000
+    samples = [int(7000 * math.sin(2.0 * math.pi * 220.0 * i / sr)) for i in range(4800)]
+    pcm = struct.pack(f"<{{len(samples)}}h", *samples)
+    hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, 1, 1, sr, sr * 2, 2, 16, b"data", len(pcm))
+    return hdr + pcm
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    rid = req.get("id")
+    op = req.get("op")
+    if op == "ping":
+        out.write((json.dumps({{"id": rid, "ok": True, "device": "metal", "engine_label": "Phonon Neural TTS (Apple Silicon Metal)"}}) + "\n").encode())
+    elif op == "prepare_model":
+        repo = req.get("repo", "gradium/phonon-31m-en")
+        out.write((json.dumps({{"id": rid, "ok": True, "model": {{"repo": repo, "engine": "phonon", "path": {model_dir:?}, "device": "metal", "revision": "main", "languages": ["en"], "voices": ["default", "Easton"]}}}}) + "\n").encode())
+    elif op == "synthesize":
+        w = make_wav()
+        out.write((json.dumps({{"id": rid, "ok": True, "device": "Metal (Apple M3 Pro)", "wav_len": len(w)}}) + "\n").encode())
+        out.write(w)
+    out.flush()
+"#,
+        pid_file = pid_file.display().to_string(),
+        model_dir = model_dir.display().to_string(),
+    );
+    fs::write(&fake_python, script).expect("write fake python");
+    fs::set_permissions(&fake_python, fs::Permissions::from_mode(0o755)).expect("chmod fake python");
+
+    let sidecar_pid = {
+        let engine = LocalHardwareEngine::new().with_python_backend_dir(&backend_dir);
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            assert_eq!(engine.device_id(), "metal");
+            assert_eq!(
+                engine.engine_label(),
+                "Phonon Neural TTS (Apple Silicon Metal)"
+            );
+        }
+
+        let prepared = engine
+            .prepare_local_model("gradium/phonon-31m-en")
+            .expect("prepare local model")
+            .expect("some model");
+        assert_eq!(prepared["device"], "metal");
+
+        let wav = engine
+            .synthesize_with_model(
+                "Synthesizing directly on Apple Silicon Metal GPU.",
+                "Easton",
+                "en",
+                1.0,
+                Some(&prepared),
+            )
+            .expect("neural sidecar synthesis");
+        assert_canonical_24khz_pcm16_mono_wav(&wav);
+
+        fs::read_to_string(&pid_file)
+            .expect("read neural sidecar pid")
+            .trim()
+            .parse::<u32>()
+            .expect("parse pid")
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut dead = false;
+    while Instant::now() < deadline {
+        let alive = Command::new("kill")
+            .arg("-0")
+            .arg(sidecar_pid.to_string())
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !alive {
+            dead = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        dead,
+        "Local Python neural sidecar PID {sidecar_pid} must terminate cleanly on Drop"
+    );
+}

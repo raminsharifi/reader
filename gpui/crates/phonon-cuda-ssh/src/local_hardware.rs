@@ -16,11 +16,10 @@
 
 use std::env;
 use std::fs;
-#[cfg(target_os = "linux")]
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
@@ -29,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -262,10 +261,155 @@ impl Drop for ManagedLocalAudioCpp {
     }
 }
 
-/// Thread-safe local Mac/Linux hardware speech engine with managed `audio.cpp` sidecar support.
+/// Persistent zero-port stdin/stdout Python neural TTS sidecar (`ptts` Apple Silicon Metal &
+/// Hugging Face Transformers PyTorch `MPS`/`CPU`) keeping weights warm in unified memory.
+struct ManagedLocalNeuralSidecar {
+    backend_dir: PathBuf,
+    stdin: Option<ChildStdin>,
+    stdout: Option<BufReader<ChildStdout>>,
+    child: Option<Child>,
+    next_id: u64,
+}
+
+impl ManagedLocalNeuralSidecar {
+    fn spawn(runtime: &DiscoveredPythonNeuralRuntime) -> Result<Self, LocalSpeechError> {
+        let mut cmd = Command::new(&runtime.python_exe);
+        cmd.current_dir(&runtime.backend_dir)
+            .arg("-m")
+            .arg("desktop_reader.local_neural_sidecar")
+            .env("PYTHONUNBUFFERED", "1")
+            .env("TOKENIZERS_PARALLELISM", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let mut child = cmd.spawn().map_err(|e| {
+            LocalSpeechError::SidecarFailed(format!(
+                "Failed to spawn local neural sidecar {}: {e}",
+                runtime.python_exe.display()
+            ))
+        })?;
+
+        let stdin = child.stdin.take().ok_or_else(|| {
+            LocalSpeechError::SidecarFailed("Missing stdin pipe on local neural sidecar".into())
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            LocalSpeechError::SidecarFailed("Missing stdout pipe on local neural sidecar".into())
+        })?;
+
+        let mut sidecar = Self {
+            backend_dir: runtime.backend_dir.clone(),
+            stdin: Some(stdin),
+            stdout: Some(BufReader::new(stdout)),
+            child: Some(child),
+            next_id: 1,
+        };
+
+        // Verify readiness with a fast ping round-trip before returning.
+        let _ = sidecar.request(json!({ "op": "ping" }))?;
+        Ok(sidecar)
+    }
+
+    fn is_running(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    fn request(&mut self, mut payload: Value) -> Result<(Value, Option<Vec<u8>>), LocalSpeechError> {
+        let req_id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        payload["id"] = json!(req_id);
+
+        let mut encoded = serde_json::to_vec(&payload)
+            .map_err(|e| LocalSpeechError::SidecarFailed(e.to_string()))?;
+        encoded.push(b'\n');
+
+        {
+            let stdin = self.stdin.as_mut().ok_or_else(|| {
+                LocalSpeechError::SidecarFailed("Local neural sidecar stdin closed".into())
+            })?;
+            stdin.write_all(&encoded)?;
+            stdin.flush()?;
+        }
+
+        let mut line = String::new();
+        let raw_wav = {
+            let stdout = self.stdout.as_mut().ok_or_else(|| {
+                LocalSpeechError::SidecarFailed("Local neural sidecar stdout closed".into())
+            })?;
+            let read_n = stdout.read_line(&mut line)?;
+            if read_n == 0 {
+                return Err(LocalSpeechError::SidecarFailed(
+                    "Local neural sidecar exited unexpectedly on EOF".into(),
+                ));
+            }
+            let parsed_preview: Value = serde_json::from_str(line.trim()).map_err(|e| {
+                LocalSpeechError::SidecarFailed(format!(
+                    "Malformed JSON from local neural sidecar: {e}"
+                ))
+            })?;
+            let wav_bytes = if let Some(wav_len) =
+                parsed_preview.get("wav_len").and_then(Value::as_u64)
+            {
+                if wav_len > 128 * 1024 * 1024 {
+                    return Err(LocalSpeechError::SidecarFailed(format!(
+                        "Oversized WAV frame ({wav_len} bytes) from local neural sidecar"
+                    )));
+                }
+                let mut buf = vec![0u8; wav_len as usize];
+                stdout.read_exact(&mut buf)?;
+                Some(buf)
+            } else {
+                None
+            };
+            (parsed_preview, wav_bytes)
+        };
+
+        let (reply, wav_opt) = raw_wav;
+        if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+            let msg = reply
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Local neural model synthesis failed")
+                .to_string();
+            return Err(LocalSpeechError::SidecarFailed(msg));
+        }
+        Ok((reply, wav_opt))
+    }
+
+    fn stop(&mut self) {
+        // Closing stdin signals immediate clean EOF to `for raw_line in sys.stdin:`.
+        drop(self.stdin.take());
+        drop(self.stdout.take());
+        if let Some(mut c) = self.child.take() {
+            let deadline = Instant::now() + Duration::from_millis(180);
+            while Instant::now() < deadline {
+                if matches!(c.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Drop for ManagedLocalNeuralSidecar {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Thread-safe local Mac/Linux hardware speech engine with managed `audio.cpp` & Apple Silicon
+/// Metal (`ptts` / PyTorch `MPS`) neural sidecar support.
 pub struct LocalHardwareEngine {
     config: LocalHardwareConfig,
+    python_backend_override: Option<PathBuf>,
     sidecar: Mutex<Option<ManagedLocalAudioCpp>>,
+    neural_sidecar: Mutex<Option<ManagedLocalNeuralSidecar>>,
     http_client: Client,
 }
 
@@ -301,9 +445,17 @@ impl LocalHardwareEngine {
 
         Self {
             config,
+            python_backend_override: None,
             sidecar: Mutex::new(None),
+            neural_sidecar: Mutex::new(None),
             http_client,
         }
+    }
+
+    /// Explicitly pin the Python neural backend directory (for hermetic multi-threaded tests).
+    pub fn with_python_backend_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.python_backend_override = Some(dir.into());
+        self
     }
 
     /// Human-readable label describing the active local hardware backend for UI status indicators.
@@ -319,6 +471,16 @@ impl LocalHardwareEngine {
                 "metal" => "Local audio.cpp (Apple Silicon Metal)".to_string(),
                 "cuda" => "Local audio.cpp (Local NVIDIA CUDA)".to_string(),
                 _ => "Local audio.cpp (Local CPU)".to_string(),
+            };
+        }
+        if let Some(rt) =
+            discover_local_python_neural_runtime(&self.config, self.python_backend_override.as_deref())
+            && has_cached_local_neural_weights(&rt.backend_dir)
+        {
+            return match preferred_local_compute_backend() {
+                "metal" => "Phonon Neural TTS (Apple Silicon Metal)".to_string(),
+                "cuda" => "Phonon Neural TTS (Local NVIDIA CUDA)".to_string(),
+                _ => "Phonon Neural TTS (Local CPU)".to_string(),
             };
         }
 
@@ -349,6 +511,12 @@ impl LocalHardwareEngine {
         }
         if !self.config.disable_local_audiocpp
             && discover_local_audiocpp_with_weights(&self.config).is_some()
+        {
+            return preferred_local_compute_backend();
+        }
+        if let Some(rt) =
+            discover_local_python_neural_runtime(&self.config, self.python_backend_override.as_deref())
+            && has_cached_local_neural_weights(&rt.backend_dir)
         {
             return preferred_local_compute_backend();
         }
@@ -398,12 +566,39 @@ impl LocalHardwareEngine {
     }
 
     /// Stop any managed local `audiocpp_server` child process immediately.
+    /// Stop any managed local `audiocpp_server` or Python neural sidecar child process immediately.
     pub fn shutdown(&self) {
         if let Ok(mut guard) = self.sidecar.lock()
             && let Some(mut child_mgr) = guard.take()
         {
             child_mgr.stop();
         }
+        if let Ok(mut guard) = self.neural_sidecar.lock()
+            && let Some(mut neural_mgr) = guard.take()
+        {
+            neural_mgr.stop();
+        }
+    }
+
+    /// Download (if needed), load, and verify a Hugging Face TTS model (`gradium/phonon-31m-en`,
+    /// `facebook/mms-tts-eng`, etc.) on local Mac Metal (`metal` / `mps`) or CPU hardware,
+    /// returning the validated `SpeechModel` JSON object (`None` if no local Python neural runtime
+    /// is installed).
+    pub fn prepare_local_model(&self, repo: &str) -> Result<Option<Value>, LocalSpeechError> {
+        let Some(runtime) = discover_local_python_neural_runtime(
+            &self.config,
+            self.python_backend_override.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let (reply, _) = self.request_neural_sidecar(
+            &runtime,
+            json!({
+                "op": "prepare_model",
+                "repo": repo.trim(),
+            }),
+        )?;
+        Ok(reply.get("model").cloned())
     }
 
     /// Synthesize speech on local Mac or Linux hardware into a canonical 24 kHz 16-bit mono WAV.
@@ -413,6 +608,19 @@ impl LocalHardwareEngine {
         voice: &str,
         lang: &str,
         speed: f64,
+    ) -> Result<Vec<u8>, LocalSpeechError> {
+        self.synthesize_with_model(text, voice, lang, speed, None)
+    }
+
+    /// Synthesize speech on local Mac or Linux hardware, optionally targeting an explicit local
+    /// Hugging Face `SpeechModel` descriptor (`engine: "phonon" | "transformers"`).
+    pub fn synthesize_with_model(
+        &self,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        speed: f64,
+        local_model: Option<&Value>,
     ) -> Result<Vec<u8>, LocalSpeechError> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -428,12 +636,41 @@ impl LocalHardwareEngine {
             ));
         }
 
-        // Tier 1: Managed local `audiocpp_server` sidecar (--backend metal on macOS, cuda/cpu on Linux).
-        if let Ok(Some((base_url, model_id))) = self.ensure_local_audiocpp_url()
+        let explicit_model = local_model.filter(|v| {
+            v.as_object()
+                .and_then(|m| m.get("repo"))
+                .and_then(Value::as_str)
+                .is_some_and(|r| !r.trim().is_empty())
+        });
+
+        // Tier 1a: Managed local `audiocpp_server` sidecar (--backend metal on macOS, cuda/cpu on Linux)
+        // when no Python-specific Hugging Face model path is requested.
+        if explicit_model.is_none()
+            && let Ok(Some((base_url, model_id))) = self.ensure_local_audiocpp_url()
             && let Ok(wav) =
                 self.synthesize_via_sidecar(&base_url, &model_id, trimmed, voice, clamped_speed)
         {
             return Ok(wav);
+        }
+
+        // Tier 1b: Persistent local Apple Silicon Metal (`ptts` Metal GPU / PyTorch `MPS`) neural sidecar.
+        if let Some(runtime) = discover_local_python_neural_runtime(
+            &self.config,
+            self.python_backend_override.as_deref(),
+        ) && (explicit_model.is_some() || has_cached_local_neural_weights(&runtime.backend_dir))
+        {
+            match self.synthesize_via_neural_sidecar(
+                &runtime,
+                trimmed,
+                voice,
+                lang,
+                clamped_speed,
+                explicit_model,
+            ) {
+                Ok(wav) => return Ok(wav),
+                Err(err) if explicit_model.is_some() => return Err(err),
+                Err(_) => {}
+            }
         }
 
         // Tier 2 (macOS): Native macOS hardware speech synthesizer (`/usr/bin/say`).
@@ -472,6 +709,76 @@ impl LocalHardwareEngine {
             voice,
             clamped_speed,
         ))
+    }
+
+    fn request_neural_sidecar(
+        &self,
+        runtime: &DiscoveredPythonNeuralRuntime,
+        payload: Value,
+    ) -> Result<(Value, Option<Vec<u8>>), LocalSpeechError> {
+        let mut guard = self
+            .neural_sidecar
+            .lock()
+            .map_err(|_| LocalSpeechError::SidecarFailed("neural_sidecar mutex poisoned".into()))?;
+
+        let needs_respawn = match guard.as_mut() {
+            Some(existing) => existing.backend_dir != runtime.backend_dir || !existing.is_running(),
+            None => true,
+        };
+        if needs_respawn {
+            if let Some(mut stale) = guard.take() {
+                stale.stop();
+            }
+            *guard = Some(ManagedLocalNeuralSidecar::spawn(runtime)?);
+        }
+
+        let active = guard.as_mut().expect("spawned neural sidecar");
+        match active.request(payload.clone()) {
+            Ok(res) => Ok(res),
+            Err(_) => {
+                // One automatic respawn retry if the sidecar closed between requests.
+                if let Some(mut dead) = guard.take() {
+                    dead.stop();
+                }
+                let mut fresh = ManagedLocalNeuralSidecar::spawn(runtime)?;
+                let out = fresh.request(payload)?;
+                *guard = Some(fresh);
+                Ok(out)
+            }
+        }
+    }
+
+    fn synthesize_via_neural_sidecar(
+        &self,
+        runtime: &DiscoveredPythonNeuralRuntime,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        speed: f64,
+        explicit_model: Option<&Value>,
+    ) -> Result<Vec<u8>, LocalSpeechError> {
+        let mut req = json!({
+            "op": "synthesize",
+            "text": text,
+            "voice": voice,
+            "lang": lang,
+            "speed": speed,
+            "raw_wav": true,
+        });
+        if let Some(m) = explicit_model {
+            req["model"] = m.clone();
+        }
+        let (_header, raw_opt) = self.request_neural_sidecar(runtime, req)?;
+        let raw_bytes = raw_opt.ok_or_else(|| {
+            LocalSpeechError::SidecarFailed(
+                "Local neural sidecar omitted binary WAV payload".into(),
+            )
+        })?;
+        Ok(normalize_wav_bytes(
+            &raw_bytes,
+            Some(CANONICAL_SAMPLE_RATE),
+            None,
+        )?)
     }
 
     fn synthesize_via_sidecar(
@@ -547,9 +854,13 @@ impl Drop for LocalHardwareEngine {
 }
 
 fn preferred_local_compute_backend() -> &'static str {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         "metal"
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        "cpu"
     }
     #[cfg(target_os = "linux")]
     {
@@ -563,6 +874,153 @@ fn preferred_local_compute_backend() -> &'static str {
     {
         "cpu"
     }
+}
+
+struct DiscoveredPythonNeuralRuntime {
+    python_exe: PathBuf,
+    backend_dir: PathBuf,
+}
+
+fn discover_local_python_neural_runtime(
+    config: &LocalHardwareConfig,
+    explicit_override: Option<&Path>,
+) -> Option<DiscoveredPythonNeuralRuntime> {
+    if config.force_pure_rust_fallback
+        || config.disable_local_audiocpp
+        || config.audiocpp_binary.is_some()
+    {
+        return None;
+    }
+
+    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(explicit_dir) = explicit_override {
+        candidate_dirs.push(explicit_dir.to_path_buf());
+    }
+    for env_key in ["PHONON_PYTHON_BACKEND_DIR", "PHONON_BACKEND_DIR"] {
+        if let Some(val) = env::var_os(env_key)
+            && !val.is_empty()
+        {
+            candidate_dirs.push(PathBuf::from(val));
+        }
+    }
+
+    if let Ok(exe) = env::current_exe() {
+        // Check `Contents/Info.plist` (`PhononBackendDirectory`) inside `phonon-reader.app`.
+        if let Some(macos_dir) = exe.parent()
+            && let Some(contents_dir) = macos_dir.parent()
+        {
+            let info_plist = contents_dir.join("Info.plist");
+            if let Some(plist_backend) = extract_plist_backend_directory(&info_plist) {
+                candidate_dirs.push(plist_backend);
+            }
+        }
+        collect_upward_backend_candidates(&exe, &mut candidate_dirs);
+    }
+
+    if let Ok(cwd) = env::current_dir() {
+        collect_upward_backend_candidates(&cwd, &mut candidate_dirs);
+    }
+
+    let env_python = env::var_os("PHONON_BACKEND_PYTHON")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+
+    for dir in candidate_dirs {
+        let sidecar_script = dir.join("desktop_reader/local_neural_sidecar.py");
+        if !sidecar_script.is_file() {
+            continue;
+        }
+        let python_exe = match env_python {
+            Some(ref explicit) if explicit.is_absolute() => explicit.clone(),
+            Some(ref rel) => dir.join(rel),
+            None => dir.join(".venv/bin/python"),
+        };
+        if is_executable_file(&python_exe) {
+            return Some(DiscoveredPythonNeuralRuntime {
+                python_exe,
+                backend_dir: dir,
+            });
+        }
+    }
+
+    None
+}
+
+fn collect_upward_backend_candidates(anchor: &Path, out: &mut Vec<PathBuf>) {
+    let mut cursor = if anchor.is_dir() {
+        anchor.to_path_buf()
+    } else {
+        match anchor.parent() {
+            Some(p) => p.to_path_buf(),
+            None => return,
+        }
+    };
+
+    for _ in 0..10 {
+        out.push(cursor.clone());
+        out.push(cursor.join("backend"));
+        match cursor.parent() {
+            Some(parent) if parent != cursor => cursor = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+}
+
+fn extract_plist_backend_directory(plist_path: &Path) -> Option<PathBuf> {
+    let xml = fs::read_to_string(plist_path).ok()?;
+    let key_needle = "<key>PhononBackendDirectory</key>";
+    let after_key = &xml[xml.find(key_needle)? + key_needle.len()..];
+    let str_open = "<string>";
+    let after_open = &after_key[after_key.find(str_open)? + str_open.len()..];
+    let raw_val = after_open[..after_open.find("</string>")?].trim();
+    if raw_val.is_empty() || raw_val == "__PHONON_BACKEND_DIR__" {
+        return None;
+    }
+    Some(PathBuf::from(raw_val))
+}
+
+fn has_cached_local_neural_weights(backend_dir: &Path) -> bool {
+    if let Some(env_dir) = env::var_os("PHONON_MODEL_DIR")
+        && !env_dir.is_empty()
+        && dir_contains_model_weights(Path::new(&env_dir))
+    {
+        return true;
+    }
+
+    if let Ok(dotenv) = fs::read_to_string(backend_dir.join(".env")) {
+        for line in dotenv.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("PHONON_MODEL_DIR=") {
+                let val = rest.trim().trim_matches('"').trim_matches('\'');
+                if !val.is_empty() && dir_contains_model_weights(Path::new(val)) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    let hf_hub_cache = env::var_os("HF_HUB_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HF_HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join("hub"))
+        })
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache/huggingface/hub"))
+        });
+
+    if let Some(hub_dir) = hf_hub_cache {
+        let snapshots_dir = hub_dir.join("models--gradium--phonon-31m-en/snapshots");
+        if dir_contains_model_weights(&snapshots_dir) {
+            return true;
+        }
+    }
+
+    false
 }
 
 struct DiscoveredLocalAudioCpp {

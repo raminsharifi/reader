@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import threading
 import time
 import wave
@@ -138,25 +139,254 @@ def _package_names() -> dict[str, str]:
     return json.loads(files("desktop_reader").joinpath("audio_cpp_catalog.json").read_text(encoding="utf-8"))
 
 
+_MONTH_ABBR = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_EMBEDDED_YM_RE = re.compile(r"\b(202\d)-?(0[1-9]|1[0-2])")
+
+
+def resolve_model_release_date(model_id: str, display_name: str = "") -> str:
+    """Resolve human-readable release date (e.g. 'Nov 2025', 'Mar 2026') for a TTS model."""
+    lower_id = model_id.strip().lower()
+    lower_name = display_name.strip().lower()
+    match = _EMBEDDED_YM_RE.search(lower_id) or _EMBEDDED_YM_RE.search(lower_name)
+    if match:
+        return f"{_MONTH_ABBR[int(match.group(2))]} {int(match.group(1))}"
+
+    rules: tuple[tuple[tuple[str, ...], tuple[int, int]], ...] = (
+        (("vietneu_tts_v3", "vieneu_v3"), (2026, 7)),
+        (("lfm3_audio",), (2026, 5)),
+        (("fish_drama3", "irodori_tts_v4", "kitten_tts2", "kitten_tts_2", "minimax_h3"), (2026, 4)),
+        (("voxtral_", "voxcpm2", "ming3_", "ming_3_0", "dots_tts"), (2026, 3)),
+        (("audio8_tts", "confucius4_tts", "firered", "index_tts2_5", "kugelaudio", "miotts", "omnivoice",
+          "pocket_tts_small", "supertonic_3", "voxmel_tts", "zonos3"), (2026, 2)),
+        (("auk_", "fish_audio_s2", "inflect_micro", "kale_tts", "libra_tts", "moss_tts", "plapre_3",
+          "qwen3_tts", "soprano_1_1", "sopro_v2"), (2026, 1)),
+        (("cosyvoice3", "gigaedge_tts", "irodori_tts_500m", "irodori_tts_600m", "m5_tts", "pocket_tts"), (2025, 12)),
+        (("gradium_phonon", "gradium/phonon", "dramabox", "echo_tts", "habibi_", "lfm2_audio",
+          "neutts_2e", "voicetut_tts"), (2025, 11)),
+        (("maya1", "reverb_tts", "sanotts_", "vevo2"), (2025, 10)),
+        (("chatterbox_turbo", "index_tts2", "tiny_voca", "vibevoice", "voxcpm1"), (2025, 9)),
+        (("kitten_tts_mini", "zipvoice", "zonos2"), (2025, 8)),
+        (("breeze_tts_2", "higgs_audio"), (2025, 7)),
+        (("magpie_tts",), (2025, 6)),
+        (("chatterbox", "glm_tts"), (2025, 5)),
+        (("outetts",), (2025, 4)),
+        (("orpheus",), (2025, 3)),
+        (("kokoro",), (2025, 1)),
+        (("xtts",), (2023, 11)),
+        (("piper_",), (2023, 9)),
+        (("vocos_mel_24khz",), (2023, 6)),
+        (("mms-tts",), (2023, 5)),
+    )
+    for prefixes, (year, month) in rules:
+        if any(lower_id.startswith(p) or p in lower_id for p in prefixes):
+            return f"{_MONTH_ABBR[month]} {year}"
+    return "Dec 2025"
+
+
+def estimate_model_size_mb(model_id: str, display_name: str = "", reported_bytes: int | None = None) -> int:
+    if isinstance(reported_bytes, int) and reported_bytes >= 512 * 1024:
+        return max(1, (reported_bytes + 524_288) // 1_048_576)
+
+    lower_id = model_id.strip().lower()
+    combined = f"{lower_id} {display_name.strip().lower()}"
+    if "294k" in combined:
+        params_m = 0.3
+    elif lower_id.startswith("sanotts_") or any(t in combined for t in ("1.40m", "1.46m", "1.50m", "1.56m", "1.57m", "1.83m", "2.27m")):
+        params_m = 2.0
+    elif "_2m_" in combined or " 2m " in combined:
+        params_m = 2.5
+    elif "_7m_" in combined or " 7m " in combined:
+        params_m = 7.5
+    elif "18m" in combined:
+        params_m = 18.0
+    elif "31m" in combined or lower_id == "gradium/phonon-31m-en":
+        params_m = 31.0
+    elif "40m" in combined:
+        params_m = 40.0
+    elif "50m" in combined:
+        params_m = 50.0
+    elif "80m" in combined or "82m" in combined or "kokoro" in lower_id:
+        params_m = 82.0
+    elif "100m" in combined:
+        params_m = 100.0
+    elif "150m" in combined:
+        params_m = 150.0
+    elif "357m" in combined or "magpie" in lower_id:
+        params_m = 357.0
+    elif "7b" in combined:
+        params_m = 7000.0
+    elif "4b" in combined:
+        params_m = 4000.0
+    elif "2b" in combined:
+        params_m = 2000.0
+    elif "1.7b" in combined or "1_7b" in combined:
+        params_m = 1700.0
+    elif "1.5b" in combined or "1_5b" in combined:
+        params_m = 1500.0
+    elif " 1b " in combined or "_1b_" in combined:
+        params_m = 1000.0
+    elif any(t in combined for t in ("600m", "0.6b", "0_6b", "06b")):
+        params_m = 600.0
+    elif any(t in combined for t in ("500m", "0.5b", "0_5b")):
+        params_m = 500.0
+    elif lower_id.startswith("kitten_tts"):
+        params_m = 42.0
+    elif lower_id.startswith("pocket_tts"):
+        params_m = 75.0
+    elif lower_id.startswith("piper_") or "mms-tts" in lower_id:
+        params_m = 36.0
+    elif lower_id == "vocos_mel_24khz" or any(t in lower_id for t in ("tiny_voca", "inflect_micro", "kale_tts")):
+        params_m = 28.0
+    elif lower_id.startswith("fish_drama3_small"):
+        params_m = 900.0
+    elif lower_id.startswith(("fish_drama3", "minimax_h3")):
+        params_m = 2800.0
+    elif lower_id.startswith(("fish_audio_s2", "voxcpm2", "moss_tts", "firered", "zonos2")):
+        params_m = 1100.0
+    elif lower_id.startswith("xtts_v2"):
+        params_m = 470.0
+    else:
+        params_m = 550.0
+
+    if any(t in combined for t in ("iq3", "q2_", "q3_")):
+        bpp = 0.48
+    elif "q4" in combined or "ptq" in combined:
+        bpp = 0.65
+    elif "q8" in combined:
+        bpp = 1.12
+    elif "f16" in combined or "bf16" in combined:
+        bpp = 2.05
+    elif "f32" in combined or "fp32" in combined:
+        bpp = 3.95
+    else:
+        bpp = 2.15
+
+    overhead = 28.0 if params_m < 120.0 else 95.0
+    return int(min(28000, max(12, round(params_m * bpp + overhead))))
+
+
+def score_catalog_model(
+    model_id: str,
+    display_name: str,
+    *,
+    device_kind: str = "cuda",
+    usable_memory_mb: int = 12288,
+    reported_bytes: int | None = None,
+) -> dict[str, int | str]:
+    lower_id = model_id.strip().lower()
+    lower_name = display_name.strip().lower()
+    release_date = resolve_model_release_date(model_id, display_name)
+    size_mb = estimate_model_size_mb(model_id, display_name, reported_bytes)
+
+    if "rk3588" in lower_id or "rk3588" in lower_name or "rknn" in lower_name:
+        if "rk3588" not in device_kind and "rknn" not in device_kind:
+            return {"run_score": 15, "run_fit": "NPU Only", "release_date": release_date, "size_mb": size_mb}
+
+    if lower_id in {"vocos_mel_24khz", "auk_vae_f32"}:
+        return {"run_score": 58, "run_fit": "Vocoder", "release_date": release_date, "size_mb": size_mb}
+
+    runtime_mb = size_mb * 1.28 + 180.0
+    mem_ratio = runtime_mb / max(1024.0, float(usable_memory_mb))
+    if mem_ratio > 1.05:
+        low_score = int(min(34, max(12, round(34.0 - (mem_ratio - 1.05) * 22.0))))
+        return {"run_score": low_score, "run_fit": "Low VRAM", "release_date": release_date, "size_mb": size_mb}
+
+    is_gpu = device_kind in {"cuda", "metal", "mps", "rocm", "vulkan"}
+    if is_gpu:
+        base = (98.0 if size_mb <= 95 else 95.0 if size_mb <= 220 else 91.0 if size_mb <= 550
+                else 88.0 if size_mb <= 950 else 83.0 if size_mb <= 1650 else 79.0 if size_mb <= 2600
+                else 73.0 if size_mb <= 4600 else 63.0 if size_mb <= 7200 else 54.0)
+    else:
+        base = (92.0 if size_mb <= 95 else 87.0 if size_mb <= 220 else 78.0 if size_mb <= 550
+                else 71.0 if size_mb <= 950 else 61.0 if size_mb <= 1650 else 52.0 if size_mb <= 2600 else 39.0)
+
+    is_quant = any(q in lower_id for q in ("q8", "q4", "q3", "q2", "iq3", "ptq"))
+    if "phonon_31m" in lower_id or lower_id == "gradium/phonon-31m-en" or any(k in lower_id for k in ("turbo", "flash", "nano")):
+        base += 1.5
+    if is_quant:
+        base += 1.5 if is_gpu else 2.5
+    if mem_ratio > 0.78:
+        base -= (mem_ratio - 0.78) * 65.0 + 8.0
+    elif mem_ratio > 0.55:
+        base -= (mem_ratio - 0.55) * 32.0
+
+    final_score = int(min(99, max(18, round(base))))
+    run_fit = ("Instant" if final_score >= 93 else "Fast" if final_score >= 84
+               else "Smooth" if final_score >= 75 else "Good" if final_score >= 62
+               else "Heavy" if final_score >= 42 else "Low VRAM")
+    return {"run_score": final_score, "run_fit": run_fit, "release_date": release_date, "size_mb": size_mb}
+
+
 def list_speech_catalog(backend: str) -> list[dict]:
-    registered = {model_id: {"id": model_id, "name": model_id, "installed": True}
-                  for model_id in list_speech_models(backend)}
-    response = _request(normalize_backend(backend), "/v1/ui/models/package-sizes")
-    if response.status_code in {403, 404}:
-        return list(registered.values())
+    norm_backend = normalize_backend(backend)
+    raw_registered_ids = list_speech_models(norm_backend)
     names = _package_names()
+    device_kind = "cuda"
+    usable_memory_mb = 12288
+    try:
+        health_resp = _request(norm_backend, "/health", timeout=5)
+        if health_resp.is_success:
+            health_obj = health_resp.json()
+            if isinstance(health_obj, dict):
+                raw_dev = str(health_obj.get("backend") or "cuda").strip().lower()
+                device_kind = raw_dev or "cuda"
+                usable_memory_mb = 16384 if device_kind in {"metal", "mps"} else (12288 if device_kind == "cuda" else 8192)
+                for k in ("vram_mb", "total_vram_mb", "memory_mb"):
+                    val = health_obj.get(k)
+                    if isinstance(val, int) and val >= 512:
+                        usable_memory_mb = val
+                        break
+    except Exception:  # noqa: BLE001
+        pass
+
+    registered: dict[str, dict] = {}
+    for model_id in raw_registered_ids:
+        display_name = names.get(model_id, model_id)
+        registered[model_id] = {
+            "id": model_id,
+            "name": display_name,
+            "installed": True,
+            **score_catalog_model(model_id, display_name, device_kind=device_kind, usable_memory_mb=usable_memory_mb),
+        }
+
+    response = _request(norm_backend, "/v1/ui/models/package-sizes")
+    if response.status_code in {403, 404}:
+        return sorted(
+            registered.values(),
+            key=lambda item: (not item["installed"], -int(item["run_score"]), str(item["name"]).casefold()),
+        )
     entries = _json(response).get("data")
     if not isinstance(entries, list):
         raise SpeechModelError("The speech server returned an invalid package catalog.")
-    packages = []
+    all_items: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         package = entry.get("id")
         if isinstance(package, str) and package in names and entry.get("load_target"):
-            registered.pop(package, None)
-            packages.append({"id": package, "name": names[package], "installed": entry.get("installed") is True})
-    return [*registered.values(), *sorted(packages, key=lambda item: item["name"].casefold())]
+            was_registered = registered.pop(package, None) is not None
+            installed = was_registered or (entry.get("installed") is True)
+            rep_bytes = next(
+                (entry[k] for k in ("total_bytes", "size_bytes", "download_bytes") if isinstance(entry.get(k), int) and entry[k] > 0),
+                None,
+            )
+            all_items.append({
+                "id": package,
+                "name": names[package],
+                "installed": installed,
+                **score_catalog_model(
+                    package,
+                    names[package],
+                    device_kind=device_kind,
+                    usable_memory_mb=usable_memory_mb,
+                    reported_bytes=rep_bytes,
+                ),
+            })
+    all_items.extend(registered.values())
+    return sorted(
+        all_items,
+        key=lambda item: (not item["installed"], -int(item["run_score"]), str(item["name"]).casefold()),
+    )
 
 
 def _register_package(backend: str, package: str) -> None:

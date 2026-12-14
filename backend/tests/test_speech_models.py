@@ -249,3 +249,101 @@ def test_speech_server_wave_singleflight_and_ocr_engine_cache_invalidation(monke
 
     monkeypatch.setattr(firecrawl_ocr.shutil, "which", lambda _cmd: None)
     assert firecrawl_ocr.detect_ocr_engines() == []
+
+
+def test_apple_silicon_metal_and_mps_selection_and_local_neural_sidecar(tmp_path, monkeypatch):
+    from desktop_reader import local_neural_sidecar
+
+    # 1. `_device` selects Apple Silicon `metal` / `mps` in auto mode when CUDA is absent.
+    monkeypatch.setattr(speech_models, "get_settings", lambda: SimpleNamespace(reader_tts_device="auto", phonon_quant="q8"))
+    assert speech_models._device(False, engine="Phonon", metal_device="metal") == "metal"
+    assert speech_models._device(False, engine="PyTorch", metal_device="mps") == "mps"
+    assert speech_models._device(False, engine="PyTorch", metal_device=None) == "cpu"
+
+    monkeypatch.setattr(speech_models, "get_settings", lambda: SimpleNamespace(reader_tts_device="metal", phonon_quant="q8"))
+    with pytest.raises(SpeechModelError, match="Apple Metal acceleration is required"):
+        speech_models._device(False, engine="Phonon", metal_device=None)
+    assert speech_models._device(False, engine="Phonon", metal_device="metal") == "metal"
+
+    # 2. `_prepare_phonon` passes `quant=None, device='metal'` when `ptts` reports `metal`.
+    monkeypatch.setattr(speech_models, "get_settings", lambda: SimpleNamespace(reader_tts_device="auto", phonon_quant="q8"))
+    seen_ptts = []
+
+    class FakeMetalPtts:
+        languages = ("en",)
+        voices = ("default", "Easton")
+
+        def __init__(self, path, *, lang, quant, device, revision=None):
+            seen_ptts.append((path, lang, quant, device))
+            if device == "metal" and quant is not None:
+                raise NotImplementedError("Metal requires unquantized safetensors")
+
+        def synth(self, _sample, *, voice):
+            assert voice == "default"
+            return np.ones(480, dtype=np.float32)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "ptts",
+        SimpleNamespace(available_devices=lambda: ["metal", "cpu"], TTS=FakeMetalPtts),
+    )
+    prepared = speech_models._prepare_phonon("gradium/phonon-31m-en", tmp_path, {"languages": ["en"]})
+    assert prepared.device == "metal"
+    assert seen_ptts == [(str(tmp_path), "en", None, "metal")]
+
+    # 3. `local_neural_sidecar._handle_request` frames raw binary WAV and model metadata cleanly.
+    fake_wav = encode_pcm_to_wav(np.ones(600, dtype=np.float32))
+    monkeypatch.setattr(speech_models, "synthesize_model", lambda *_a, **_kw: fake_wav)
+    header, raw_bytes = local_neural_sidecar._handle_request({
+        "op": "synthesize",
+        "text": "Metal sidecar test.",
+        "voice": "Easton",
+        "lang": "en",
+        "speed": 1.0,
+        "raw_wav": True,
+    })
+    assert header["ok"] is True
+    assert header["wav_len"] == len(fake_wav)
+    assert raw_bytes == fake_wav
+
+
+def test_list_speech_catalog_puts_downloaded_models_first_with_run_scores_and_release_dates(monkeypatch):
+    def fake_request(method, url, **_kwargs):
+        route = url.removeprefix("https://gpu.example.ts.net")
+        if route == "/v1/models":
+            return httpx.Response(200, json={"data": []})
+        if route == "/health":
+            return httpx.Response(200, json={"backend": "cuda", "vram_mb": 12227, "ui_management": True})
+        if route == "/v1/ui/models/package-sizes":
+            return httpx.Response(200, json={
+                "data": [
+                    {"id": "chatterbox_q8_0", "installed": False, "load_target": {"family": "chatterbox"}},
+                    {"id": "kokoro_82m_generator_rk3588", "installed": False, "load_target": {"family": "kokoro"}},
+                    {"id": "voxtral_4b_tts_2603_bf16", "installed": False, "load_target": {"family": "voxtral"}},
+                    {"id": "pocket_tts_english_q8_0", "installed": True, "load_target": {"family": "pocket_tts"}},
+                    {"id": "kitten_tts2_20261021_q8_0", "installed": False, "load_target": {"family": "kitten_tts"}},
+                ]
+            })
+        raise AssertionError(f"Unexpected {method} {route}")
+
+    monkeypatch.setattr(speech.httpx, "request", fake_request)
+    catalog = speech.list_speech_catalog("https://gpu.example.ts.net")
+    assert len(catalog) == 5
+
+    # 1. Downloaded (`installed == True`) model comes FIRST even though 'PocketTTS' is alphabetically after 'Chatterbox'!
+    assert catalog[0]["id"] == "pocket_tts_english_q8_0"
+    assert catalog[0]["installed"] is True
+    assert catalog[0]["run_score"] >= 93
+    assert catalog[0]["release_date"] == "Dec 2025"
+
+    by_id = {m["id"]: m for m in catalog}
+    # 2. Release dates reflect embedded checkpoint dates and family release months
+    assert by_id["kitten_tts2_20261021_q8_0"]["release_date"] == "Oct 2026"
+    assert by_id["voxtral_4b_tts_2603_bf16"]["release_date"] == "Mar 2026"
+    assert by_id["chatterbox_q8_0"]["release_date"] == "May 2025"
+
+    # 3. Pre-download hardware compatibility score warns against heavy 4B BF16 on 12 GB VRAM & RK3588 NPU shards
+    assert by_id["kitten_tts2_20261021_q8_0"]["run_score"] > by_id["chatterbox_q8_0"]["run_score"]
+    assert by_id["chatterbox_q8_0"]["run_score"] > by_id["voxtral_4b_tts_2603_bf16"]["run_score"]
+    assert by_id["kokoro_82m_generator_rk3588"]["run_score"] == 15
+    assert by_id["kokoro_82m_generator_rk3588"]["run_fit"] == "NPU Only"

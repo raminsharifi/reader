@@ -81,8 +81,13 @@ def prefetch_model(
         return resolved_target
 
     load_arg = str(resolved_target)
-    print(f"[prefetch] Initializing ptts.TTS({load_arg!r}, lang={lang!r}, quant={quant!r})...")
-    tts = ptts.TTS(load_arg, lang=lang, quant=quant)
+    avail_devices = [str(d).lower() for d in getattr(ptts, "available_devices", lambda: ())()]
+    if any(d.startswith("metal") for d in avail_devices):
+        print(f"[prefetch] Initializing ptts.TTS({load_arg!r}, lang={lang!r}, device='metal') on Apple Silicon Metal...")
+        tts = ptts.TTS(load_arg, lang=lang, quant=None, device="metal")
+    else:
+        print(f"[prefetch] Initializing ptts.TTS({load_arg!r}, lang={lang!r}, quant={quant!r})...")
+        tts = ptts.TTS(load_arg, lang=lang, quant=quant)
 
     if not skip_warmup:
         print(f"[prefetch] Warming up voice '{voice}' to verify offline synthesis...")

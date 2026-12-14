@@ -588,7 +588,10 @@ public final class ReaderShellModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
         if appModel.canConfigureSpeech && (appModel.speechSettings.activeTarget.isRemote || hasRemoteDraft) {
-            await appModel.configureSpeech(backend: "", repo: "")
+            let preservedLocalRepo = appModel.speechSettings.activeTarget.isRemote
+                ? ""
+                : (appModel.speechSettings.activeTarget.model?.repo ?? "")
+            await appModel.configureSpeech(backend: "", repo: preservedLocalRepo)
         }
         if appModel.speechSettings.configurationError == nil {
             isCudaComputeSheetPresented = false

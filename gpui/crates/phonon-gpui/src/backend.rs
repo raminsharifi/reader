@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
+use phonon_cuda_ssh::{
+    HardwareScoringTarget, assess_catalog_model, compare_catalog_entries,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::image_util::{synthesize_pdf_page_png, synthesize_seeded_cover_png};
@@ -232,6 +235,32 @@ pub struct ModelCatalogEntry {
     pub installed: bool,
     pub active: bool,
     pub download_progress: Option<f32>,
+    #[serde(default)]
+    pub run_score: u8,
+    #[serde(default)]
+    pub run_fit: String,
+    #[serde(default)]
+    pub release_date: String,
+}
+
+/// Sort catalog entries with **downloaded (`installed == true`) models first** (active first
+/// among downloaded), then by highest hardware `run_score`, then alphabetically by name.
+pub fn sort_model_catalog_downloaded_first(entries: &mut [ModelCatalogEntry]) {
+    entries.sort_by(|a, b| {
+        b.installed
+            .cmp(&a.installed)
+            .then_with(|| (b.installed && b.active).cmp(&(a.installed && a.active)))
+            .then_with(|| {
+                compare_catalog_entries(
+                    a.installed,
+                    a.run_score,
+                    &a.name,
+                    b.installed,
+                    b.run_score,
+                    &b.name,
+                )
+            })
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -557,44 +586,63 @@ impl StandaloneDemoBackend {
             },
         ];
 
-        let catalog = vec![
-            ModelCatalogEntry {
-                id: DEFAULT_SPEECH_MODEL_ID.to_string(),
-                name: "Phonon 31M English (q8)".to_string(),
-                family: "Gradium Phonon".to_string(),
-                size_mb: 65,
-                installed: true,
-                active: true,
-                download_progress: None,
-            },
-            ModelCatalogEntry {
-                id: "audio-cpp/kokoro-82m-gguf".to_string(),
-                name: "Kokoro 82M Multi-Voice GGUF".to_string(),
-                family: "Kokoro TTS".to_string(),
-                size_mb: 168,
-                installed: true,
-                active: false,
-                download_progress: None,
-            },
-            ModelCatalogEntry {
-                id: "facebook/mms-tts-eng".to_string(),
-                name: "Meta MMS-TTS English".to_string(),
-                family: "Transformers VITS".to_string(),
-                size_mb: 142,
-                installed: false,
-                active: false,
-                download_progress: None,
-            },
-            ModelCatalogEntry {
-                id: "audio-cpp/orpheus-150m-en-q8".to_string(),
-                name: "Orpheus 150M Expressive (q8)".to_string(),
-                family: "audio.cpp v0.9.8".to_string(),
-                size_mb: 210,
-                installed: false,
-                active: false,
-                download_progress: None,
-            },
+        let hw = HardwareScoringTarget::detect_local();
+        let make_demo_entry =
+            |id: &str, name: &str, family: &str, size_mb: u32, installed: bool, active: bool| {
+                let a = assess_catalog_model(
+                    id,
+                    name,
+                    Some(u64::from(size_mb) * 1_048_576),
+                    &hw,
+                );
+                ModelCatalogEntry {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    family: family.to_string(),
+                    size_mb: a.size_mb,
+                    installed,
+                    active,
+                    download_progress: installed.then_some(1.0),
+                    run_score: a.run_score,
+                    run_fit: a.run_fit,
+                    release_date: a.release_date,
+                }
+            };
+        let mut catalog = vec![
+            make_demo_entry(
+                DEFAULT_SPEECH_MODEL_ID,
+                "Phonon 31M English (q8)",
+                "Gradium Phonon",
+                65,
+                true,
+                true,
+            ),
+            make_demo_entry(
+                "audio-cpp/kokoro-82m-gguf",
+                "Kokoro 82M Multi-Voice GGUF",
+                "Kokoro TTS",
+                168,
+                true,
+                false,
+            ),
+            make_demo_entry(
+                "facebook/mms-tts-eng",
+                "Meta MMS-TTS English",
+                "Transformers VITS",
+                142,
+                false,
+                false,
+            ),
+            make_demo_entry(
+                "audio-cpp/orpheus-150m-en-q8",
+                "Orpheus 150M Expressive (q8)",
+                "audio.cpp v0.9.8",
+                210,
+                false,
+                false,
+            ),
         ];
+        sort_model_catalog_downloaded_first(&mut catalog);
 
         Self {
             state: Mutex::new(DemoState {
@@ -927,6 +975,7 @@ impl ReaderBackendHandle for StandaloneDemoBackend {
                 item.installed = true;
             }
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         guard.model_settings = settings.clone();
         Ok(settings)
     }
@@ -937,6 +986,7 @@ impl ReaderBackendHandle for StandaloneDemoBackend {
         for item in &mut guard.catalog {
             item.active = item.id == defaults.model_id;
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         guard.model_settings = defaults.clone();
         Ok(defaults)
     }
@@ -946,6 +996,7 @@ impl ReaderBackendHandle for StandaloneDemoBackend {
         if !backend_url.trim().is_empty() {
             guard.model_settings.backend_url = backend_url.trim().to_string();
         }
+        sort_model_catalog_downloaded_first(&mut guard.catalog);
         Ok(guard.catalog.clone())
     }
 
@@ -964,19 +1015,30 @@ impl ReaderBackendHandle for StandaloneDemoBackend {
         }
         if let Some(found) = selected {
             guard.model_settings.model_id = found.id.clone();
+            sort_model_catalog_downloaded_first(&mut guard.catalog);
             Ok(found)
         } else {
+            let a = assess_catalog_model(
+                model_id,
+                model_id,
+                None,
+                &HardwareScoringTarget::detect_local(),
+            );
             let custom = ModelCatalogEntry {
                 id: model_id.to_string(),
                 name: model_id.to_string(),
                 family: "Hugging Face TTS".to_string(),
-                size_mb: 120,
+                size_mb: a.size_mb,
                 installed: true,
                 active: true,
                 download_progress: Some(1.0),
+                run_score: a.run_score,
+                run_fit: a.run_fit,
+                release_date: a.release_date,
             };
             guard.model_settings.model_id = model_id.to_string();
             guard.catalog.push(custom.clone());
+            sort_model_catalog_downloaded_first(&mut guard.catalog);
             Ok(custom)
         }
     }

@@ -1282,3 +1282,89 @@ fn narrow_two_pixel_book_cover_draw_plan_never_inverts_clamp_bounds_across_all_m
         assert!(!tiny_png.is_empty());
     }
 }
+
+#[test]
+fn model_catalog_scores_all_243_packages_sorts_downloaded_first_and_resolves_release_dates() {
+    use phonon_cuda_ssh::{
+        HardwareScoringTarget, assess_catalog_model, audio_cpp_package_catalog,
+    };
+
+    // 1. Parse exact VRAM from nvidia-smi summary ("NVIDIA GeForce RTX 5070, 12227 MiB")
+    let rtx5070 =
+        HardwareScoringTarget::from_cuda_gpu_summary("NVIDIA GeForce RTX 5070, 12227 MiB");
+    assert_eq!(rtx5070.device_kind, "cuda");
+    assert_eq!(rtx5070.usable_memory_mb, 12_227);
+
+    // 2. Every single one of the 243 audio.cpp packages receives a deterministic score, fit, size, and release date
+    let catalog = audio_cpp_package_catalog();
+    assert!(catalog.len() >= 240);
+    for (pkg_id, title) in catalog {
+        let a = assess_catalog_model(pkg_id, title, None, &rtx5070);
+        assert!(
+            (12..=99).contains(&a.run_score),
+            "out-of-range score {} for {pkg_id}",
+            a.run_score
+        );
+        assert!(!a.run_fit.is_empty(), "empty fit label for {pkg_id}");
+        assert!(!a.release_date.is_empty(), "empty release date for {pkg_id}");
+        assert!(a.size_mb >= 12, "unexpectedly small size_mb={} for {pkg_id}", a.size_mb);
+    }
+
+    let phonon_q8 = assess_catalog_model(
+        "gradium_phonon_31m_en_q8_0",
+        "Phonon 31m English Q8_0 GGUF",
+        None,
+        &rtx5070,
+    );
+    let voxtral_bf16 = assess_catalog_model(
+        "voxtral_4b_tts_2603_bf16",
+        "Voxtral 4B TTS 2603 BF16 GGUF",
+        None,
+        &rtx5070,
+    );
+    let rk_npu = assess_catalog_model(
+        "kokoro_82m_generator_rk3588",
+        "Kokoro 82M NPU Generator RKNN (RK3588)",
+        None,
+        &rtx5070,
+    );
+    assert!(phonon_q8.run_score >= 95);
+    assert_eq!(phonon_q8.release_date, "Nov 2025");
+    assert_eq!(voxtral_bf16.release_date, "Mar 2026");
+    assert!(phonon_q8.run_score > voxtral_bf16.run_score);
+    assert_eq!(rk_npu.run_score, 15);
+    assert_eq!(rk_npu.run_fit, "NPU Only");
+
+    // 3. GPUI controller keeps downloaded (`installed == true`) models first, and promotes newly downloaded models
+    let backend: Arc<dyn ReaderBackendHandle> = Arc::new(StandaloneDemoBackend::new());
+    let mut ctrl = ReaderController::new(
+        backend,
+        LaunchOptions {
+            skip_intro_flag: true,
+            ..Default::default()
+        },
+        false,
+        Instant::now(),
+    );
+    let seen_uninstalled = ctrl
+        .model_catalog
+        .iter()
+        .map(|m| m.installed)
+        .collect::<Vec<_>>();
+    let first_false = seen_uninstalled
+        .iter()
+        .position(|&inst| !inst)
+        .unwrap_or(seen_uninstalled.len());
+    assert!(
+        seen_uninstalled[first_false..].iter().all(|&inst| !inst),
+        "All downloaded models must precede uninstalled models: {:?}",
+        ctrl.model_catalog
+    );
+
+    // Selecting an uninstalled model marks it downloaded + active and promotes it to index 0!
+    ctrl.select_catalog_model("facebook/mms-tts-eng").unwrap();
+    assert_eq!(ctrl.model_catalog[0].id, "facebook/mms-tts-eng");
+    assert!(ctrl.model_catalog[0].installed);
+    assert!(ctrl.model_catalog[0].active);
+    assert_eq!(ctrl.model_catalog[0].release_date, "May 2023");
+}

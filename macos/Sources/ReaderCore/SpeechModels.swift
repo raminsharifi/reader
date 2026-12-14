@@ -514,17 +514,43 @@ public struct SpeechCatalogEntry: Hashable, Codable, Sendable, Identifiable {
     public let id: String
     public let name: String
     public let isInstalled: Bool
+    /// Optional pre-download hardware runnability score (`1...100`) supplied by the worker.
+    public let runScore: Int?
+    /// Optional concise hardware fit label (`"Instant"`, `"Fast"`, `"Smooth"`, `"Good"`, `"Heavy"`, `"Low VRAM"`, `"NPU Only"`).
+    public let runFitLabel: String?
+    /// Optional human-readable model release date (`"Nov 2025"`, `"Mar 2026"`, `"Oct 2026"`).
+    public let releaseDate: String?
+    /// Optional estimated download / weight footprint in MiB.
+    public let sizeMB: Int?
 
-    public init(id: String, name: String, isInstalled: Bool) {
+    public init(
+        id: String,
+        name: String,
+        isInstalled: Bool,
+        runScore: Int? = nil,
+        runFitLabel: String? = nil,
+        releaseDate: String? = nil,
+        sizeMB: Int? = nil
+    ) {
         self.id = id
         self.name = name
         self.isInstalled = isInstalled
+        self.runScore = runScore.map { min(max($0, 1), 100) }
+        let trimmedFit = runFitLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.runFitLabel = (trimmedFit?.isEmpty == false) ? trimmedFit : nil
+        let trimmedDate = releaseDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.releaseDate = (trimmedDate?.isEmpty == false) ? trimmedDate : nil
+        self.sizeMB = sizeMB.map { max($0, 1) }
     }
 
     enum CodingKeys: String, CodingKey {
         case id
         case name
         case isInstalled = "installed"
+        case runScore = "run_score"
+        case runFitLabel = "run_fit"
+        case releaseDate = "release_date"
+        case sizeMB = "size_mb"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -540,9 +566,408 @@ public struct SpeechCatalogEntry: Hashable, Codable, Sendable, Identifiable {
         }
         let name = try container.decodeIfPresent(String.self, forKey: .name)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let rawScore = try container.decodeIfPresent(Int.self, forKey: .runScore)
+        let rawFit = try container.decodeIfPresent(String.self, forKey: .runFitLabel)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let rawDate = try container.decodeIfPresent(String.self, forKey: .releaseDate)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let rawSize = try container.decodeIfPresent(Int.self, forKey: .sizeMB)
+
         self.id = id
         self.name = (name?.isEmpty == false ? name! : id)
         self.isInstalled = try container.decodeIfPresent(Bool.self, forKey: .isInstalled) ?? false
+        self.runScore = (rawScore ?? 0) > 0 ? min(max(rawScore!, 1), 100) : nil
+        self.runFitLabel = (rawFit?.isEmpty == false) ? rawFit : nil
+        self.releaseDate = (rawDate?.isEmpty == false) ? rawDate : nil
+        self.sizeMB = (rawSize ?? 0) > 0 ? rawSize : nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(isInstalled, forKey: .isInstalled)
+        try container.encodeIfPresent(runScore, forKey: .runScore)
+        try container.encodeIfPresent(runFitLabel, forKey: .runFitLabel)
+        try container.encodeIfPresent(releaseDate, forKey: .releaseDate)
+        try container.encodeIfPresent(sizeMB, forKey: .sizeMB)
+    }
+}
+
+/// Hardware target profile used to score how smoothly a TTS model will run before downloading.
+public struct SpeechModelHardwareProfile: Hashable, Sendable {
+    public let deviceKind: String
+    public let usableMemoryMB: Int
+
+    public init(deviceKind: String, usableMemoryMB: Int) {
+        self.deviceKind = deviceKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.usableMemoryMB = max(1024, usableMemoryMB)
+    }
+
+    /// Detects this Mac's physical unified/system memory and Metal vs CPU capability.
+    public static func localMac() -> SpeechModelHardwareProfile {
+        let totalMB = Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
+        #if arch(arm64)
+        let usable = min(max((totalMB * 72) / 100, 4096), 196_608)
+        return SpeechModelHardwareProfile(deviceKind: "metal", usableMemoryMB: usable)
+        #else
+        let usable = min(max((totalMB * 60) / 100, 3072), 131_072)
+        return SpeechModelHardwareProfile(deviceKind: "cpu", usableMemoryMB: usable)
+        #endif
+    }
+
+    /// Profile for a remote CUDA SSH or `audio.cpp` speech server.
+    public static func remoteServer(device: String? = nil, usableMemoryMB: Int? = nil) -> SpeechModelHardwareProfile {
+        let normalized = (device ?? "cuda").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedDevice = normalized.isEmpty ? "cuda" : normalized
+        let defaultMB: Int
+        switch resolvedDevice {
+        case "metal", "mps":
+            defaultMB = 16_384
+        case "cuda", "rocm":
+            defaultMB = 12_288
+        default:
+            defaultMB = 8_192
+        }
+        return SpeechModelHardwareProfile(
+            deviceKind: resolvedDevice,
+            usableMemoryMB: usableMemoryMB ?? defaultMB
+        )
+    }
+
+    public var isGPUAccelerated: Bool {
+        switch deviceKind {
+        case "cuda", "metal", "mps", "rocm", "vulkan":
+            true
+        default:
+            false
+        }
+    }
+}
+
+/// Resolved pre-download score, fit tier, release date, and size for a ``SpeechCatalogEntry``.
+public struct SpeechModelAssessment: Hashable, Sendable {
+    public let score: Int
+    public let fitLabel: String
+    public let releaseDate: String
+    public let sizeMB: Int
+
+    public init(score: Int, fitLabel: String, releaseDate: String, sizeMB: Int) {
+        self.score = min(max(score, 1), 100)
+        self.fitLabel = fitLabel
+        self.releaseDate = releaseDate
+        self.sizeMB = max(1, sizeMB)
+    }
+}
+
+/// Deterministic hardware compatibility scorer, release-date resolver, and downloaded-first sorter.
+public enum SpeechModelCatalogScorer {
+    private static let monthAbbreviations = [
+        "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+
+    public static func assess(
+        _ entry: SpeechCatalogEntry,
+        hardware: SpeechModelHardwareProfile
+    ) -> SpeechModelAssessment {
+        let lowerID = entry.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let lowerName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let resolvedDate = entry.releaseDate ?? resolveReleaseDate(lowerID: lowerID, lowerName: lowerName)
+        let resolvedSize = entry.sizeMB ?? estimateSizeMB(lowerID: lowerID, lowerName: lowerName)
+
+        if let wireScore = entry.runScore, let wireFit = entry.runFitLabel {
+            return SpeechModelAssessment(
+                score: wireScore,
+                fitLabel: wireFit,
+                releaseDate: resolvedDate,
+                sizeMB: resolvedSize
+            )
+        }
+
+        if lowerID.contains("rk3588") || lowerName.contains("rk3588") || lowerName.contains("rknn") {
+            if !hardware.deviceKind.contains("rk3588") && !hardware.deviceKind.contains("rknn") {
+                return SpeechModelAssessment(
+                    score: entry.runScore ?? 15,
+                    fitLabel: entry.runFitLabel ?? "NPU Only",
+                    releaseDate: resolvedDate,
+                    sizeMB: resolvedSize
+                )
+            }
+        }
+
+        if lowerID == "vocos_mel_24khz" || lowerID == "auk_vae_f32" {
+            return SpeechModelAssessment(
+                score: entry.runScore ?? 58,
+                fitLabel: entry.runFitLabel ?? "Vocoder",
+                releaseDate: resolvedDate,
+                sizeMB: resolvedSize
+            )
+        }
+
+        let runtimeMB = Double(resolvedSize) * 1.28 + 180.0
+        let memRatio = runtimeMB / Double(max(1024, hardware.usableMemoryMB))
+        if memRatio > 1.05 {
+            let low = Int((34.0 - (memRatio - 1.05) * 22.0).rounded())
+            return SpeechModelAssessment(
+                score: entry.runScore ?? min(max(low, 12), 34),
+                fitLabel: entry.runFitLabel ?? "Low VRAM",
+                releaseDate: resolvedDate,
+                sizeMB: resolvedSize
+            )
+        }
+
+        var raw: Double
+        if hardware.isGPUAccelerated {
+            switch resolvedSize {
+            case ...95: raw = 98.0
+            case ...220: raw = 95.0
+            case ...550: raw = 91.0
+            case ...950: raw = 88.0
+            case ...1650: raw = 83.0
+            case ...2600: raw = 79.0
+            case ...4600: raw = 73.0
+            case ...7200: raw = 63.0
+            default: raw = 54.0
+            }
+        } else {
+            switch resolvedSize {
+            case ...95: raw = 92.0
+            case ...220: raw = 87.0
+            case ...550: raw = 78.0
+            case ...950: raw = 71.0
+            case ...1650: raw = 61.0
+            case ...2600: raw = 52.0
+            default: raw = 39.0
+            }
+        }
+
+        let isQuant = ["q8", "q4", "q3", "q2", "iq3", "ptq"].contains { lowerID.contains($0) }
+        if lowerID.contains("phonon_31m") || lowerID == "gradium/phonon-31m-en"
+            || lowerID.contains("turbo") || lowerID.contains("flash") || lowerID.contains("nano")
+        {
+            raw += 1.5
+        }
+        if isQuant {
+            raw += hardware.isGPUAccelerated ? 1.5 : 2.5
+        }
+        if memRatio > 0.78 {
+            raw -= (memRatio - 0.78) * 65.0 + 8.0
+        } else if memRatio > 0.55 {
+            raw -= (memRatio - 0.55) * 32.0
+        }
+
+        let finalScore = entry.runScore ?? min(max(Int(raw.rounded()), 18), 99)
+        let fit: String
+        if let wireFit = entry.runFitLabel {
+            fit = wireFit
+        } else {
+            switch finalScore {
+            case 93...100: fit = "Instant"
+            case 84...92: fit = "Fast"
+            case 75...83: fit = "Smooth"
+            case 62...74: fit = "Good"
+            case 42...61: fit = "Heavy"
+            default: fit = "Low VRAM"
+            }
+        }
+
+        return SpeechModelAssessment(
+            score: finalScore,
+            fitLabel: fit,
+            releaseDate: resolvedDate,
+            sizeMB: resolvedSize
+        )
+    }
+
+    /// Stable sort placing **downloaded (`isInstalled == true`) models first** (with the active
+    /// installed model at the very top), then ordering by highest hardware run score and name.
+    public static func sortedDownloadedFirst(
+        _ entries: [SpeechCatalogEntry],
+        activeID: String? = nil,
+        hardware: SpeechModelHardwareProfile
+    ) -> [SpeechCatalogEntry] {
+        let decorated = entries.enumerated().map { index, entry in
+            (index: index, entry: entry, score: assess(entry, hardware: hardware).score)
+        }
+        return decorated.sorted { lhs, rhs in
+            if lhs.entry.isInstalled != rhs.entry.isInstalled {
+                return lhs.entry.isInstalled && !rhs.entry.isInstalled
+            }
+            let lhsActive = lhs.entry.isInstalled && (activeID == lhs.entry.id)
+            let rhsActive = rhs.entry.isInstalled && (activeID == rhs.entry.id)
+            if lhsActive != rhsActive {
+                return lhsActive && !rhsActive
+            }
+            if lhs.score != rhs.score {
+                return lhs.score > rhs.score
+            }
+            let cmp = lhs.entry.name.localizedCaseInsensitiveCompare(rhs.entry.name)
+            if cmp != .orderedSame {
+                return cmp == .orderedAscending
+            }
+            return lhs.index < rhs.index
+        }.map(\.entry)
+    }
+
+    public static func estimateSizeMB(lowerID: String, lowerName: String) -> Int {
+        let combined = "\(lowerID) \(lowerName)"
+        let paramsM: Double
+        if combined.contains("294k") {
+            paramsM = 0.3
+        } else if lowerID.hasPrefix("sanotts_")
+            || ["1.40m", "1.46m", "1.50m", "1.56m", "1.57m", "1.83m", "2.27m"].contains(where: { combined.contains($0) })
+        {
+            paramsM = 2.0
+        } else if combined.contains("_2m_") || combined.contains(" 2m ") {
+            paramsM = 2.5
+        } else if combined.contains("_7m_") || combined.contains(" 7m ") {
+            paramsM = 7.5
+        } else if combined.contains("18m") {
+            paramsM = 18.0
+        } else if combined.contains("31m") || lowerID == "gradium/phonon-31m-en" {
+            paramsM = 31.0
+        } else if combined.contains("40m") {
+            paramsM = 40.0
+        } else if combined.contains("50m") {
+            paramsM = 50.0
+        } else if combined.contains("80m") || combined.contains("82m") || lowerID.contains("kokoro") {
+            paramsM = 82.0
+        } else if combined.contains("100m") {
+            paramsM = 100.0
+        } else if combined.contains("150m") {
+            paramsM = 150.0
+        } else if combined.contains("357m") || lowerID.contains("magpie") {
+            paramsM = 357.0
+        } else if combined.contains("7b") {
+            paramsM = 7000.0
+        } else if combined.contains("4b") {
+            paramsM = 4000.0
+        } else if combined.contains("2b") {
+            paramsM = 2000.0
+        } else if combined.contains("1.7b") || combined.contains("1_7b") {
+            paramsM = 1700.0
+        } else if combined.contains("1.5b") || combined.contains("1_5b") {
+            paramsM = 1500.0
+        } else if combined.contains(" 1b ") || combined.contains("_1b_") {
+            paramsM = 1000.0
+        } else if ["600m", "0.6b", "0_6b", "06b"].contains(where: { combined.contains($0) }) {
+            paramsM = 600.0
+        } else if ["500m", "0.5b", "0_5b"].contains(where: { combined.contains($0) }) {
+            paramsM = 500.0
+        } else if lowerID.hasPrefix("kitten_tts") {
+            paramsM = 42.0
+        } else if lowerID.hasPrefix("pocket_tts") {
+            paramsM = 75.0
+        } else if lowerID.hasPrefix("piper_") || lowerID.contains("mms-tts") {
+            paramsM = 36.0
+        } else if lowerID == "vocos_mel_24khz"
+            || ["tiny_voca", "inflect_micro", "kale_tts"].contains(where: { lowerID.contains($0) })
+        {
+            paramsM = 28.0
+        } else if lowerID.hasPrefix("fish_drama3_small") {
+            paramsM = 900.0
+        } else if lowerID.hasPrefix("fish_drama3") || lowerID.hasPrefix("minimax_h3") {
+            paramsM = 2800.0
+        } else if ["fish_audio_s2", "voxcpm2", "moss_tts", "firered", "zonos2"].contains(where: { lowerID.hasPrefix($0) }) {
+            paramsM = 1100.0
+        } else if lowerID.hasPrefix("xtts_v2") {
+            paramsM = 470.0
+        } else {
+            paramsM = 550.0
+        }
+
+        let bpp: Double
+        if ["iq3", "q2_", "q3_"].contains(where: { combined.contains($0) }) {
+            bpp = 0.48
+        } else if combined.contains("q4") || combined.contains("ptq") {
+            bpp = 0.65
+        } else if combined.contains("q8") {
+            bpp = 1.12
+        } else if combined.contains("f16") || combined.contains("bf16") {
+            bpp = 2.05
+        } else if combined.contains("f32") || combined.contains("fp32") {
+            bpp = 3.95
+        } else {
+            bpp = 2.15
+        }
+
+        let overhead = paramsM < 120.0 ? 28.0 : 95.0
+        return min(max(Int((paramsM * bpp + overhead).rounded()), 12), 28_000)
+    }
+
+    public static func resolveReleaseDate(lowerID: String, lowerName: String) -> String {
+        if let embedded = extractEmbeddedYearMonth(from: lowerID) ?? extractEmbeddedYearMonth(from: lowerName) {
+            return formatMonthYear(year: embedded.year, month: embedded.month)
+        }
+
+        let rules: [([String], (Int, Int))] = [
+            (["vietneu_tts_v3", "vieneu_v3"], (2026, 7)),
+            (["lfm3_audio"], (2026, 5)),
+            (["fish_drama3", "irodori_tts_v4", "kitten_tts2", "kitten_tts_2", "minimax_h3"], (2026, 4)),
+            (["voxtral_", "voxcpm2", "ming3_", "ming_3_0", "dots_tts"], (2026, 3)),
+            (["audio8_tts", "confucius4_tts", "firered", "index_tts2_5", "kugelaudio", "miotts", "omnivoice",
+              "pocket_tts_small", "supertonic_3", "voxmel_tts", "zonos3"], (2026, 2)),
+            (["auk_", "fish_audio_s2", "inflect_micro", "kale_tts", "libra_tts", "moss_tts", "plapre_3",
+              "qwen3_tts", "soprano_1_1", "sopro_v2"], (2026, 1)),
+            (["cosyvoice3", "gigaedge_tts", "irodori_tts_500m", "irodori_tts_600m", "m5_tts", "pocket_tts"], (2025, 12)),
+            (["phonon_31m", "phonon_40m", "gradium/phonon", "dramabox", "echo_tts", "habibi_", "lfm2_audio",
+              "neutts_2e", "voicetut_tts"], (2025, 11)),
+            (["maya1", "reverb_tts", "sanotts_", "vevo2"], (2025, 10)),
+            (["chatterbox_turbo", "index_tts2", "tiny_voca", "vibevoice", "voxcpm1"], (2025, 9)),
+            (["kitten_tts_mini", "zipvoice", "zonos2"], (2025, 8)),
+            (["breeze_tts_2", "higgs_audio"], (2025, 7)),
+            (["magpie_tts"], (2025, 6)),
+            (["chatterbox", "glm_tts"], (2025, 5)),
+            (["outetts"], (2025, 4)),
+            (["orpheus"], (2025, 3)),
+            (["kokoro"], (2025, 1)),
+            (["xtts"], (2023, 11)),
+            (["piper_"], (2023, 9)),
+            (["vocos_mel_24khz"], (2023, 6)),
+            (["mms-tts"], (2023, 5)),
+        ]
+        for (keys, ym) in rules {
+            if keys.contains(where: { lowerID.hasPrefix($0) || lowerID.contains($0) }) {
+                return formatMonthYear(year: ym.0, month: ym.1)
+            }
+        }
+        return "Dec 2025"
+    }
+
+    private static func formatMonthYear(year: Int, month: Int) -> String {
+        let clamped = min(max(month, 1), 12)
+        return "\(monthAbbreviations[clamped]) \(year)"
+    }
+
+    private static func extractEmbeddedYearMonth(from text: String) -> (year: Int, month: Int)? {
+        let utf8 = Array(text.utf8)
+        guard utf8.count >= 6 else { return nil }
+        for idx in 0...(utf8.count - 6) {
+            if utf8[idx] == 0x32, utf8[idx + 1] == 0x30, utf8[idx + 2] == 0x32,
+               utf8[idx + 3] >= 0x30, utf8[idx + 3] <= 0x39
+            {
+                let year = 2020 + Int(utf8[idx + 3] - 0x30)
+                let remStart = idx + 4
+                let mStart: Int
+                if remStart < utf8.count, utf8[remStart] == 0x2D {
+                    mStart = remStart + 1
+                } else {
+                    mStart = remStart
+                }
+                guard mStart + 1 < utf8.count,
+                      utf8[mStart] >= 0x30, utf8[mStart] <= 0x39,
+                      utf8[mStart + 1] >= 0x30, utf8[mStart + 1] <= 0x39
+                else {
+                    continue
+                }
+                let month = Int(utf8[mStart] - 0x30) * 10 + Int(utf8[mStart + 1] - 0x30)
+                if (1...12).contains(month) {
+                    return (year, month)
+                }
+            }
+        }
+        return nil
     }
 }
 

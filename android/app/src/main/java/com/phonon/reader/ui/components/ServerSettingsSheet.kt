@@ -140,13 +140,23 @@ fun ServerSettingsSheet(
         onRefreshVpn()
     }
 
-    val filteredCatalog = remember(serverState.catalog, catalogSearch) {
+    val filteredCatalog = remember(serverState.catalog, catalogSearch, preferences.speechModel.repo) {
+        val activeRepo = preferences.speechModel.repo
+        val ordered = serverState.catalog.sortedWith(
+            compareByDescending<CatalogModel> { it.installed }
+                .thenByDescending { it.installed && it.id == activeRepo }
+                .thenByDescending { it.runScore }
+                .thenBy { it.name.lowercase() }
+        )
         val q = catalogSearch.trim().lowercase()
         if (q.isEmpty()) {
-            serverState.catalog
+            ordered
         } else {
-            serverState.catalog.filter {
-                it.name.lowercase().contains(q) || it.id.lowercase().contains(q)
+            ordered.filter {
+                it.name.lowercase().contains(q) ||
+                    it.id.lowercase().contains(q) ||
+                    it.releaseDate.lowercase().contains(q) ||
+                    it.runFitLabel.lowercase().contains(q)
             }
         }
     }
@@ -1288,26 +1298,31 @@ private fun CatalogModelRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
+        val scoreHigh = item.runScore >= 80
+        val scoreBg = if (scoreHigh) palette.badgeOkBg else palette.badgeWarnBg
+        val scoreFg = if (scoreHigh) palette.badgeOkFg else palette.badgeWarnFg
+
+        Column(
             modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(if (item.installed) palette.badgeOkBg else palette.surface),
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(10.dp))
+                .background(scoreBg)
+                .border(1.dp, scoreFg.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = when {
-                    isActive -> Icons.Rounded.CheckCircle
-                    item.installed -> Icons.Rounded.CloudDone
-                    else -> Icons.Rounded.CloudDownload
-                },
-                contentDescription = null,
-                tint = when {
-                    isActive -> palette.playbackAccent
-                    item.installed -> palette.badgeOkFg
-                    else -> palette.textMuted
-                },
-                modifier = Modifier.size(17.dp)
+            Text(
+                text = "${item.runScore}/100",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = scoreFg,
+                maxLines = 1
+            )
+            Text(
+                text = item.runFitLabel,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scoreFg,
+                maxLines = 1
             )
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1320,8 +1335,16 @@ private fun CatalogModelRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = item.id,
+                text = "Released ${item.releaseDate} · ~${item.sizeMb} MB",
                 fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = item.id,
+                fontSize = 10.5.sp,
                 color = palette.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1330,7 +1353,7 @@ private fun CatalogModelRow(
         Text(
             text = when {
                 isActive -> "Active"
-                item.installed -> "Cached"
+                item.installed -> "Downloaded"
                 else -> "Download"
             },
             fontSize = 11.sp,

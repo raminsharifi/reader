@@ -325,6 +325,7 @@ struct SpeechVoiceSectionView: View {
 struct SpeechCatalogSectionView: View {
     private struct IndexedCatalogEntry: Identifiable {
         let entry: SpeechCatalogEntry
+        let assessment: SpeechModelAssessment
         let occurrence: Int
 
         var id: String {
@@ -346,12 +347,31 @@ struct SpeechCatalogSectionView: View {
         appModel.speechSettings
     }
 
+    private var hardwareProfile: SpeechModelHardwareProfile {
+        let trimmedDraft = settings.backendURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedDraft.isEmpty {
+            return .localMac()
+        }
+        let remoteDevice = settings.activeTarget.isRemote ? settings.activeTarget.model?.device : nil
+        return .remoteServer(device: remoteDevice)
+    }
+
+    private var sortedCatalogModels: [SpeechCatalogEntry] {
+        SpeechModelCatalogScorer.sortedDownloadedFirst(
+            settings.catalogModels,
+            activeID: activeModelID,
+            hardware: hardwareProfile
+        )
+    }
+
     private var indexedModels: [IndexedCatalogEntry] {
+        let hw = hardwareProfile
         var counts: [String: Int] = [:]
-        return settings.catalogModels.map { entry in
+        return sortedCatalogModels.map { entry in
             let occurrence = counts[entry.id, default: 0]
             counts[entry.id] = occurrence + 1
-            return IndexedCatalogEntry(entry: entry, occurrence: occurrence)
+            let assessment = SpeechModelCatalogScorer.assess(entry, hardware: hw)
+            return IndexedCatalogEntry(entry: entry, assessment: assessment, occurrence: occurrence)
         }
     }
 
@@ -360,9 +380,11 @@ struct SpeechCatalogSectionView: View {
         guard !query.isEmpty else { return indexedModels }
         return indexedModels.filter { item in
             let entry = item.entry
-            let statusWord = entry.isInstalled ? "installed" : "download"
+            let statusWord = entry.isInstalled ? "installed downloaded" : "download"
             return entry.name.localizedCaseInsensitiveContains(query)
                 || entry.id.localizedCaseInsensitiveContains(query)
+                || item.assessment.releaseDate.localizedCaseInsensitiveContains(query)
+                || item.assessment.fitLabel.localizedCaseInsensitiveContains(query)
                 || statusWord.localizedCaseInsensitiveContains(query)
         }
     }
@@ -510,6 +532,7 @@ struct SpeechCatalogSectionView: View {
 
     private func catalogRow(for item: IndexedCatalogEntry) -> some View {
         let entry = item.entry
+        let assessment = item.assessment
         let palette = style.palette
         let isActive = activeModelID == entry.id && item.occurrence == 0
         let statusLabel = entry.isInstalled ? "Installed" : "Download"
@@ -519,7 +542,13 @@ struct SpeechCatalogSectionView: View {
         return Button {
             onSelectEntry(entry)
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                ModelRunScoreBadgeView(
+                    score: assessment.score,
+                    fitLabel: assessment.fitLabel,
+                    style: style
+                )
+
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(entry.name)
@@ -535,6 +564,11 @@ struct SpeechCatalogSectionView: View {
                                 .accessibilityHidden(true)
                         }
                     }
+
+                    Text("Released \(assessment.releaseDate) · ~\(assessment.sizeMB) MB")
+                        .font(style.typography.uiBadgeFont)
+                        .foregroundStyle(palette.textMuted.color)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if entry.id != entry.name {
                         Text(entry.id)
@@ -564,18 +598,250 @@ struct SpeechCatalogSectionView: View {
         }
         .buttonStyle(.plain)
         .disabled(!appModel.canConfigureSpeech)
-        .accessibilityLabel(catalogRowAccessibilityLabel(entry: entry, isActive: isActive))
+        .accessibilityLabel(
+            catalogRowAccessibilityLabel(
+                entry: entry,
+                assessment: assessment,
+                isActive: isActive
+            )
+        )
         .accessibilityHint("Configures this model on the speech server")
         .accessibilityIdentifier(item.accessibilityID)
     }
 
-    private func catalogRowAccessibilityLabel(entry: SpeechCatalogEntry, isActive: Bool) -> String {
-        var parts: [String] = [entry.name]
+    private func catalogRowAccessibilityLabel(
+        entry: SpeechCatalogEntry,
+        assessment: SpeechModelAssessment,
+        isActive: Bool
+    ) -> String {
+        var parts: [String] = [
+            "Score \(assessment.score) out of 100 (\(assessment.fitLabel))",
+            entry.name,
+            "Released \(assessment.releaseDate)",
+        ]
         parts.append(entry.isInstalled ? "Installed" : "Download on demand")
         if isActive {
             parts.append("Currently active")
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// Pre-download hardware compatibility score badge placed directly in front of each model row.
+struct ModelRunScoreBadgeView: View {
+    let score: Int
+    let fitLabel: String
+    let style: ReaderThemeStyle
+
+    var body: some View {
+        let palette = style.palette
+        let isHighFit = score >= 80
+        let bgColor = isHighFit ? palette.badgeOKBackground.color : palette.badgeWarningBackground.color
+        let fgColor = isHighFit ? palette.badgeOKForeground.color : palette.badgeWarningForeground.color
+
+        VStack(spacing: 1) {
+            Text("\(score)/100")
+                .font(style.typography.uiBadgeFont.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(fgColor)
+                .lineLimit(1)
+
+            Text(fitLabel)
+                .font(.system(size: (10.0 * style.typography.dynamicTypeScale).rounded(), weight: .semibold))
+                .foregroundStyle(fgColor)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(minWidth: 62)
+        .background(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .fill(bgColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .strokeBorder(fgColor.opacity(0.35), lineWidth: style.borderWidth)
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+/// Curated Local Mac Hugging Face model list displayed when `Backend URL` is blank, showing
+/// downloaded models first, live Mac hardware runnability scores in front of each model, and release dates.
+struct LocalMacModelsQuickSectionView: View {
+    let appModel: AppModel
+    let style: ReaderThemeStyle
+    let onSelectRepo: @MainActor (String) -> Void
+
+    private var settings: SpeechSettingsModel {
+        appModel.speechSettings
+    }
+
+    private var hardwareProfile: SpeechModelHardwareProfile {
+        .localMac()
+    }
+
+    private var activeLocalRepo: String {
+        guard !settings.activeTarget.isRemote else { return "" }
+        return settings.activeTarget.model?.repo ?? "gradium/phonon-31m-en"
+    }
+
+    private static func isHuggingFaceRepoCached(_ repo: String) -> Bool {
+        let env = ProcessInfo.processInfo.environment
+        let hubPath: String
+        if let explicit = env["HF_HUB_CACHE"], !explicit.isEmpty {
+            hubPath = (explicit as NSString).expandingTildeInPath
+        } else if let hfHome = env["HF_HOME"], !hfHome.isEmpty {
+            hubPath = ((hfHome as NSString).expandingTildeInPath as NSString).appendingPathComponent("hub")
+        } else {
+            hubPath = (NSHomeDirectory() as NSString).appendingPathComponent(".cache/huggingface/hub")
+        }
+        let folder = "models--" + repo.replacingOccurrences(of: "/", with: "--")
+        let snapshotsPath = ((hubPath as NSString).appendingPathComponent(folder) as NSString)
+            .appendingPathComponent("snapshots")
+        guard let children = try? FileManager.default.contentsOfDirectory(atPath: snapshotsPath) else {
+            return false
+        }
+        return children.contains { !$0.hasPrefix(".") }
+    }
+
+    private var sortedLocalEntries: [(entry: SpeechCatalogEntry, assessment: SpeechModelAssessment)] {
+        let hw = hardwareProfile
+        var candidates: [SpeechCatalogEntry] = [
+            SpeechCatalogEntry(
+                id: "gradium/phonon-31m-en",
+                name: "Gradium Phonon 31M English",
+                isInstalled: settings.defaultWeightsReady || Self.isHuggingFaceRepoCached("gradium/phonon-31m-en"),
+                releaseDate: "Nov 2025",
+                sizeMB: 128
+            ),
+            SpeechCatalogEntry(
+                id: "facebook/mms-tts-eng",
+                name: "Meta MMS-TTS English (VITS)",
+                isInstalled: Self.isHuggingFaceRepoCached("facebook/mms-tts-eng")
+                    || (!settings.activeTarget.isRemote && settings.activeTarget.model?.repo == "facebook/mms-tts-eng"),
+                releaseDate: "May 2023",
+                sizeMB: 142
+            ),
+            SpeechCatalogEntry(
+                id: "hexgrad/Kokoro-82M",
+                name: "Kokoro 82M Neural TTS",
+                isInstalled: Self.isHuggingFaceRepoCached("hexgrad/Kokoro-82M")
+                    || (!settings.activeTarget.isRemote && settings.activeTarget.model?.repo == "hexgrad/Kokoro-82M"),
+                releaseDate: "Jan 2025",
+                sizeMB: 168
+            ),
+        ]
+
+        if !settings.activeTarget.isRemote,
+           let customModel = settings.activeTarget.model,
+           !candidates.contains(where: { $0.id == customModel.repo })
+        {
+            candidates.append(
+                SpeechCatalogEntry(
+                    id: customModel.repo,
+                    name: customModel.repo,
+                    isInstalled: settings.selectedModelCached,
+                    releaseDate: nil,
+                    sizeMB: nil
+                )
+            )
+        }
+
+        let ordered = SpeechModelCatalogScorer.sortedDownloadedFirst(
+            candidates,
+            activeID: activeLocalRepo,
+            hardware: hw
+        )
+        return ordered.map { ($0, SpeechModelCatalogScorer.assess($0, hardware: hw)) }
+    }
+
+    var body: some View {
+        let palette = style.palette
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Local Mac Models")
+                    .font(style.typography.uiTitleFont)
+                    .foregroundStyle(palette.text.color)
+
+                Text(hardwareProfile.deviceKind == "metal" ? "Scored for Apple Silicon Metal" : "Scored for This Mac")
+                    .font(style.typography.uiBadgeFont)
+                    .foregroundStyle(palette.textMuted.color)
+
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(sortedLocalEntries, id: \.entry.id) { pair in
+                    let entry = pair.entry
+                    let assessment = pair.assessment
+                    let isActive = !settings.activeTarget.isRemote && activeLocalRepo == entry.id
+                    let statusLabel = entry.isInstalled ? "Downloaded" : "Download"
+                    let statusVariant: ReaderBadgeVariant = entry.isInstalled ? .ok : .neutral
+                    let statusSymbol = entry.isInstalled ? "checkmark.circle.fill" : "arrow.down.circle"
+
+                    Button {
+                        onSelectRepo(entry.id)
+                    } label: {
+                        HStack(alignment: .center, spacing: 10) {
+                            ModelRunScoreBadgeView(
+                                score: assessment.score,
+                                fitLabel: assessment.fitLabel,
+                                style: style
+                            )
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(entry.name)
+                                        .font(style.typography.uiBodyFont.weight(isActive ? .semibold : .medium))
+                                        .foregroundStyle(palette.text.color)
+                                        .multilineTextAlignment(.leading)
+
+                                    if isActive {
+                                        Image(systemName: "checkmark")
+                                            .font(style.typography.uiBadgeFont.weight(.bold))
+                                            .foregroundStyle(palette.accent.color)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+
+                                Text("Released \(assessment.releaseDate) · ~\(assessment.sizeMB) MB · \(entry.id)")
+                                    .font(style.typography.uiBadgeFont)
+                                    .foregroundStyle(palette.textMuted.color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            ReaderStatusBadge(statusLabel, variant: statusVariant, symbolName: statusSymbol)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: style.metrics.surfaceCornerRadius, style: .continuous)
+                                .fill((isActive ? palette.highlightBackground : palette.surfaceAlt).color)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: style.metrics.surfaceCornerRadius, style: .continuous)
+                                .strokeBorder(
+                                    (isActive ? palette.accent : palette.border).color,
+                                    lineWidth: isActive ? style.metrics.emphasizedBorderWidth : style.borderWidth
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!appModel.canConfigureSpeech)
+                    .accessibilityLabel(
+                        "Score \(assessment.score) out of 100 (\(assessment.fitLabel)), \(entry.name), Released \(assessment.releaseDate), \(entry.isInstalled ? "Downloaded" : "Download on demand")"
+                    )
+                    .accessibilityIdentifier("reader.speech.localCatalog.row.\(entry.id)")
+                }
+            }
+        }
+        .padding(14)
+        .readerSurfaceCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reader.speech.localCatalog.section")
     }
 }
 

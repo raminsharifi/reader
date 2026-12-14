@@ -196,8 +196,12 @@ impl WorkerSpeechHooks for SpeechRouterWorkerHooks {
             }
         }
 
+        let local_model = args
+            .get("model")
+            .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()));
+
         self.router
-            .synthesize(text, voice, lang, speed)
+            .synthesize_with_local_model(text, voice, lang, speed, local_model)
             .map_err(|e| EngineError::InvalidOperation(e.to_string()))
     }
 
@@ -264,15 +268,23 @@ impl WorkerSpeechHooks for SpeechRouterWorkerHooks {
                 json!({})
             } else {
                 progress("loading", -1);
-                json!({
-                    "repo": trimmed_repo,
-                    "engine": "phonon",
-                    "path": resolve_local_model_cache_path(trimmed_repo),
-                    "device": self.router.local_hardware().device_id(),
-                    "revision": "local",
-                    "languages": ["en"],
-                    "voices": ["default", "Easton"],
-                })
+                match self
+                    .router
+                    .local_hardware()
+                    .prepare_local_model(trimmed_repo)
+                {
+                    Ok(Some(prepared_model)) => prepared_model,
+                    Ok(None) => json!({
+                        "repo": trimmed_repo,
+                        "engine": "phonon",
+                        "path": resolve_local_model_cache_path(trimmed_repo),
+                        "device": self.router.local_hardware().device_id(),
+                        "revision": "local",
+                        "languages": ["en"],
+                        "voices": ["default", "Easton"],
+                    }),
+                    Err(err) => return Err(EngineError::InvalidOperation(err.to_string())),
+                }
             };
 
             let mut patch = serde_json::Map::new();

@@ -13,6 +13,10 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::local_hardware::{LocalHardwareConfig, LocalHardwareEngine, LocalSpeechError};
+use crate::model_scoring::{
+    HardwareScoringTarget, assess_catalog_model, compare_catalog_entries,
+    extract_package_size_bytes,
+};
 use crate::ssh_session::{CudaSshConfig, CudaSshError, CudaSshManager, CudaStatus};
 use crate::target::{ComputeTarget, SshTarget, TargetParseError, normalize_backend};
 use crate::wav::{
@@ -47,6 +51,18 @@ pub struct SpeechCatalogEntry {
     pub id: String,
     pub name: String,
     pub installed: bool,
+    /// Pre-download hardware runnability score (`1..=100`, higher = faster & safer memory headroom).
+    #[serde(default)]
+    pub run_score: u8,
+    /// Concise hardware fit tier (`"Instant"`, `"Fast"`, `"Smooth"`, `"Good"`, `"Heavy"`, `"Low VRAM"`, `"NPU Only"`).
+    #[serde(default)]
+    pub run_fit: String,
+    /// Human-readable model release date (`"Nov 2025"`, `"Mar 2026"`, `"Oct 2026"`).
+    #[serde(default)]
+    pub release_date: String,
+    /// Estimated download / weight footprint in MiB.
+    #[serde(default)]
+    pub size_mb: u32,
 }
 
 /// Active model metadata returned by [`SpeechRouter::configure_speech`].
@@ -528,7 +544,8 @@ impl SpeechRouter {
     }
 
     /// List registered and installable `audio.cpp` v0.9.8 TTS packages (`/v1/models` +
-    /// `/v1/ui/models/package-sizes`), matching `list_speech_catalog` in `speech.py`.
+    /// `/v1/ui/models/package-sizes`), enriched with hardware runnability scores, release dates,
+    /// and sorted with **downloaded (`installed == true`) models first**.
     pub fn list_speech_catalog(
         &self,
         backend_override: Option<&str>,
@@ -536,12 +553,38 @@ impl SpeechRouter {
         let backend = self.resolve_backend_url(backend_override)?;
         let model_ids = self.list_speech_models(Some(&backend))?;
 
+        let active_ssh_gpu = match self.status() {
+            CudaStatus::ConnectedCudaSsh { gpu_name, .. } => Some(gpu_name),
+            _ => None,
+        };
+        let health_json = self
+            .http_get(&backend, "/health", None, Duration::from_secs(6))
+            .ok()
+            .and_then(|r| check_and_parse_json_object(r).ok())
+            .map(Value::Object);
+        let scoring_target = HardwareScoringTarget::from_server_health(
+            health_json.as_ref(),
+            active_ssh_gpu.as_deref(),
+        );
+        let catalog_names = audio_cpp_package_catalog();
+
         let mut registered: Vec<SpeechCatalogEntry> = model_ids
             .into_iter()
-            .map(|id| SpeechCatalogEntry {
-                name: id.clone(),
-                id,
-                installed: true,
+            .map(|id| {
+                let display_name = catalog_names
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| id.clone());
+                let assessment = assess_catalog_model(&id, &display_name, None, &scoring_target);
+                SpeechCatalogEntry {
+                    id,
+                    name: display_name,
+                    installed: true,
+                    run_score: assessment.run_score,
+                    run_fit: assessment.run_fit,
+                    release_date: assessment.release_date,
+                    size_mb: assessment.size_mb,
+                }
             })
             .collect();
 
@@ -552,10 +595,19 @@ impl SpeechRouter {
             Duration::from_secs(15),
         )?;
         if matches!(resp.status().as_u16(), 403 | 404) {
+            registered.sort_by(|a, b| {
+                compare_catalog_entries(
+                    a.installed,
+                    a.run_score,
+                    &a.name,
+                    b.installed,
+                    b.run_score,
+                    &b.name,
+                )
+            });
             return Ok(registered);
         }
 
-        let catalog_names = audio_cpp_package_catalog();
         let body = check_and_parse_json_object(resp)?;
         let entries = body.get("data").and_then(Value::as_array).ok_or_else(|| {
             SpeechError::BackendModel(
@@ -563,7 +615,7 @@ impl SpeechRouter {
             )
         })?;
 
-        let mut packages: Vec<SpeechCatalogEntry> = Vec::new();
+        let mut all_entries: Vec<SpeechCatalogEntry> = Vec::new();
         for entry in entries {
             let Some(obj) = entry.as_object() else {
                 continue;
@@ -576,19 +628,37 @@ impl SpeechRouter {
             };
             if !is_json_truthy(obj.get("load_target")) {
                 continue;
-            }
+            };
+            let was_registered = registered.iter().any(|r| r.id == pkg_id);
             registered.retain(|r| r.id != pkg_id);
-            let installed = obj.get("installed").and_then(Value::as_bool) == Some(true);
-            packages.push(SpeechCatalogEntry {
+            let installed =
+                was_registered || obj.get("installed").and_then(Value::as_bool) == Some(true);
+            let reported_bytes = extract_package_size_bytes(obj);
+            let assessment =
+                assess_catalog_model(pkg_id, display_name, reported_bytes, &scoring_target);
+            all_entries.push(SpeechCatalogEntry {
                 id: pkg_id.to_string(),
                 name: display_name.clone(),
                 installed,
+                run_score: assessment.run_score,
+                run_fit: assessment.run_fit,
+                release_date: assessment.release_date,
+                size_mb: assessment.size_mb,
             });
         }
 
-        packages.sort_by_key(|item| item.name.to_lowercase());
-        registered.extend(packages);
-        Ok(registered)
+        all_entries.extend(registered);
+        all_entries.sort_by(|a, b| {
+            compare_catalog_entries(
+                a.installed,
+                a.run_score,
+                &a.name,
+                b.installed,
+                b.run_score,
+                &b.name,
+            )
+        });
+        Ok(all_entries)
     }
 
     /// Configure, install (if managed), load, and test a speech model on `backend_url` (or the
@@ -671,6 +741,19 @@ impl SpeechRouter {
         lang: &str,
         speed: f64,
     ) -> Result<Vec<u8>, SpeechError> {
+        self.synthesize_with_local_model(text, voice, lang, speed, None)
+    }
+
+    /// Synthesize speech, passing an optional local Hugging Face `SpeechModel` JSON descriptor
+    /// when routed to local Mac/Linux hardware (`Metal` / `MPS` / `CPU`).
+    pub fn synthesize_with_local_model(
+        &self,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        speed: f64,
+        local_model: Option<&Value>,
+    ) -> Result<Vec<u8>, SpeechError> {
         let clamped_speed = speed.clamp(MIN_SPEED, MAX_SPEED);
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -697,9 +780,13 @@ impl SpeechRouter {
                 Ok(wav) => Ok(wav),
                 Err(err) if self.should_fallback_from_ssh_error(&err) => {
                     self.fallback_to_local_after_ssh_drop(err.to_string());
-                    Ok(self
-                        .local_hardware
-                        .synthesize(trimmed, voice, lang, clamped_speed)?)
+                    Ok(self.local_hardware.synthesize_with_model(
+                        trimmed,
+                        voice,
+                        lang,
+                        clamped_speed,
+                        None,
+                    )?)
                 }
                 Err(err) => Err(err),
             },
@@ -723,9 +810,13 @@ impl SpeechRouter {
                         engine_label: self.local_hardware.engine_label(),
                     });
                 }
-                Ok(self
-                    .local_hardware
-                    .synthesize(trimmed, voice, lang, clamped_speed)?)
+                Ok(self.local_hardware.synthesize_with_model(
+                    trimmed,
+                    voice,
+                    lang,
+                    clamped_speed,
+                    local_model,
+                )?)
             }
         }
     }

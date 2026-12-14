@@ -77,7 +77,11 @@ data class SpeechModelConfig(
 data class CatalogModel(
     val id: String,
     val name: String,
-    val installed: Boolean
+    val installed: Boolean,
+    val runScore: Int = 90,
+    val runFitLabel: String = "Fast",
+    val releaseDate: String = "Dec 2025",
+    val sizeMb: Int = 120
 )
 
 @Immutable

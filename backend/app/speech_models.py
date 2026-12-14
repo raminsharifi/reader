@@ -131,11 +131,23 @@ def _ensure_transformers() -> None:
     importlib.invalidate_caches()
 
 
-def _device(cuda_available: bool, *, engine: str) -> str:
-    requested = get_settings().reader_tts_device
-    if requested == "cuda" and not cuda_available:
-        raise SpeechModelError(f"CUDA is required, but {engine} cannot use it. Check the NVIDIA driver and CUDA runtime.")
-    return "cuda" if requested != "cpu" and cuda_available else "cpu"
+def _device(cuda_available: bool, *, engine: str, metal_device: str | None = None) -> str:
+    requested = (get_settings().reader_tts_device or "auto").strip().lower()
+    if requested == "cpu":
+        return "cpu"
+    if requested == "cuda":
+        if not cuda_available:
+            raise SpeechModelError(f"CUDA is required, but {engine} cannot use it. Check the NVIDIA driver and CUDA runtime.")
+        return "cuda"
+    if requested in {"metal", "mps"}:
+        if not metal_device:
+            raise SpeechModelError(f"Apple Metal acceleration is required, but {engine} cannot use Metal on this Mac.")
+        return metal_device
+    if cuda_available:
+        return "cuda"
+    if metal_device:
+        return metal_device
+    return "cpu"
 
 
 @lru_cache(maxsize=2)
@@ -181,8 +193,9 @@ def _transformers_pipeline(path: str, device: str):
 
     from transformers import pipeline
 
+    pipeline_device: int | str = 0 if device == "cuda" else ("mps" if device == "mps" else -1)
     return pipeline(
-        "text-to-speech", model=path, device=0 if device == "cuda" else -1,
+        "text-to-speech", model=path, device=pipeline_device,
         trust_remote_code=False, model_kwargs={"use_safetensors": True},
     )
 
@@ -217,15 +230,30 @@ def synthesize_model(text: str, voice: str, lang: str, speed: float, model: Spee
 def _prepare_phonon(repo: str, snapshot: Path, config: dict) -> SpeechModel:
     import ptts
 
-    device = _device(any(str(device).startswith("cuda") for device in ptts.available_devices()), engine="Phonon")
+    avail = [str(device).lower() for device in getattr(ptts, "available_devices", lambda: ())()]
+    has_cuda = any(d.startswith("cuda") for d in avail)
+    has_metal = any(d.startswith("metal") for d in avail)
+    settings = get_settings()
+    device = _device(has_cuda, engine="Phonon", metal_device="metal" if has_metal else None)
     languages = tuple(config.get("languages") or ("en",))
     lang = "en" if "en" in languages else languages[0]
-    quant = get_settings().phonon_quant
+    configured_quant = settings.phonon_quant
+    quant = None if (device == "metal" and (not configured_quant or configured_quant.lower().startswith("q"))) else configured_quant
+
+    def _load_on(target_dev: str, target_quant: str | None):
+        try:
+            return ptts.TTS(str(snapshot), lang=lang, quant=target_quant, device=target_dev)
+        except Exception:
+            return ptts.TTS(f"hf://{repo}", revision=snapshot.name, lang=lang, quant=target_quant, device=target_dev)
+
     try:
-        engine = ptts.TTS(str(snapshot), lang=lang, quant=quant, device=device)
-    except Exception:
-        # ptts downloads the configured quantization and any assets it needs.
-        engine = ptts.TTS(f"hf://{repo}", revision=snapshot.name, lang=lang, quant=quant, device=device)
+        engine = _load_on(device, quant)
+    except (NotImplementedError, FileNotFoundError, OSError, RuntimeError):
+        if device == "metal" and (settings.reader_tts_device or "auto") == "auto":
+            device = "cpu"
+            engine = _load_on("cpu", configured_quant)
+        else:
+            raise
     if not engine.synth(_SAMPLE, voice="default").size:
         raise SpeechModelError("The Phonon model produced no audio for its default voice.")
     return SpeechModel(repo, "phonon", str(snapshot), device, snapshot.name, tuple(engine.languages), tuple(engine.voices))
@@ -250,13 +278,23 @@ def _prepare_transformers(repo: str, snapshot: Path) -> SpeechModel:
     _ensure_transformers()
     import torch
 
-    device = _device(torch.cuda.is_available(), engine="PyTorch")
+    mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+    mps_available = bool(mps_backend is not None and callable(getattr(mps_backend, "is_available", None)) and mps_backend.is_available())
+    cuda_available = bool(getattr(torch, "cuda", None) is not None and torch.cuda.is_available())
+    device = _device(cuda_available, engine="PyTorch", metal_device="mps" if mps_available else None)
     if device == "cuda":
         # The same server process must be able to run the model after the download.
         torch.empty(1, device="cuda")
     model = SpeechModel(repo, "transformers", str(snapshot), device, snapshot.name)
     try:
         synthesize_model(_SAMPLE, "default", "en", 1.0, model)
+    except (NotImplementedError, RuntimeError):
+        if device == "mps" and (get_settings().reader_tts_device or "auto") == "auto":
+            _transformers_pipeline.cache_clear()
+            model = SpeechModel(repo, "transformers", str(snapshot), "cpu", snapshot.name)
+            synthesize_model(_SAMPLE, "default", "en", 1.0, model)
+        else:
+            raise
     except OSError:
         # An earlier download may have cached weights without all processor files.
         snapshot_download(repo, revision=snapshot.name, allow_patterns=_RUNTIME_FILES)

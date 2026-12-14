@@ -112,10 +112,15 @@ class TailscaleSpeechClientTest {
 
         val catalog = client.listSpeechCatalog(baseUrl)
         assertEquals(2, catalog.size)
-        assertEquals("Chatterbox Q8_0 GGUF", catalog[0].name)
-        assertEquals(false, catalog[0].installed)
-        assertEquals("Gradium Phonon 31M EN Q8_0 GGUF", catalog[1].name)
-        assertEquals(true, catalog[1].installed)
+        // Downloaded (`installed == true`) models must appear FIRST, with pre-download run score & release date!
+        assertEquals("Gradium Phonon 31M EN Q8_0 GGUF", catalog[0].name)
+        assertEquals(true, catalog[0].installed)
+        assertTrue(catalog[0].runScore >= 95)
+        assertEquals("Nov 2025", catalog[0].releaseDate)
+        assertEquals("Chatterbox Q8_0 GGUF", catalog[1].name)
+        assertEquals(false, catalog[1].installed)
+        assertTrue(catalog[1].runScore in 80..95)
+        assertEquals("May 2025", catalog[1].releaseDate)
 
         val config = client.configureSpeech(baseUrl, "")
         assertEquals(SpeechEngineKind.AUDIO_CPP, config.engine)

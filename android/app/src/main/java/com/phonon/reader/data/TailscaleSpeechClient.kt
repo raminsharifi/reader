@@ -22,6 +22,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -192,17 +193,50 @@ class TailscaleSpeechClient(
 
     suspend fun listSpeechCatalog(backendUrl: String): List<CatalogModel> = withContext(Dispatchers.IO) {
         val backend = normalizeBackend(backendUrl)
-        val registered = linkedMapOf<String, CatalogModel>()
-        for (modelId in listSpeechModels(backend)) {
-            registered[modelId] = CatalogModel(id = modelId, name = modelId, installed = true)
+        val rawRegisteredIds = listSpeechModels(backend)
+        val catalogNames = catalogProvider()
+
+        var deviceKind = "cuda"
+        var usableMemoryMb = 12288
+        runCatching {
+            executeGet(backend, "/health").use { healthResp ->
+                if (healthResp.isSuccessful) {
+                    val hObj = parseJsonObject(healthResp)
+                    deviceKind = hObj["backend"].asStringOrNull()?.trim()?.lowercase()?.ifEmpty { "cuda" } ?: "cuda"
+                    usableMemoryMb = when (deviceKind) {
+                        "metal", "mps" -> 16384
+                        "cuda", "rocm" -> 12288
+                        else -> 8192
+                    }
+                    for (memKey in listOf("vram_mb", "total_vram_mb", "memory_mb")) {
+                        val reported = (hObj[memKey] as? JsonPrimitive)?.intOrNull
+                        if (reported != null && reported >= 512) {
+                            usableMemoryMb = reported
+                            break
+                        }
+                    }
+                }
+            }
         }
 
-        val catalogNames = catalogProvider()
-        val packages = mutableListOf<CatalogModel>()
+        val registered = linkedMapOf<String, CatalogModel>()
+        for (modelId in rawRegisteredIds) {
+            val displayName = catalogNames[modelId] ?: modelId
+            registered[modelId] = buildScoredCatalogModel(
+                id = modelId,
+                name = displayName,
+                installed = true,
+                deviceKind = deviceKind,
+                usableMemoryMb = usableMemoryMb,
+                reportedBytes = null
+            )
+        }
+
+        val allEntries = mutableListOf<CatalogModel>()
 
         executeGet(backend, "/v1/ui/models/package-sizes").use { response ->
             if (response.code == 403 || response.code == 404) {
-                return@withContext registered.values.toList()
+                return@withContext sortCatalogModelsDownloadedFirst(registered.values.toList())
             }
             val body = parseJsonObject(response)
             val entries = body["data"] as? JsonArray
@@ -213,13 +247,202 @@ class TailscaleSpeechClient(
                 val displayName = catalogNames[pkgId] ?: continue
                 // In audio.cpp v0.9.8, load_target is a JSON object e.g. {"family":"kitten_tts"}
                 if (!isJsonTruthy(obj["load_target"])) continue
-                registered.remove(pkgId)
-                val installed = obj["installed"].asBooleanOrNull() == true
-                packages.add(CatalogModel(id = pkgId, name = displayName, installed = installed))
+                val wasRegistered = registered.remove(pkgId) != null
+                val installed = wasRegistered || obj["installed"].asBooleanOrNull() == true
+                val reportedBytes = listOf("total_bytes", "size_bytes", "download_bytes")
+                    .firstNotNullOfOrNull { k -> (obj[k] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L } }
+                allEntries.add(
+                    buildScoredCatalogModel(
+                        id = pkgId,
+                        name = displayName,
+                        installed = installed,
+                        deviceKind = deviceKind,
+                        usableMemoryMb = usableMemoryMb,
+                        reportedBytes = reportedBytes
+                    )
+                )
             }
         }
 
-        registered.values + packages.sortedBy { it.name.lowercase() }
+        allEntries.addAll(registered.values)
+        sortCatalogModelsDownloadedFirst(allEntries)
+    }
+
+    private fun sortCatalogModelsDownloadedFirst(models: List<CatalogModel>): List<CatalogModel> =
+        models.sortedWith(
+            compareByDescending<CatalogModel> { it.installed }
+                .thenByDescending { it.runScore }
+                .thenBy { it.name.lowercase() }
+        )
+
+    private fun buildScoredCatalogModel(
+        id: String,
+        name: String,
+        installed: Boolean,
+        deviceKind: String,
+        usableMemoryMb: Int,
+        reportedBytes: Long?
+    ): CatalogModel {
+        val lowerId = id.trim().lowercase()
+        val lowerName = name.trim().lowercase()
+        val releaseDate = resolveCatalogModelReleaseDate(lowerId, lowerName)
+        val sizeMb = if (reportedBytes != null && reportedBytes >= 512L * 1024L) {
+            ((reportedBytes + 524_288L) / 1_048_576L).toInt().coerceAtLeast(1)
+        } else {
+            estimateCatalogModelSizeMb(lowerId, lowerName)
+        }
+
+        if ((lowerId.contains("rk3588") || lowerName.contains("rk3588") || lowerName.contains("rknn")) &&
+            !deviceKind.contains("rk3588") && !deviceKind.contains("rknn")
+        ) {
+            return CatalogModel(id, name, installed, 15, "NPU Only", releaseDate, sizeMb)
+        }
+        if (lowerId == "vocos_mel_24khz" || lowerId == "auk_vae_f32") {
+            return CatalogModel(id, name, installed, 58, "Vocoder", releaseDate, sizeMb)
+        }
+
+        val runtimeMb = sizeMb * 1.28f + 180f
+        val memRatio = runtimeMb / usableMemoryMb.coerceAtLeast(1024).toFloat()
+        if (memRatio > 1.05f) {
+            val lowScore = (34f - (memRatio - 1.05f) * 22f).toInt().coerceIn(12, 34)
+            return CatalogModel(id, name, installed, lowScore, "Low VRAM", releaseDate, sizeMb)
+        }
+
+        val isGpu = deviceKind in setOf("cuda", "metal", "mps", "rocm", "vulkan")
+        var raw = if (isGpu) {
+            when {
+                sizeMb <= 95 -> 98f
+                sizeMb <= 220 -> 95f
+                sizeMb <= 550 -> 91f
+                sizeMb <= 950 -> 88f
+                sizeMb <= 1650 -> 83f
+                sizeMb <= 2600 -> 79f
+                sizeMb <= 4600 -> 73f
+                sizeMb <= 7200 -> 63f
+                else -> 54f
+            }
+        } else {
+            when {
+                sizeMb <= 95 -> 92f
+                sizeMb <= 220 -> 87f
+                sizeMb <= 550 -> 78f
+                sizeMb <= 950 -> 71f
+                sizeMb <= 1650 -> 61f
+                sizeMb <= 2600 -> 52f
+                else -> 39f
+            }
+        }
+
+        val isQuant = listOf("q8", "q4", "q3", "q2", "iq3", "ptq").any { lowerId.contains(it) }
+        if (lowerId.contains("phonon_31m") || lowerId == "gradium/phonon-31m-en" ||
+            lowerId.contains("turbo") || lowerId.contains("flash") || lowerId.contains("nano")
+        ) {
+            raw += 1.5f
+        }
+        if (isQuant) {
+            raw += if (isGpu) 1.5f else 2.5f
+        }
+        if (memRatio > 0.78f) {
+            raw -= (memRatio - 0.78f) * 65f + 8f
+        } else if (memRatio > 0.55f) {
+            raw -= (memRatio - 0.55f) * 32f
+        }
+
+        val score = kotlin.math.round(raw).toInt().coerceIn(18, 99)
+        val fit = when {
+            score >= 93 -> "Instant"
+            score >= 84 -> "Fast"
+            score >= 75 -> "Smooth"
+            score >= 62 -> "Good"
+            score >= 42 -> "Heavy"
+            else -> "Low VRAM"
+        }
+        return CatalogModel(id, name, installed, score, fit, releaseDate, sizeMb)
+    }
+
+    private fun estimateCatalogModelSizeMb(lowerId: String, lowerName: String): Int {
+        val combined = "$lowerId $lowerName"
+        val paramsM = when {
+            combined.contains("294k") -> 0.3f
+            lowerId.startsWith("sanotts_") || listOf("1.40m", "1.46m", "1.50m", "1.56m", "1.57m", "1.83m", "2.27m").any { combined.contains(it) } -> 2f
+            combined.contains("_2m_") || combined.contains(" 2m ") -> 2.5f
+            combined.contains("_7m_") || combined.contains(" 7m ") -> 7.5f
+            combined.contains("18m") -> 18f
+            combined.contains("31m") || lowerId == "gradium/phonon-31m-en" -> 31f
+            combined.contains("40m") -> 40f
+            combined.contains("50m") -> 50f
+            combined.contains("80m") || combined.contains("82m") || lowerId.contains("kokoro") -> 82f
+            combined.contains("100m") -> 100f
+            combined.contains("150m") -> 150f
+            combined.contains("357m") || lowerId.contains("magpie") -> 357f
+            combined.contains("7b") -> 7000f
+            combined.contains("4b") -> 4000f
+            combined.contains("2b") -> 2000f
+            combined.contains("1.7b") || combined.contains("1_7b") -> 1700f
+            combined.contains("1.5b") || combined.contains("1_5b") -> 1500f
+            combined.contains(" 1b ") || combined.contains("_1b_") -> 1000f
+            listOf("600m", "0.6b", "0_6b", "06b").any { combined.contains(it) } -> 600f
+            listOf("500m", "0.5b", "0_5b").any { combined.contains(it) } -> 500f
+            lowerId.startsWith("kitten_tts") -> 42f
+            lowerId.startsWith("pocket_tts") -> 75f
+            lowerId.startsWith("piper_") || lowerId.contains("mms-tts") -> 36f
+            lowerId == "vocos_mel_24khz" || listOf("tiny_voca", "inflect_micro", "kale_tts").any { lowerId.contains(it) } -> 28f
+            lowerId.startsWith("fish_drama3_small") -> 900f
+            lowerId.startsWith("fish_drama3") || lowerId.startsWith("minimax_h3") -> 2800f
+            listOf("fish_audio_s2", "voxcpm2", "moss_tts", "firered", "zonos2").any { lowerId.startsWith(it) } -> 1100f
+            lowerId.startsWith("xtts_v2") -> 470f
+            else -> 550f
+        }
+        val bpp = when {
+            listOf("iq3", "q2_", "q3_").any { combined.contains(it) } -> 0.48f
+            combined.contains("q4") || combined.contains("ptq") -> 0.65f
+            combined.contains("q8") -> 1.12f
+            combined.contains("f16") || combined.contains("bf16") -> 2.05f
+            combined.contains("f32") || combined.contains("fp32") -> 3.95f
+            else -> 2.15f
+        }
+        val overhead = if (paramsM < 120f) 28f else 95f
+        return kotlin.math.round(paramsM * bpp + overhead).toInt().coerceIn(12, 28_000)
+    }
+
+    private fun resolveCatalogModelReleaseDate(lowerId: String, lowerName: String): String {
+        val monthNames = arrayOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val ymRegex = Regex("""\b(202\d)-?(0[1-9]|1[0-2])""")
+        val embedded = ymRegex.find(lowerId) ?: ymRegex.find(lowerName)
+        if (embedded != null) {
+            val y = embedded.groupValues[1].toInt()
+            val m = embedded.groupValues[2].toInt().coerceIn(1, 12)
+            return "${monthNames[m]} $y"
+        }
+        val rules = listOf(
+            listOf("vietneu_tts_v3", "vieneu_v3") to (2026 to 7),
+            listOf("lfm3_audio") to (2026 to 5),
+            listOf("fish_drama3", "irodori_tts_v4", "kitten_tts2", "kitten_tts_2", "minimax_h3") to (2026 to 4),
+            listOf("voxtral_", "voxcpm2", "ming3_", "ming_3_0", "dots_tts") to (2026 to 3),
+            listOf("audio8_tts", "confucius4_tts", "firered", "index_tts2_5", "kugelaudio", "miotts", "omnivoice", "pocket_tts_small", "supertonic_3", "voxmel_tts", "zonos3") to (2026 to 2),
+            listOf("auk_", "fish_audio_s2", "inflect_micro", "kale_tts", "libra_tts", "moss_tts", "plapre_3", "qwen3_tts", "soprano_1_1", "sopro_v2") to (2026 to 1),
+            listOf("cosyvoice3", "gigaedge_tts", "irodori_tts_500m", "irodori_tts_600m", "m5_tts", "pocket_tts") to (2025 to 12),
+            listOf("phonon_31m", "phonon_40m", "gradium/phonon", "dramabox", "echo_tts", "habibi_", "lfm2_audio", "neutts_2e", "voicetut_tts") to (2025 to 11),
+            listOf("maya1", "reverb_tts", "sanotts_", "vevo2") to (2025 to 10),
+            listOf("chatterbox_turbo", "index_tts2", "tiny_voca", "vibevoice", "voxcpm1") to (2025 to 9),
+            listOf("kitten_tts_mini", "zipvoice", "zonos2") to (2025 to 8),
+            listOf("breeze_tts_2", "higgs_audio") to (2025 to 7),
+            listOf("magpie_tts") to (2025 to 6),
+            listOf("chatterbox", "glm_tts") to (2025 to 5),
+            listOf("outetts") to (2025 to 4),
+            listOf("orpheus") to (2025 to 3),
+            listOf("kokoro") to (2025 to 1),
+            listOf("xtts") to (2023 to 11),
+            listOf("piper_") to (2023 to 9),
+            listOf("vocos_mel_24khz") to (2023 to 6),
+            listOf("mms-tts") to (2023 to 5)
+        )
+        for ((prefixes, ym) in rules) {
+            if (prefixes.any { lowerId.startsWith(it) || lowerId.contains(it) }) {
+                return "${monthNames[ym.second]} ${ym.first}"
+            }
+        }
+        return "Dec 2025"
     }
 
     suspend fun configureSpeech(

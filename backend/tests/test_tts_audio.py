@@ -335,3 +335,55 @@ def test_native_wsola_rejects_non_float32_buffers_without_leaking_exports(monkey
         lambda name: "env cc" if name == "CC" else None,
     )
     assert _resolve_compiler() == ["env", "cc"]
+
+
+def test_phonon_tts_engine_auto_selects_apple_silicon_metal_and_falls_back_cleanly(monkeypatch):
+    from app import tts_engine as tts_mod
+
+    init_calls = []
+
+    class MetalAwareFakeTTS:
+        def __init__(self, model, *, lang, quant=None, device=None):
+            init_calls.append((model, lang, quant, device))
+            if device == "metal" and quant is not None and str(quant).startswith("q"):
+                raise NotImplementedError("quantization (q8_0) is CPU/CUDA only, not Metal")
+            if model == "q8-only-offline-model" and device == "metal":
+                raise FileNotFoundError("model.safetensors missing offline")
+            self.device = "Metal (Apple M3 Pro)" if device == "metal" else "cpu"
+
+        def stream(self, text, voice):
+            yield np.full(1600, 0.2, dtype=np.float32)
+
+    fake_ptts = SimpleNamespace(
+        TTS=MetalAwareFakeTTS,
+        available_devices=lambda: ["metal", "cpu"],
+    )
+    monkeypatch.setattr(tts_mod, "_import_ptts", lambda: fake_ptts)
+    monkeypatch.setattr(
+        tts_mod,
+        "get_settings",
+        lambda: SimpleNamespace(
+            phonon_sample_rate=24000,
+            phonon_voice="Easton",
+            phonon_lang="en",
+            phonon_model="hf://gradium/phonon-31m-en",
+            phonon_quant="q8",
+            phonon_offline=True,
+            reader_tts_device="auto",
+        ),
+    )
+
+    engine = PhononTTSEngine()
+    wav = engine.synthesize_wav("Hello Metal GPU", voice="Easton", model="metal-ready-model")
+    assert wav.startswith(b"RIFF")
+    assert init_calls == [("metal-ready-model", "en", None, "metal")]
+    assert engine.active_device_description() == "Metal (Apple M3 Pro)"
+
+    # When offline cache only has q8 GGUF without safetensors, auto mode falls back to q8 CPU cleanly.
+    init_calls.clear()
+    wav_fallback = engine.synthesize_wav("Offline q8 fallback", voice="Easton", model="q8-only-offline-model")
+    assert wav_fallback.startswith(b"RIFF")
+    assert init_calls == [
+        ("q8-only-offline-model", "en", None, "metal"),
+        ("q8-only-offline-model", "en", "q8", "cpu"),
+    ]

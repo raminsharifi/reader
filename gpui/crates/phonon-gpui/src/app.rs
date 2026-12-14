@@ -3789,9 +3789,27 @@ impl PhononReaderApp {
                                 let badge_text = if item.active {
                                     "Active"
                                 } else if item.installed {
-                                    "Installed"
+                                    "Downloaded"
                                 } else {
                                     "Download"
+                                };
+                                let score = if item.run_score == 0 { 90 } else { item.run_score };
+                                let fit_label = if item.run_fit.is_empty() {
+                                    "Fast".to_string()
+                                } else {
+                                    item.run_fit.clone()
+                                };
+                                let release_text = if item.release_date.is_empty() {
+                                    "Dec 2025".to_string()
+                                } else {
+                                    item.release_date.clone()
+                                };
+                                let (score_bg, score_fg) = if score >= 84 {
+                                    (tokens.ocr_badge_bg(), tokens.ocr_badge_fg())
+                                } else if score >= 62 {
+                                    (tokens.warn_badge_bg(), tokens.warn_badge_fg())
+                                } else {
+                                    (tokens.danger_badge_bg(), tokens.danger_badge_fg())
                                 };
 
                                 div()
@@ -3827,14 +3845,63 @@ impl PhononReaderApp {
                                             .flex_row()
                                             .justify_between()
                                             .items_center()
+                                            .gap_2p5()
                                             .child(
                                                 div()
-                                                    .text_sm()
-                                                    .text_color(tokens.text_primary())
-                                                    .child(format!(
-                                                        "{} ({} MB)",
-                                                        item.name, item.size_mb
-                                                    )),
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .child(
+                                                        // Pre-download Hardware Runnability Score badge right in front of the model
+                                                        div()
+                                                            .px_2()
+                                                            .py_1()
+                                                            .rounded_md()
+                                                            .bg(score_bg)
+                                                            .flex()
+                                                            .flex_col()
+                                                            .items_center()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                                    .text_color(score_fg)
+                                                                    .child(format!("{score}/100")),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(10.0))
+                                                                    .text_color(score_fg)
+                                                                    .child(fit_label),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .text_color(tokens.text_primary())
+                                                                    .child(format!(
+                                                                        "{} (~{} MB)",
+                                                                        item.name, item.size_mb
+                                                                    )),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(tokens.text_muted())
+                                                                    .child(format!(
+                                                                        "Released {} • {} • {}",
+                                                                        release_text,
+                                                                        item.family,
+                                                                        item.id
+                                                                    )),
+                                                            ),
+                                                    ),
                                             )
                                             .child(
                                                 div()
@@ -3854,12 +3921,6 @@ impl PhononReaderApp {
                                                     })
                                                     .child(badge_text),
                                             ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(tokens.text_muted())
-                                            .child(format!("{} • {}", item.family, item.id)),
                                     )
                                     .when_some(item.download_progress, |el, prog| {
                                         el.child(

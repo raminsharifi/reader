@@ -3,6 +3,7 @@
 //! the all-in-one Phonon Desktop Reader.
 
 pub mod local_hardware;
+pub mod model_scoring;
 pub mod speech_client;
 pub mod ssh_session;
 pub mod target;
@@ -18,6 +19,10 @@ pub fn parse_compute_target(raw: &str) -> anyhow::Result<ComputeTarget> {
 
 pub use local_hardware::{
     LocalHardwareConfig, LocalHardwareEngine, LocalSpeechError, ManagedLocalAudioCpp,
+};
+pub use model_scoring::{
+    HardwareScoringTarget, ModelCatalogAssessment, assess_catalog_model, compare_catalog_entries,
+    estimate_model_size_mb, extract_package_size_bytes, resolve_model_release_date,
 };
 pub use speech_client::{
     CONFIGURE_TEST_PHRASE, ConfigureSpeechResult, ConfiguredSpeechModel, CudaProgressCallback,

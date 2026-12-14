@@ -296,4 +296,45 @@ struct SpeechPresentationTests {
 
         #expect(SpeechAccessibilityID.catalogRow(for: "dup_model", occurrence: 0) != SpeechAccessibilityID.catalogRow(for: "dup_model", occurrence: 1))
     }
+
+    @Test("SpeechModelCatalogScorer scores hardware fit before download, resolves release dates, and sorts downloaded models first")
+    func catalogScorerDownloadedFirstScoresAndReleaseDates() {
+        let cuda12GB = SpeechModelHardwareProfile.remoteServer(device: "cuda", usableMemoryMB: 12_227)
+        let entries: [SpeechCatalogEntry] = [
+            SpeechCatalogEntry(id: "voxtral_4b_tts_2603_bf16", name: "Voxtral 4B TTS 2603 BF16 GGUF", isInstalled: false),
+            SpeechCatalogEntry(id: "kokoro_82m_generator_rk3588", name: "Kokoro 82M NPU Generator RKNN (RK3588)", isInstalled: false),
+            SpeechCatalogEntry(id: "pocket_tts_english_q8_0", name: "PocketTTS English Q8_0 GGUF", isInstalled: true),
+            SpeechCatalogEntry(id: "kitten_tts2_20261021_q8_0", name: "Kitten TTS 2 2026-10-21 Q8 GGUF", isInstalled: false),
+            SpeechCatalogEntry(id: "gradium_phonon_31m_en_q8_0", name: "Phonon 31m English Q8_0 GGUF", isInstalled: true),
+        ]
+
+        let sorted = SpeechModelCatalogScorer.sortedDownloadedFirst(
+            entries,
+            activeID: "pocket_tts_english_q8_0",
+            hardware: cuda12GB
+        )
+
+        // Downloaded (`isInstalled == true`) models appear FIRST (active installed model at index 0)
+        #expect(sorted[0].id == "pocket_tts_english_q8_0")
+        #expect(sorted[1].id == "gradium_phonon_31m_en_q8_0")
+        #expect(sorted[0].isInstalled && sorted[1].isInstalled)
+        #expect(sorted.dropFirst(2).allSatisfy { !$0.isInstalled })
+
+        // Un-downloaded models are ordered from best hardware score to lowest
+        #expect(sorted[2].id == "kitten_tts2_20261021_q8_0")
+        #expect(sorted.last?.id == "kokoro_82m_generator_rk3588")
+
+        let phononA = SpeechModelCatalogScorer.assess(entries[4], hardware: cuda12GB)
+        let kittenA = SpeechModelCatalogScorer.assess(entries[3], hardware: cuda12GB)
+        let voxtralA = SpeechModelCatalogScorer.assess(entries[0], hardware: cuda12GB)
+        let rkA = SpeechModelCatalogScorer.assess(entries[1], hardware: cuda12GB)
+
+        #expect(phononA.score >= 95)
+        #expect(phononA.releaseDate == "Nov 2025")
+        #expect(kittenA.releaseDate == "Oct 2026")
+        #expect(voxtralA.releaseDate == "Mar 2026")
+        #expect(phononA.score > voxtralA.score)
+        #expect(rkA.score == 15)
+        #expect(rkA.fitLabel == "NPU Only")
+    }
 }
