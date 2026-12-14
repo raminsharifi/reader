@@ -9,6 +9,7 @@ public struct DocumentTOCView: View {
     private let entries: [TOCEntry]
     private let activeSectionIndex: Int?
     private let format: DocumentFormat
+    private let isPlaying: Bool
     private let canNavigatePrevious: Bool
     private let canNavigateNext: Bool
     private let onSelectSection: @MainActor @Sendable (Int) -> Void
@@ -27,6 +28,7 @@ public struct DocumentTOCView: View {
         entries: [TOCEntry],
         activeSectionIndex: Int? = nil,
         format: DocumentFormat = .epub,
+        isPlaying: Bool = false,
         canNavigatePrevious: Bool = false,
         canNavigateNext: Bool = false,
         onSelectSection: @escaping @MainActor @Sendable (Int) -> Void = { _ in },
@@ -36,6 +38,7 @@ public struct DocumentTOCView: View {
         self.entries = entries
         self.activeSectionIndex = activeSectionIndex
         self.format = format
+        self.isPlaying = isPlaying
         self.canNavigatePrevious = canNavigatePrevious
         self.canNavigateNext = canNavigateNext
         self.onSelectSection = onSelectSection
@@ -86,6 +89,7 @@ public struct DocumentTOCView: View {
                 if rows.isEmpty {
                     NavigationEmptyStateView(
                         symbolName: "list.bullet.indent",
+                        illustratedScene: .toc,
                         title: "No table of contents",
                         message: "Use Previous and Next below to move between \(format.sectionUnitPlural).",
                         accessibilityIdentifier: ReaderNavigationAccessibilityID.tocEmptyState
@@ -233,13 +237,20 @@ public struct DocumentTOCView: View {
                 focusedNodeID = row.id
                 onSelectSection(row.sectionIndex)
             } label: {
-                Text(row.title)
-                    .font(style.typography.uiBodyFont.weight(row.isActive ? .semibold : .regular))
-                    .foregroundStyle(foregroundColor.color)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text(row.title)
+                        .font(style.typography.uiBodyFont.weight(row.isActive ? .semibold : .regular))
+                        .foregroundStyle(foregroundColor.color)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if row.isActive {
+                        MiniHarmonicWaveBadgeView(isAnimating: isPlaying)
+                            .readerThemeStyle(style)
+                    }
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(row.title)

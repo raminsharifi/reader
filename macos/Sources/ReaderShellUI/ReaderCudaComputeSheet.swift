@@ -34,6 +34,13 @@ public struct ReaderCudaComputeSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    CudaTunnelTopologyGraphicView(
+                        isRemoteActive: shellModel.isRemoteComputeActive,
+                        isConnecting: settings.isConfiguring,
+                        isSSH: shellModel.isRemoteCudaSSHActive
+                    )
+                    .readerThemeStyle(style)
+
                     if shellModel.isRemoteComputeActive {
                         activeRemoteStatusCard
                     }

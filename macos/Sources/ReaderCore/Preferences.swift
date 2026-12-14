@@ -1,16 +1,55 @@
 import Foundation
 
-/// Visual reading theme identifier matching `desktop/theme.cpp` and `library_store.py`.
+/// Art-directed visual reading theme identifier preserving backward-compatible wire keys
+/// (`.dark`, `.light`, `.sepia`) alongside creative multi-tone studio palettes.
 public enum ReaderTheme: String, Hashable, Codable, Sendable, CaseIterable {
     case dark = "dark"
-    case light = "light"
+    case abyss = "abyss"
+    case solaris = "solaris"
+    case sakura = "sakura"
+    case matcha = "matcha"
+    case nordic = "nordic"
     case sepia = "sepia"
+    case light = "light"
 
     public var displayName: String {
         switch self {
-        case .dark: "Obsidian Dark"
-        case .light: "Light"
-        case .sepia: "Sepia"
+        case .dark: "Obsidian Emerald"
+        case .abyss: "Bioluminescent Abyss"
+        case .solaris: "Solaris Sunset"
+        case .sakura: "Cyber-Sakura Dusk"
+        case .matcha: "Kyoto Moss & Gold"
+        case .nordic: "Nordic Glacier"
+        case .sepia: "Illuminated Vellum"
+        case .light: "Atelier Porcelain"
+        }
+    }
+
+    /// Concise 1-word label for compact inline gem pills where full titles appear on hover/VoiceOver.
+    public var shortDisplayName: String {
+        switch self {
+        case .dark: "Emerald"
+        case .abyss: "Abyss"
+        case .solaris: "Solaris"
+        case .sakura: "Sakura"
+        case .matcha: "Matcha"
+        case .nordic: "Nordic"
+        case .sepia: "Vellum"
+        case .light: "Porcelain"
+        }
+    }
+
+    /// Evocative art-direction subtitle surfaced in the Palette Studio gallery and tooltips.
+    public var moodSubtitle: String {
+        switch self {
+        case .dark: "Volcanic ink & luminous mint-jade"
+        case .abyss: "Mariana indigo & bioluminescent cyan"
+        case .solaris: "Velvet plum-umber & molten coral"
+        case .sakura: "Tokyo twilight & electric blossom"
+        case .matcha: "Cedar-moss night & kintsugi gold"
+        case .nordic: "Frosted arctic mist & borealis emerald"
+        case .sepia: "Gilded parchment & antique gold-leaf"
+        case .light: "Alabaster paper & studio ultramarine"
         }
     }
 

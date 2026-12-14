@@ -13,6 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,6 +88,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -96,12 +100,17 @@ import com.phonon.reader.model.SearchHit
 import com.phonon.reader.model.TocEntry
 import com.phonon.reader.ui.ExportUiState
 import com.phonon.reader.ui.motion.Spatial3DMath
+import com.phonon.reader.ui.motion.SpatialParallaxState
 import com.phonon.reader.ui.motion.rememberSpatialParallaxState
 import com.phonon.reader.ui.motion.spatialStaggeredEntrance
 import com.phonon.reader.ui.motion.tactile3DPress
 import com.phonon.reader.ui.screens.TactileRotarySpeedArcDial
 import com.phonon.reader.ui.shaders.AcousticOrbMode
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderClockMode
+import com.phonon.reader.ui.shaders.ShaderTimeSource
+import com.phonon.reader.ui.shaders.acousticNebulaBackdrop
+import com.phonon.reader.ui.shaders.floatingConstellationParticles
 import com.phonon.reader.ui.shaders.harmonicAcousticOrb
 import com.phonon.reader.ui.shaders.opticalGlassBevel
 import com.phonon.reader.ui.shaders.rememberPhononShaderClock
@@ -110,9 +119,12 @@ import com.phonon.reader.ui.theme.ReaderPalette
 import com.phonon.reader.ui.theme.ReaderPalettes
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Unified 30dp Fresnel-Crowned Spatial Glass Sheet Shell wrapping all 5 modal bottom sheets.
@@ -884,40 +896,93 @@ fun AppearanceAndExportSheet(
     val palette = LocalReaderPalette.current
     val motionScale = LocalSystemMotionScale.current
     val reducedMotion = motionScale == 0f
-    val orbClock = rememberPhononShaderClock(active = exportState.isExporting && !reducedMotion)
+    val orbClock = rememberPhononShaderClock(
+        mode = when {
+            reducedMotion -> ShaderClockMode.SUSPENDED
+            exportState.isExporting -> ShaderClockMode.FULL_RATE
+            else -> ShaderClockMode.AMBIENT_30FPS
+        }
+    )
 
     SpatialGlassSheetShell(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
-            Text(
-                text = "Spatial Studio & Typography",
-                fontFamily = FontFamily.Serif,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.text
-            )
-
-            // Multi-Plane 3D Theme Selector Cards
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Spatial Studio & Typography",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text
+                    )
+                    Text(
+                        text = "${palette.label} · ${palette.tagline}",
+                        fontSize = 11.5.sp,
+                        color = palette.playbackAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IridescentPaletteGemButton(
+                    palette = palette,
+                    showLabel = false,
+                    gemSize = 34.dp,
+                    shaderClock = orbClock,
+                    onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(preferences.theme)) }
+                )
+            }
+
+            // 2-Row Horizontal 3D Art-Directed Palette Gallery (All 9 Creative Palettes)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .spatialStaggeredEntrance(index = 0, reducedMotion = reducedMotion),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ReaderPalettes.all.forEach { option ->
-                    Theme3DSelectorCard(
-                        option = option,
-                        selected = preferences.theme == option.id,
-                        activeAccent = palette.accent,
-                        reducedMotion = reducedMotion,
-                        onClick = { onSelectTheme(option.id) },
-                        modifier = Modifier.weight(1f)
-                    )
+                val galleryScroll = rememberScrollState()
+                val topRow = remember { ReaderPalettes.all.take(5) }
+                val bottomRow = remember { ReaderPalettes.all.drop(5) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(galleryScroll),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        topRow.forEach { option ->
+                            Theme3DSelectorCard(
+                                option = option,
+                                selected = preferences.theme == option.id,
+                                activeAccent = palette.accent,
+                                reducedMotion = reducedMotion,
+                                onClick = { onSelectTheme(option.id) },
+                                modifier = Modifier.width(110.dp)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        bottomRow.forEach { option ->
+                            Theme3DSelectorCard(
+                                option = option,
+                                selected = preferences.theme == option.id,
+                                activeAccent = palette.accent,
+                                reducedMotion = reducedMotion,
+                                onClick = { onSelectTheme(option.id) },
+                                modifier = Modifier.width(110.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1042,12 +1107,28 @@ fun AppearanceAndExportSheet(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "${(wavFraction * 100f).roundToInt()}%",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.accentFg
-                        )
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    color = palette.surface.copy(alpha = 0.86f),
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = palette.glassBorder,
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${(wavFraction * 100f).roundToInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.text,
+                                maxLines = 1
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier.weight(1f),
@@ -1418,6 +1499,7 @@ private fun Theme3DSelectorCard(
 
     Column(
         modifier = modifier
+            .heightIn(min = 108.dp)
             .graphicsLayer {
                 val p = tiltProgress.value
                 if (!reducedMotion && p != 0f) {
@@ -1443,9 +1525,9 @@ private fun Theme3DSelectorCard(
                 color = if (selected) activeAccent else option.border,
                 shape = outerShape
             )
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 5.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         // Plane 2: Floating miniature reader page sheet
         Column(
@@ -1485,14 +1567,30 @@ private fun Theme3DSelectorCard(
                     )
                 }
             }
-            // Simulated miniature text line
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(option.textMuted.copy(alpha = 0.45f))
-            )
+            // Tri-tone chromatic aurora & foil gems
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(option.accent)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(option.accentSecondary)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(option.foilAccent)
+                )
+            }
             // Plane 3: Elevated miniature spoken sentence lens pill
             Box(
                 modifier = Modifier
@@ -1513,15 +1611,388 @@ private fun Theme3DSelectorCard(
             )
         }
 
-        Text(
-            text = option.label,
-            fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) option.text else option.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 26.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = option.label,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                letterSpacing = (-0.1).sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) option.text else option.textMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Jewel-Like 3D Iridescent Faceted Palette Gem Button for quick access to the 9-Palette Studio
+ * directly from `LibraryScreen`'s top studio bar and `ReaderScreen`'s floating header bar.
+ *
+ * Pre-allocates all 8 octagonal prism facet `Path`s and `Paint`s inside `drawWithCache`
+ * so `onDrawBehind` executes with ZERO object allocations!
+ */
+@Composable
+fun IridescentPaletteGemButton(
+    palette: ReaderPalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showLabel: Boolean = false,
+    gemSize: Dp = 32.dp,
+    shaderClock: ShaderTimeSource? = null,
+    parallaxState: SpatialParallaxState? = null
+) {
+    val reducedMotion = LocalSystemMotionScale.current == 0f
+    val pillShape = CircleShape
+
+    Row(
+        modifier = modifier
+            .tactile3DPress(
+                directionalTiltYDeg = 10f,
+                pressPitchXDeg = 9f,
+                pressedScale = 0.90f,
+                onClick = onClick
+            )
+            .clip(pillShape)
+            .background(palette.surfaceAlt.copy(alpha = 0.88f))
+            .border(1.dp, palette.foilAccent.copy(alpha = 0.52f), pillShape)
+            .then(
+                if (shaderClock != null && parallaxState != null) {
+                    Modifier.opticalGlassBevel(
+                        palette = palette,
+                        cornerRadius = 20.dp,
+                        timeProvider = shaderClock::timeSeconds,
+                        tiltXProvider = parallaxState::tiltX,
+                        tiltYProvider = parallaxState::tiltY,
+                        accentOverride = palette.foilAccent
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(
+                start = if (showLabel) 6.dp else 4.dp,
+                end = if (showLabel) 11.dp else 4.dp,
+                top = 4.dp,
+                bottom = 4.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(gemSize - 8.dp)
+                .drawWithCache {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val outerR = minOf(size.width, size.height) * 0.48f
+                    val tableR = outerR * 0.48f
+                    val sides = 8
+
+                    val facetPaths = Array(sides) { Path() }
+                    val tablePath = Path()
+                    for (i in 0 until sides) {
+                        val a0 = (i.toFloat() / sides) * 2f * PI.toFloat() - PI.toFloat() * 0.5f
+                        val a1 = ((i + 1).toFloat() / sides) * 2f * PI.toFloat() - PI.toFloat() * 0.5f
+                        val ox0 = cx + cos(a0) * outerR
+                        val oy0 = cy + sin(a0) * outerR
+                        val ox1 = cx + cos(a1) * outerR
+                        val oy1 = cy + sin(a1) * outerR
+                        val ix0 = cx + cos(a0) * tableR
+                        val iy0 = cy + sin(a0) * tableR
+                        val ix1 = cx + cos(a1) * tableR
+                        val iy1 = cy + sin(a1) * tableR
+
+                        facetPaths[i].apply {
+                            moveTo(ix0, iy0)
+                            lineTo(ox0, oy0)
+                            lineTo(ox1, oy1)
+                            lineTo(ix1, iy1)
+                            close()
+                        }
+                        if (i == 0) tablePath.moveTo(ix0, iy0) else tablePath.lineTo(ix0, iy0)
+                    }
+                    tablePath.close()
+
+                    val facetColors = intArrayOf(
+                        palette.accent.toArgb(),
+                        palette.accentSecondary.toArgb(),
+                        palette.foilAccent.toArgb(),
+                        palette.auroraTertiary.toArgb(),
+                        palette.playbackAccent.toArgb(),
+                        palette.auroraSecondary.toArgb(),
+                        palette.foilAccent.toArgb(),
+                        palette.accentSecondary.toArgb()
+                    )
+                    val facetPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                    }
+                    val tablePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            cx - tableR,
+                            cy - tableR,
+                            cx + tableR,
+                            cy + tableR,
+                            intArrayOf(
+                                Color.White.copy(alpha = 0.92f).toArgb(),
+                                palette.foilAccent.toArgb(),
+                                palette.accent.toArgb()
+                            ),
+                            floatArrayOf(0f, 0.45f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val strutPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 0.8.dp.toPx()
+                        color = Color.White.copy(alpha = 0.62f).toArgb()
+                    }
+
+                    onDrawBehind {
+                        val native = drawContext.canvas.nativeCanvas
+                        val t = if (reducedMotion || shaderClock == null) 0f else shaderClock.timeSeconds()
+                        val save = native.save()
+                        if (!reducedMotion && shaderClock != null) {
+                            native.rotate(sin(t * 0.9f) * 14f, cx, cy)
+                        }
+                        for (i in 0 until sides) {
+                            facetPaint.color = facetColors[i]
+                            val shimmer = if (reducedMotion || shaderClock == null) {
+                                0.88f
+                            } else {
+                                0.68f + 0.32f * (0.5f + 0.5f * sin(t * 2.4f + i * 0.78f))
+                            }
+                            facetPaint.alpha = (shimmer * 255f).toInt().coerceIn(120, 255)
+                            native.drawPath(facetPaths[i], facetPaint)
+                            native.drawPath(facetPaths[i], strutPaint)
+                        }
+                        native.drawPath(tablePath, tablePaint)
+                        native.drawPath(tablePath, strutPaint)
+                        native.restoreToCount(save)
+                    }
+                }
         )
+
+        if (showLabel) {
+            Text(
+                text = palette.label.substringBefore(" "),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Floating 3D Spatial Palette Studio Modal accessible from both `LibraryScreen` and `ReaderScreen`.
+ * Showcases all 9 art-directed creative palettes in a 3x3 tactile 3D gallery beneath a live
+ * morphing Tri-Aurora & Constellation preview banner.
+ */
+@Composable
+fun Spatial3DPaletteStudioModal(
+    selectedTheme: ReaderThemeId,
+    onSelectTheme: (ReaderThemeId) -> Unit,
+    onDismiss: () -> Unit,
+    shaderClock: ShaderTimeSource? = null,
+    parallaxState: SpatialParallaxState? = null
+) {
+    val palette = LocalReaderPalette.current
+    val reducedMotion = LocalSystemMotionScale.current == 0f
+    val localClock = shaderClock ?: rememberPhononShaderClock(
+        mode = if (reducedMotion) ShaderClockMode.SUSPENDED else ShaderClockMode.AMBIENT_30FPS
+    )
+    val parallax = parallaxState ?: rememberSpatialParallaxState(enabled = !reducedMotion)
+
+    val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entrance.snapTo(1f)
+        } else {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 300f)
+            )
+        }
+    }
+
+    val modalShape = RoundedCornerShape(28.dp)
+    val previewShape = RoundedCornerShape(20.dp)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 16.dp)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .graphicsLayer {
+                    val p = entrance.value
+                    alpha = p.coerceIn(0f, 1f)
+                    if (!reducedMotion) {
+                        cameraDistance = 15f * density
+                        val inv = 1f - p
+                        rotationX = inv * 14f - parallax.tiltY() * 2.2f
+                        rotationY = parallax.tiltX() * 2.2f
+                        val s = 0.91f + 0.09f * p
+                        scaleX = s
+                        scaleY = s
+                        translationY = inv * 22.dp.toPx()
+                    }
+                }
+                .clip(modalShape)
+                .background(palette.surface.copy(alpha = if (palette.isDark) 0.95f else 0.98f))
+                .border(1.dp, palette.glassBorder, modalShape)
+                .opticalGlassBevel(
+                    palette = palette,
+                    cornerRadius = 28.dp,
+                    timeProvider = localClock::timeSeconds,
+                    tiltXProvider = parallax::tiltX,
+                    tiltYProvider = parallax::tiltY,
+                    accentOverride = palette.foilAccent
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Live Morphing Tri-Aurora & Constellation Showcase Header Stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(previewShape)
+                    .acousticNebulaBackdrop(
+                        palette = palette,
+                        timeProvider = localClock::timeSeconds,
+                        speakingEnergyProvider = { 0.42f },
+                        tiltXProvider = parallax::tiltX,
+                        tiltYProvider = parallax::tiltY
+                    )
+                    .floatingConstellationParticles(
+                        palette = palette,
+                        timeProvider = localClock::timeSeconds,
+                        speakingEnergyProvider = { 0.42f },
+                        tiltXProvider = parallax::tiltX,
+                        tiltYProvider = parallax::tiltY,
+                        reducedMotion = reducedMotion
+                    )
+                    .border(1.dp, palette.foilAccent.copy(alpha = 0.45f), previewShape)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "PALETTE ATELIER · 9 EDITIONS",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp,
+                            color = palette.foilAccent
+                        )
+                        Text(
+                            text = palette.label,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text
+                        )
+                        Text(
+                            text = palette.tagline,
+                            fontSize = 12.sp,
+                            color = palette.textMuted
+                        )
+                    }
+
+                    // Quick Cycle Next Gem Action
+                    Row(
+                        modifier = Modifier
+                            .tactile3DPress(
+                                directionalTiltYDeg = 10f,
+                                pressedScale = 0.92f,
+                                onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(selectedTheme)) }
+                            )
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                            .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "Next Gem",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accentFg
+                        )
+                    }
+                }
+            }
+
+            // 3x3 Art-Directed 3D Palette Studio Grid (All 9 Palettes)
+            val rows = remember { ReaderPalettes.all.chunked(3) }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                rows.forEachIndexed { rowIdx, rowPalettes ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .spatialStaggeredEntrance(index = rowIdx, reducedMotion = reducedMotion),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        rowPalettes.forEach { option ->
+                            Theme3DSelectorCard(
+                                option = option,
+                                selected = selectedTheme == option.id,
+                                activeAccent = palette.accent,
+                                reducedMotion = reducedMotion,
+                                onClick = { onSelectTheme(option.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Done Capsule
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .tactile3DPress(
+                        pressedScale = 0.95f,
+                        onClick = onDismiss
+                    )
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt)
+                    .border(1.dp, palette.glassBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Done · Keep ${palette.label}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text
+                )
+            }
+        }
     }
 }
 

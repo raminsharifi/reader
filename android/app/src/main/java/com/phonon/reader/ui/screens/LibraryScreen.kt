@@ -84,18 +84,23 @@ import com.phonon.reader.model.DocumentFormat
 import com.phonon.reader.model.LibraryEntry
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
+import com.phonon.reader.ui.components.IridescentPaletteGemButton
 import com.phonon.reader.ui.motion.Book3DCard
 import com.phonon.reader.ui.motion.CoverVisualAsset
 import com.phonon.reader.ui.motion.Spatial3DMath
 import com.phonon.reader.ui.motion.SpatialParallaxState
+import com.phonon.reader.ui.motion.drawGenerativeCollectorCover
 import com.phonon.reader.ui.motion.rememberCoverVisualAsset
 import com.phonon.reader.ui.motion.rememberSpatialParallaxState
+import com.phonon.reader.ui.motion.resolveGenerativeEditionColors
 import com.phonon.reader.ui.motion.tactile3DPress
 import com.phonon.reader.ui.shaders.AcousticOrbMode
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderClockMode
 import com.phonon.reader.ui.shaders.ShaderTimeSource
 import com.phonon.reader.ui.shaders.SpeechProsodyEnvelope
 import com.phonon.reader.ui.shaders.acousticNebulaBackdrop
+import com.phonon.reader.ui.shaders.floatingConstellationParticles
 import com.phonon.reader.ui.shaders.harmonicAcousticOrb
 import com.phonon.reader.ui.shaders.opticalGlassBevel
 import com.phonon.reader.ui.shaders.rememberPhononShaderClock
@@ -124,6 +129,7 @@ fun LibraryScreen(
     onOpenEntry: (LibraryEntry) -> Unit,
     onDeleteEntry: (LibraryEntry) -> Unit,
     onDismissBanner: () -> Unit,
+    onOpenPaletteStudio: () -> Unit = {},
     shaderClock: ShaderTimeSource? = null,
     parallaxState: SpatialParallaxState? = null,
     isSpeaking: Boolean = false,
@@ -183,7 +189,7 @@ fun LibraryScreen(
         }
     }
 
-    val libraryClockActive = !reducedMotion && (
+    val libraryFullRateActive = !reducedMotion && (
         isEntranceAwake ||
             isActivelyInteracting ||
             isInteractionSettleAwake ||
@@ -192,14 +198,19 @@ fun LibraryScreen(
             isSpeaking
         )
     val latestOnVisualActivity by rememberUpdatedState(onVisualActivityChanged)
-    LaunchedEffect(libraryClockActive) {
-        latestOnVisualActivity(libraryClockActive)
+    LaunchedEffect(libraryFullRateActive) {
+        latestOnVisualActivity(libraryFullRateActive)
     }
     DisposableEffect(Unit) {
         onDispose { latestOnVisualActivity(false) }
     }
 
-    val clock = shaderClock ?: rememberPhononShaderClock(active = libraryClockActive)
+    val standaloneClockMode = when {
+        reducedMotion -> ShaderClockMode.SUSPENDED
+        libraryFullRateActive -> ShaderClockMode.FULL_RATE
+        else -> ShaderClockMode.AMBIENT_30FPS
+    }
+    val clock = shaderClock ?: rememberPhononShaderClock(mode = standaloneClockMode)
     val parallax = parallaxState ?: rememberSpatialParallaxState(enabled = !reducedMotion)
     val prosody = prosodyEnvelope ?: rememberSpeechProsodyEnvelope(
         shaderClock = clock,
@@ -270,6 +281,14 @@ fun LibraryScreen(
                 tiltXProvider = parallax::tiltX,
                 tiltYProvider = parallax::tiltY
             )
+            .floatingConstellationParticles(
+                palette = palette,
+                timeProvider = clock::timeSeconds,
+                speakingEnergyProvider = prosody::energy,
+                tiltXProvider = parallax::tiltX,
+                tiltYProvider = parallax::tiltY,
+                reducedMotion = reducedMotion
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -282,7 +301,7 @@ fun LibraryScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Floating Glassmorphic Top Studio Bar with Optical Glass Fresnel Rim
+            // 1. Floating Glassmorphic Top Studio Bar with Optical Glass Fresnel Rim & Iridescent Palette Gem
             item(key = "studio-top-bar", contentType = "studio_header") {
                 FloatingGlassStudioBar(
                     preferences = preferences,
@@ -294,7 +313,8 @@ fun LibraryScreen(
                     reducedMotion = reducedMotion,
                     onOpenFilePicker = onOpenFilePicker,
                     onOpenQuickRead = onOpenQuickRead,
-                    onOpenServerSettings = onOpenServerSettings
+                    onOpenServerSettings = onOpenServerSettings,
+                    onOpenPaletteStudio = onOpenPaletteStudio
                 )
             }
 
@@ -580,7 +600,8 @@ private fun FloatingGlassStudioBar(
     reducedMotion: Boolean,
     onOpenFilePicker: () -> Unit,
     onOpenQuickRead: () -> Unit,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onOpenPaletteStudio: () -> Unit
 ) {
     val palette = LocalReaderPalette.current
     val shape = RoundedCornerShape(26.dp)
@@ -641,7 +662,7 @@ private fun FloatingGlassStudioBar(
                 )
             }
 
-            // Live Tailscale Homelab 3D Status Beacon Orb
+            // Quick-Access 3D Iridescent Palette Gem + Live Tailscale Homelab 3D Status Beacon Orb
             val beaconPrimary = if (homelabConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
             val beaconSecondary = if (homelabConnected) Color(0xFF38BDF8) else Color(0xFFFDE68A)
             val statusLabel = when {
@@ -651,37 +672,51 @@ private fun FloatingGlassStudioBar(
             }
 
             Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(palette.surfaceAlt.copy(alpha = 0.85f))
-                    .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
-                    .tactile3DPress(onClick = onOpenServerSettings)
-                    .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
+                IridescentPaletteGemButton(
+                    palette = palette,
+                    onClick = onOpenPaletteStudio,
+                    showLabel = true,
+                    gemSize = 31.dp,
+                    shaderClock = shaderClock,
+                    parallaxState = parallaxState
+                )
+
+                Row(
                     modifier = Modifier
-                        .size(20.dp)
-                        .harmonicAcousticOrb(
-                            primaryColor = beaconPrimary,
-                            secondaryColor = beaconSecondary,
-                            timeProvider = shaderClock::timeSeconds,
-                            speakingEnergyProvider = { if (homelabConnected) 0.72f else 0.25f },
-                            modeProvider = {
-                                if (homelabConnected) AcousticOrbMode.SPEAKING else AcousticOrbMode.PAUSED
-                            }
-                        )
-                )
-                Text(
-                    text = statusLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 118.dp)
-                )
+                        .clip(CircleShape)
+                        .background(palette.surfaceAlt.copy(alpha = 0.85f))
+                        .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
+                        .tactile3DPress(onClick = onOpenServerSettings)
+                        .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(19.dp)
+                            .harmonicAcousticOrb(
+                                primaryColor = beaconPrimary,
+                                secondaryColor = beaconSecondary,
+                                timeProvider = shaderClock::timeSeconds,
+                                speakingEnergyProvider = { if (homelabConnected) 0.72f else 0.25f },
+                                modeProvider = {
+                                    if (homelabConnected) AcousticOrbMode.SPEAKING else AcousticOrbMode.PAUSED
+                                }
+                            )
+                    )
+                    Text(
+                        text = statusLabel,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 98.dp)
+                    )
+                }
             }
         }
 
@@ -1308,7 +1343,7 @@ private fun SpatialCapabilities3DTriptych(
                 icon = Icons.Rounded.DocumentScanner,
                 baseYawDeg = 0f,
                 elevatedCenter = true,
-                accent = palette.auroraSecondary,
+                accent = palette.accentSecondary,
                 shaderClock = shaderClock,
                 parallaxState = parallaxState,
                 reducedMotion = reducedMotion,
@@ -1595,6 +1630,8 @@ private fun SpatialVaultBookCard(
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Miniature3DHardcoverThumbnail(
+            title = entry.title,
+            author = entry.author,
             format = entry.format,
             coverAsset = coverAsset,
             accentGlow = accentGlow,
@@ -1688,6 +1725,8 @@ private fun SpatialVaultBookCard(
  */
 @Composable
 private fun Miniature3DHardcoverThumbnail(
+    title: String,
+    author: String,
     format: DocumentFormat,
     coverAsset: CoverVisualAsset?,
     accentGlow: Color,
@@ -1695,6 +1734,14 @@ private fun Miniature3DHardcoverThumbnail(
     reducedMotion: Boolean
 ) {
     val palette = LocalReaderPalette.current
+    val genSpec = remember(title, author) {
+        Spatial3DMath.computeGenerativeCoverSpec(title, author)
+    }
+    val editionColors = remember(genSpec, palette) {
+        resolveGenerativeEditionColors(genSpec, palette)
+    }
+    val effectiveGlow = coverAsset?.dominantColor ?: editionColors.primaryTint
+    val effectiveSpine = coverAsset?.spineColor ?: editionColors.spineTint
     val coverW = 50.dp
     val coverH = 74.dp
     val foreEdge = 3.5.dp
@@ -1723,7 +1770,7 @@ private fun Miniature3DHardcoverThumbnail(
                         ch * 0.56f,
                         ch * 0.72f,
                         intArrayOf(
-                            accentGlow.copy(alpha = if (palette.isDark) 0.42f else 0.24f).toArgb(),
+                            effectiveGlow.copy(alpha = if (palette.isDark) 0.42f else 0.24f).toArgb(),
                             Color.Transparent.toArgb()
                         ),
                         null,
@@ -1731,7 +1778,7 @@ private fun Miniature3DHardcoverThumbnail(
                     )
                 }
                 val rearBoardPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    color = spineColor.copy(alpha = 0.92f).toArgb()
+                    color = effectiveSpine.copy(alpha = 0.92f).toArgb()
                 }
                 val paperPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
@@ -1775,7 +1822,19 @@ private fun Miniature3DHardcoverThumbnail(
                 .size(width = coverW, height = coverH)
                 .clip(coverShape)
                 .background(palette.surfaceAlt)
-                .border(1.dp, accentGlow.copy(alpha = 0.48f), coverShape)
+                .then(
+                    if (coverAsset == null) {
+                        Modifier.drawGenerativeCollectorCover(
+                            spec = genSpec,
+                            palette = palette,
+                            colors = editionColors,
+                            compact = true
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .border(1.dp, effectiveGlow.copy(alpha = 0.52f), coverShape)
                 .drawWithCache {
                     val spineW = 6.5.dp.toPx()
                     val grooveX = 5.2.dp.toPx()
@@ -1822,16 +1881,27 @@ private fun Miniature3DHardcoverThumbnail(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Icon(
-                    imageVector = when (format) {
-                        DocumentFormat.EPUB -> Icons.Rounded.AutoStories
-                        DocumentFormat.PDF -> Icons.Rounded.PictureAsPdf
-                        DocumentFormat.TEXT -> Icons.Rounded.Description
-                    },
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(21.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.surface.copy(alpha = if (palette.isDark) 0.86f else 0.94f))
+                        .border(
+                            0.6.dp,
+                            editionColors.foilTint.copy(alpha = if (palette.isDark) 0.58f else 0.70f),
+                            RoundedCornerShape(4.dp)
+                        )
+                        .padding(horizontal = 3.5.dp, vertical = 1.5.dp)
+                ) {
+                    Text(
+                        text = genSpec.monogram,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = editionColors.foilTint
+                    )
+                }
             }
         }
     }
@@ -1911,6 +1981,8 @@ private fun Spatial3DConfirmRemovalModal(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Miniature3DHardcoverThumbnail(
+                    title = entry.title,
+                    author = entry.author,
                     format = entry.format,
                     coverAsset = coverAsset,
                     accentGlow = accentGlow,

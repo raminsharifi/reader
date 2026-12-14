@@ -64,6 +64,7 @@ public struct DocumentBookmarksView: View {
                 if items.isEmpty {
                     NavigationEmptyStateView(
                         symbolName: "bookmark",
+                        illustratedScene: .bookmarks,
                         title: "No bookmarks yet",
                         message: canAddBookmark
                             ? "Add a bookmark to save the current passage and jump back anytime."
@@ -165,6 +166,25 @@ public struct DocumentBookmarksView: View {
             .accessibilityLabel("Bookmark current passage")
             .accessibilityIdentifier(ReaderNavigationAccessibilityID.bookmarksAddButton)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            palette.surface.color,
+                            palette.highlightBackground.color.opacity(0.32),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .strokeBorder(palette.border.color, lineWidth: style.borderWidth)
+        )
     }
 
     private func errorBanner(message: String) -> some View {

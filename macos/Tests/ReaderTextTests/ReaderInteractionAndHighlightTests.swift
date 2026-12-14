@@ -317,7 +317,7 @@ struct ReaderInteractionAndHighlightTests {
         // New highlight on chunk 55 is active
         let range55 = try #require(textView.preparedLayout.range(forChunkIndex: 55))
         let attrs55 = layoutManager.temporaryAttributes(atCharacterIndex: range55.utf16Start, effectiveRange: nil)
-        #expect((attrs55[.underlineColor] as? NSColor) == ThemeColor(hex: "#85E5CA").nsColor)
+        #expect((attrs55[.underlineColor] as? NSColor) == ThemeColor(hex: "#6EE7B7").nsColor)
 
         // User selection STILL intact after auto-scroll!
         #expect(textView.selectedRange() == range0.utf16Range)

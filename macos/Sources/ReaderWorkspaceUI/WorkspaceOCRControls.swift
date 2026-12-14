@@ -239,12 +239,20 @@ struct WorkspaceOCRStatusBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(palette.surface.color)
+            .padding(.vertical, 9)
+            .background(
+                LinearGradient(
+                    colors: [
+                        palette.surface.color,
+                        palette.highlightBackground.color.opacity(0.32),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
             .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(palette.border.color)
-                    .frame(height: style.borderWidth)
+                HolographicLaserScanBarView()
+                    .readerThemeStyle(style)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(badge). \(detail)")

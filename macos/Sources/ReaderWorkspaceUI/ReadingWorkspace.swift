@@ -275,7 +275,13 @@ public struct ReadingWorkspace: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.background.color)
+        .background {
+            ZStack {
+                palette.background.color
+                AmbientAuroraBackdropView(variant: .margin)
+                    .readerThemeStyle(style)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(WorkspaceAccessibilityID.root)
         .onAppear {

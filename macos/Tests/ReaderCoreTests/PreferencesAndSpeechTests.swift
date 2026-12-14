@@ -727,4 +727,41 @@ struct PreferencesAndSpeechTests {
             _ = try decoder.decode(PreferencesPatch.self, from: Data(#"{"speed": -1.0}"#.utf8))
         }
     }
+
+    @Test("All 8 creative ReaderTheme palettes round-trip JSON encoding/decoding while 'midnight' remains rejected")
+    func eightCreativeThemesJSONRoundTripAndMidnightRejection() throws {
+        let encoder = ReaderJSON.makeEncoder(sortedKeys: true)
+        let decoder = ReaderJSON.makeDecoder()
+
+        let expectedRawValues = ["dark", "abyss", "solaris", "sakura", "matcha", "nordic", "sepia", "light"]
+        #expect(ReaderTheme.allCases.map(\.rawValue) == expectedRawValues)
+        #expect(!ReaderTheme.allCases.map(\.rawValue).contains("midnight"))
+
+        for theme in ReaderTheme.allCases {
+            #expect(!theme.displayName.isEmpty)
+            #expect(!theme.shortDisplayName.isEmpty)
+            #expect(!theme.moodSubtitle.isEmpty)
+
+            // Direct enum round-trip + case/whitespace tolerance
+            let encodedTheme = try encoder.encode(theme)
+            let decodedTheme = try decoder.decode(ReaderTheme.self, from: encodedTheme)
+            #expect(decodedTheme == theme)
+
+            let paddedUpper = try encoder.encode("  \(theme.rawValue.uppercased())\n")
+            #expect(try decoder.decode(ReaderTheme.self, from: paddedUpper) == theme)
+
+            // ReaderPreferences & PreferencesPatch round-trip
+            let prefs = ReaderPreferences(theme: theme, fontSize: 18)
+            let roundTrippedPrefs = try decoder.decode(ReaderPreferences.self, from: try encoder.encode(prefs))
+            #expect(roundTrippedPrefs.theme == theme)
+
+            let patch = PreferencesPatch.theme(theme)
+            let roundTrippedPatch = try decoder.decode(PreferencesPatch.self, from: try encoder.encode(patch))
+            #expect(roundTrippedPatch.theme == theme)
+        }
+
+        #expect(throws: DecodingError.self) {
+            _ = try decoder.decode(ReaderTheme.self, from: Data(#""midnight""#.utf8))
+        }
+    }
 }

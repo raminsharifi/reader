@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, KeyBinding,
     MouseButton, RenderImage, ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
-    actions, div, img, prelude::*, px, relative, size,
+    actions, div, img, prelude::*, px, relative, rgb, size,
 };
 use gpui_platform::application;
 
@@ -13,12 +13,19 @@ use crate::backend::{
     BlockKind, ComputeMode, CudaConnectStep, DocumentFormat, DocumentSection, LibraryEntry,
     LoadedDocument, PdfViewMode, PlaybackStatus, ReaderBackendHandle, SectionBlock, SidebarTab,
 };
-use crate::cuda_modal::StepVisualState;
-use crate::image_util::decode_render_image;
-use crate::launch_intro::{LaunchOptions, render_launch_intro};
+use crate::cuda_modal::{StepVisualState, render_cuda_topology_canvas};
+use crate::graphics::{
+    EmptySceneKind, VectorIcon, duotone_icon_element, render_ambient_aurora_canvas,
+    render_book_cover_art, render_chapter_crest_canvas, render_empty_illustration_canvas,
+    render_filigree_divider_canvas, render_oscilloscope_canvas, render_palette_gem_swatch,
+    render_palette_preview_canvas, render_radial_progress, render_welcome_sculpture_canvas,
+    vector_icon_element,
+};
+use crate::image_util::{CoverArtSpec, decode_render_image};
+use crate::launch_intro::{LaunchOptions, render_launch_intro, ticker_interval_for_state};
 use crate::state::{ActiveModal, ReaderController};
 use crate::text_input::{TextInput, bind_os_key, register_text_input_bindings};
-use crate::theme::{ReaderTheme, ThemeTokens};
+use crate::theme::{ReaderTheme, ThemeTokens, contrast_ratio};
 
 actions!(
     phonon_reader,
@@ -79,7 +86,7 @@ pub fn run_desktop_app(backend: Arc<dyn ReaderBackendHandle>, options: LaunchOpt
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1380.0), px(880.0)), cx);
         let window_backend = backend.clone();
         let window_options = options.clone();
 
@@ -100,6 +107,8 @@ pub fn run_desktop_app(backend: Arc<dyn ReaderBackendHandle>, options: LaunchOpt
 
 pub struct PhononReaderApp {
     pub controller: ReaderController,
+    anim_epoch: Instant,
+    reduce_motion_env: bool,
     focus_handle: FocusHandle,
     reading_scroll_handle: ScrollHandle,
     search_input: Entity<TextInput>,
@@ -123,24 +132,39 @@ impl PhononReaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let controller =
-            ReaderController::new(backend, options, cfg!(target_os = "macos"), Instant::now());
+        let now = Instant::now();
+        let reduce_motion_env = options.reduce_motion_env;
+        let mut controller =
+            ReaderController::new(backend, options, cfg!(target_os = "macos"), now);
+        if reduce_motion_env || cx.reduce_motion() {
+            controller.apply_reduce_motion(true);
+        }
 
-        let search_input = TextInput::new(cx, "Search all chapters & pages…", "");
-        let cuda_address_input = TextInput::new(
+        let focus_handle = cx.focus_handle();
+
+        let search_input = TextInput::new_with_return_focus(
+            cx,
+            "Search all chapters & pages…",
+            "",
+            focus_handle.clone(),
+        );
+        let cuda_address_input = TextInput::new_with_return_focus(
             cx,
             "user@cuda-host, ssh://user@host:2222, or https://gpu-server:8765",
             "",
+            focus_handle.clone(),
         );
-        let model_url_input = TextInput::new(
+        let model_url_input = TextInput::new_with_return_focus(
             cx,
             "Leave empty for embedded local engine, or https://host:8765",
             controller.model_settings.backend_url.clone(),
+            focus_handle.clone(),
         );
-        let model_id_input = TextInput::new(
+        let model_id_input = TextInput::new_with_return_focus(
             cx,
             "gradium/phonon-31m-en",
             controller.model_settings.model_id.clone(),
+            focus_handle.clone(),
         );
 
         let weak_for_search = cx.weak_entity();
@@ -181,29 +205,25 @@ impl PhononReaderApp {
             async {}
         });
 
-        let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        // Background ticker driving 60 fps launch intro, remote SSH step updates,
-        // sentence playback auto-advance, and WAV export progress.
+        // Background ticker driving state transitions (remote SSH step polling, sentence
+        // playback auto-advance, WAV export progress) and gentle low-overhead ambient drift
+        // when the workspace is in calm silent-reading mode (honoring OS/app `reduce_motion`).
         cx.spawn(async move |this, cx| {
             loop {
                 let sleep_dur = cx.update(|app| {
+                    let reduce_motion = app.reduce_motion();
                     this.read_with(app, |view, _| {
-                        if view.controller.intro.is_active() {
-                            Duration::from_millis(16)
-                        } else if view.controller.compute_mode.is_connecting()
+                        let rm = view.reduce_motion_env || reduce_motion;
+                        let busy = view.controller.compute_mode.is_connecting()
                             || view.controller.playback.status == PlaybackStatus::Speaking
                             || view
                                 .controller
                                 .wav_export
                                 .as_ref()
-                                .is_some_and(|w| !w.finished)
-                        {
-                            Duration::from_millis(120)
-                        } else {
-                            Duration::from_millis(450)
-                        }
+                                .is_some_and(|w| !w.finished);
+                        ticker_interval_for_state(view.controller.intro.is_active(), busy, rm)
                     })
                     .ok()
                 });
@@ -215,14 +235,17 @@ impl PhononReaderApp {
                 cx.background_executor().timer(delay).await;
 
                 let alive = cx.update(|app| {
+                    let reduce_motion = app.reduce_motion();
                     this.update(app, |view, cx| {
-                        let intro_was_active = view.controller.intro.is_active();
+                        let rm = view.reduce_motion_env || reduce_motion;
+                        let rm_changed = view.controller.apply_reduce_motion(rm);
+                        let intro_was_animating = view.controller.intro.is_active() && !rm;
                         let prev_chunk = view.controller.current_chunk_index;
-                        let changed = view.controller.tick_frame(Instant::now());
+                        let changed = view.controller.tick_frame(Instant::now()) || rm_changed;
                         if view.controller.current_chunk_index != prev_chunk {
                             view.scroll_active_sentence_into_view();
                         }
-                        if intro_was_active || changed {
+                        if intro_was_animating || changed || !rm {
                             cx.notify();
                         }
                     })
@@ -238,6 +261,8 @@ impl PhononReaderApp {
 
         Self {
             controller,
+            anim_epoch: now,
+            reduce_motion_env,
             focus_handle,
             reading_scroll_handle: ScrollHandle::new(),
             search_input,
@@ -246,6 +271,14 @@ impl PhononReaderApp {
             model_id_input,
             image_cache: HashMap::new(),
             _quit_subscription: quit_subscription,
+        }
+    }
+
+    fn anim_phase_secs(&self, cx: &App) -> f32 {
+        if self.reduce_motion_env || cx.reduce_motion() {
+            0.0
+        } else {
+            self.anim_epoch.elapsed().as_secs_f32()
         }
     }
 
@@ -268,13 +301,18 @@ impl PhononReaderApp {
             .update(cx, |input, cx| input.set_theme(theme, cx));
     }
 
-    fn cached_image(&mut self, cache_key: &str, png_bytes: Option<&[u8]>) -> Option<Arc<RenderImage>> {
+    fn cached_image(
+        &mut self,
+        cache_key: &str,
+        png_bytes: Option<&[u8]>,
+    ) -> Option<Arc<RenderImage>> {
         if let Some(existing) = self.image_cache.get(cache_key) {
             return Some(existing.clone());
         }
         let bytes = png_bytes?;
         let decoded = decode_render_image(bytes).ok()?;
-        self.image_cache.insert(cache_key.to_string(), decoded.clone());
+        self.image_cache
+            .insert(cache_key.to_string(), decoded.clone());
         Some(decoded)
     }
 
@@ -359,6 +397,15 @@ impl PhononReaderApp {
         self.model_id_input
             .update(cx, |input, cx| input.set_text(model_id, None, cx));
         self.controller.active_modal = ActiveModal::ModelSettings;
+        cx.notify();
+    }
+
+    fn toggle_palette_studio(&mut self, cx: &mut Context<Self>) {
+        if self.controller.active_modal == ActiveModal::PaletteStudio {
+            self.controller.active_modal = ActiveModal::None;
+        } else {
+            self.controller.active_modal = ActiveModal::PaletteStudio;
+        }
         cx.notify();
     }
 
@@ -474,12 +521,9 @@ impl PhononReaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.any_text_input_focused(window, cx) {
-            window.blur(cx);
-            cx.notify();
-            return;
-        }
-        let _ = self.controller.handle_escape();
+        let input_focused = self.any_text_input_focused(window, cx);
+        let _ = self.controller.handle_escape_key(input_focused);
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
@@ -526,13 +570,14 @@ impl PhononReaderApp {
         let breadcrumb = if let Some(doc) = &self.controller.current_doc {
             format!("{} — {}", doc.title, doc.author)
         } else {
-            "Phonon Reader — Offline EPUB & PDF Studio".to_string()
+            format!("Phonon Reader • {}", tokens.theme.full_name())
         };
 
         let zoom_pct = (self.controller.pdf_zoom * 100.0).round() as usize;
         let font_pt = self.controller.font_size_pt;
         let active_theme = self.controller.theme;
         let active_pdf_mode = self.controller.pdf_view_mode;
+        let palette_studio_open = self.controller.active_modal == ActiveModal::PaletteStudio;
 
         div()
             .id("top-header-chrome")
@@ -547,29 +592,60 @@ impl PhononReaderApp {
             .items_center()
             .border_b_1()
             .border_color(tokens.border())
-            .bg(tokens.sidebar())
+            .bg(tokens.sidebar().alpha(0.92))
             .child(
-                // Left cluster: Sidebar toggle, Home/Library button, Book title/author breadcrumb
+                // Left cluster: Vector brand mark, Sidebar toggle, Library back button, Book breadcrumb
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
+                    .child(duotone_icon_element(
+                        VectorIcon::Waveform,
+                        18.0,
+                        tokens.accent(),
+                        tokens.foil_gold(),
+                    ))
                     .when(has_book, |el| {
                         el.child(
-                            chrome_button("toggle-sidebar-btn", tokens, self.controller.sidebar_open)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.controller.sidebar_open =
-                                            !this.controller.sidebar_open;
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("☰ Sidebar"),
+                            chrome_button(
+                                "toggle-sidebar-btn",
+                                tokens,
+                                self.controller.sidebar_open,
+                            )
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.controller.sidebar_open = !this.controller.sidebar_open;
+                                    if !this.controller.sidebar_open
+                                        && this.search_input.read(cx).is_focused(window)
+                                    {
+                                        this.focus_handle.focus(window, cx);
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .child(vector_icon_element(
+                                VectorIcon::SidebarPanel,
+                                13.0,
+                                if self.controller.sidebar_open {
+                                    tokens.accent()
+                                } else {
+                                    tokens.text_primary()
+                                },
+                            ))
+                            .child("Sidebar"),
                         )
                         .child(
                             chrome_button("library-home-btn", tokens, false)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -577,19 +653,24 @@ impl PhononReaderApp {
                                         cx.notify();
                                     }),
                                 )
-                                .child("← Library"),
+                                .child(vector_icon_element(
+                                    VectorIcon::ArrowLeft,
+                                    13.0,
+                                    tokens.accent(),
+                                ))
+                                .child("Library"),
                         )
                     })
                     .child(
                         div()
-                            .px_2()
+                            .px_1p5()
                             .text_sm()
                             .text_color(tokens.text_primary())
                             .child(breadcrumb),
                     ),
             )
             .child(
-                // Right cluster: PDF view & zoom, Theme pills, Font size, Bookmark, OCR, CUDA/Compute, Model, Export WAV, Queue
+                // Right cluster: PDF controls, 8-Palette Gem Strip + Studio button, Font size, Bookmark, OCR, CUDA, Model, Export, Queue
                 div()
                     .flex()
                     .flex_row()
@@ -598,7 +679,6 @@ impl PhononReaderApp {
                     .gap_1p5()
                     .when(is_pdf, |el| {
                         el.child(
-                            // PDF View Mode segmented control: Split | Text | Page
                             div()
                                 .flex()
                                 .flex_row()
@@ -606,30 +686,32 @@ impl PhononReaderApp {
                                 .border_1()
                                 .border_color(tokens.border())
                                 .bg(tokens.card())
-                                .children(PdfViewMode::ALL.into_iter().enumerate().map(|(idx, mode)| {
-                                    let selected = mode == active_pdf_mode;
-                                    div()
-                                        .id(("pdf-mode", idx))
-                                        .px_2()
-                                        .py_1()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .when(selected, |s| {
-                                            s.bg(tokens.accent()).text_color(tokens.accent_fg())
-                                        })
-                                        .when(!selected, |s| s.text_color(tokens.text_muted()))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.controller.pdf_view_mode = mode;
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(mode.label())
-                                })),
+                                .children(
+                                    PdfViewMode::ALL.into_iter().enumerate().map(|(idx, mode)| {
+                                        let selected = mode == active_pdf_mode;
+                                        div()
+                                            .id(("pdf-mode", idx))
+                                            .px_2()
+                                            .py_1()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .when(selected, |s| {
+                                                s.bg(tokens.accent())
+                                                    .text_color(tokens.accent_fg())
+                                            })
+                                            .when(!selected, |s| s.text_color(tokens.text_muted()))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.controller.pdf_view_mode = mode;
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(mode.label())
+                                    }),
+                                ),
                         )
                         .child(
-                            // PDF Zoom controls: -, 100%, +, Fit
                             div()
                                 .flex()
                                 .flex_row()
@@ -701,35 +783,76 @@ impl PhononReaderApp {
                         )
                     })
                     .child(
-                        // Theme segmented pills: Dark | Light | Sepia
+                        // Multi-tone diagonal-gradient Palette Gem Swatch Strip + Palette Studio Gallery trigger
                         div()
+                            .id("header-palette-gem-strip")
                             .flex()
                             .flex_row()
-                            .rounded_md()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
                             .border_1()
-                            .border_color(tokens.border())
+                            .border_color(if palette_studio_open {
+                                tokens.accent()
+                            } else {
+                                tokens.border()
+                            })
                             .bg(tokens.card())
-                            .children(ReaderTheme::ALL.into_iter().enumerate().map(|(idx, theme)| {
-                                let selected = theme == active_theme;
+                            .children(ReaderTheme::ALL.into_iter().enumerate().map(
+                                |(idx, theme)| {
+                                    let selected = theme == active_theme;
+                                    div()
+                                        .id(("theme-gem-swatch", idx))
+                                        .p_0p5()
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(tokens.card_elevated()))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.controller.set_theme(theme);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(render_palette_gem_swatch(theme, selected, 17.0))
+                                },
+                            ))
+                            .child(
                                 div()
-                                    .id(("theme-pill", idx))
-                                    .px_2()
-                                    .py_1()
+                                    .id("open-palette-studio-btn")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .pl_1p5()
+                                    .pr_1()
+                                    .py_0p5()
+                                    .border_l_1()
+                                    .border_color(tokens.border())
                                     .text_xs()
                                     .cursor_pointer()
-                                    .when(selected, |s| {
-                                        s.bg(tokens.accent()).text_color(tokens.accent_fg())
+                                    .text_color(if palette_studio_open {
+                                        tokens.accent()
+                                    } else {
+                                        tokens.text_primary()
                                     })
-                                    .when(!selected, |s| s.text_color(tokens.text_muted()))
+                                    .hover(|s| s.text_color(tokens.accent()))
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.controller.set_theme(theme);
-                                            cx.notify();
+                                        cx.listener(|this, _, _, cx| {
+                                            this.toggle_palette_studio(cx);
                                         }),
                                     )
-                                    .child(theme.label())
-                            })),
+                                    .child(duotone_icon_element(
+                                        VectorIcon::PaletteGem,
+                                        13.0,
+                                        tokens.accent(),
+                                        tokens.foil_gold(),
+                                    ))
+                                    .child(active_theme.label()),
+                            ),
                     )
                     .child(
                         // Font size controls: A- | 16pt | A+
@@ -786,6 +909,10 @@ impl PhononReaderApp {
                     .when(has_book, |el| {
                         el.child(
                             chrome_button("bookmark-toggle-btn", tokens, bookmarked)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -793,11 +920,28 @@ impl PhononReaderApp {
                                         cx.notify();
                                     }),
                                 )
-                                .child(if bookmarked { "★ Saved" } else { "☆ Bookmark" }),
+                                .child(vector_icon_element(
+                                    if bookmarked {
+                                        VectorIcon::BookmarkFilled
+                                    } else {
+                                        VectorIcon::BookmarkOutline
+                                    },
+                                    13.0,
+                                    if bookmarked {
+                                        tokens.foil_gold()
+                                    } else {
+                                        tokens.text_primary()
+                                    },
+                                ))
+                                .child(if bookmarked { "Saved" } else { "Bookmark" }),
                         )
                         .child(
                             div()
                                 .id("ocr-header-btn")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
                                 .px_2p5()
                                 .py_1()
                                 .rounded_md()
@@ -826,19 +970,35 @@ impl PhononReaderApp {
                                         cx.notify();
                                     }),
                                 )
+                                .child(duotone_icon_element(
+                                    VectorIcon::OcrPrism,
+                                    13.0,
+                                    if needs_ocr {
+                                        tokens.warn_badge_fg()
+                                    } else if ocr_done {
+                                        tokens.ocr_badge_fg()
+                                    } else {
+                                        tokens.text_primary()
+                                    },
+                                    tokens.accent(),
+                                ))
                                 .child(if needs_ocr {
-                                    "OCR • Scan Detected"
+                                    "OCR • Scan"
                                 } else if ocr_done {
-                                    "OCR ✓"
+                                    "OCR Ready"
                                 } else {
                                     "OCR"
                                 }),
                         )
                     })
                     .child(
-                        // CUDA / Compute status chip (macOS + optional remote CUDA offload on Linux)
+                        // CUDA / Compute status chip
                         div()
                             .id("compute-cuda-chip")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
                             .px_2p5()
                             .py_1()
                             .rounded_md()
@@ -862,6 +1022,16 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
+                            .child(duotone_icon_element(
+                                VectorIcon::GpuChip,
+                                13.5,
+                                if remote_connected {
+                                    tokens.ocr_badge_fg()
+                                } else {
+                                    tokens.accent()
+                                },
+                                tokens.foil_gold(),
+                            ))
                             .child(compute_badge),
                     )
                     .child(
@@ -870,13 +1040,22 @@ impl PhononReaderApp {
                             tokens,
                             self.controller.active_modal == ActiveModal::ModelSettings,
                         )
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 this.open_model_modal(cx);
                             }),
                         )
-                        .child("Model…"),
+                        .child(vector_icon_element(
+                            VectorIcon::Waveform,
+                            13.0,
+                            tokens.accent(),
+                        ))
+                        .child("Model"),
                     )
                     .when(has_book, |el| {
                         el.child(
@@ -885,16 +1064,29 @@ impl PhononReaderApp {
                                 tokens,
                                 self.controller.active_modal == ActiveModal::WavExport,
                             )
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.prompt_export_wav_dialog(cx);
                                 }),
                             )
-                            .child("Export WAV…"),
+                            .child(vector_icon_element(
+                                VectorIcon::ExportWave,
+                                13.0,
+                                tokens.accent(),
+                            ))
+                            .child("Export WAV"),
                         )
                         .child(
                             chrome_button("queue-toggle-btn", tokens, self.controller.queue_open)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -902,6 +1094,15 @@ impl PhononReaderApp {
                                         cx.notify();
                                     }),
                                 )
+                                .child(vector_icon_element(
+                                    VectorIcon::QueueList,
+                                    13.0,
+                                    if self.controller.queue_open {
+                                        tokens.accent()
+                                    } else {
+                                        tokens.text_primary()
+                                    },
+                                ))
                                 .child("Queue"),
                         )
                     }),
@@ -912,58 +1113,80 @@ impl PhononReaderApp {
     fn render_welcome_library_view(
         &mut self,
         tokens: &ThemeTokens,
+        phase_secs: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let library = self.controller.library.clone();
         let featured: Option<LibraryEntry> = library.first().cloned();
-        let featured_cover = featured.as_ref().and_then(|entry| {
-            let key = format!("cover-{}", entry.id);
-            self.cached_image(&key, entry.cover_png.as_deref())
-        });
 
         div()
             .id("welcome-library-scroll")
+            .relative()
             .flex_1()
             .w_full()
             .overflow_y_scroll()
             .p_8()
-            .bg(tokens.canvas())
             .child(
                 div()
-                    .max_w(px(1060.0))
+                    .max_w(px(1080.0))
                     .mx_auto()
                     .flex()
                     .flex_col()
                     .gap_6()
                     .child(
-                        // Top studio greeting + acoustic sound mark + Open EPUB/PDF actions
+                        // Hero Studio Card with 60fps Animated Open-Book & Sound-Ribbon Vector Sculpture
                         div()
                             .flex()
                             .flex_row()
                             .flex_wrap()
                             .justify_between()
                             .items_center()
-                            .gap_4()
+                            .gap_6()
                             .p_6()
                             .rounded_xl()
                             .border_1()
                             .border_color(tokens.border())
-                            .bg(tokens.card())
+                            .bg(tokens.card().alpha(0.90))
+                            .shadow_md()
                             .child(
                                 div()
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap_4()
-                                    .child(render_acoustic_sound_mark(tokens))
+                                    .gap_5()
+                                    .child(render_welcome_sculpture_canvas(*tokens, phase_secs))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .gap_1()
+                                            .gap_1p5()
+                                            .max_w(px(470.0))
                                             .child(
                                                 div()
-                                                    .text_xl()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .px_2()
+                                                            .py_0p5()
+                                                            .rounded_full()
+                                                            .bg(tokens.active_sentence_bg())
+                                                            .text_xs()
+                                                            .text_color(tokens.accent())
+                                                            .child(tokens.theme.full_name()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(tokens.foil_gold())
+                                                            .child("24 kHz NEURAL STUDIO"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_2xl()
                                                     .text_color(tokens.text_primary())
                                                     .child("Phonon Document Reader"),
                                             )
@@ -972,7 +1195,7 @@ impl PhononReaderApp {
                                                     .text_xs()
                                                     .text_color(tokens.text_muted())
                                                     .child(
-                                                        "Drop any .epub or .pdf anywhere in this window, or open a book below for offline 24 kHz narration.",
+                                                        "Drop any .epub or .pdf anywhere in this window for GPU-rendered editorial typography, synchronized sentence narration, and offline OCR.",
                                                     ),
                                             ),
                                     ),
@@ -980,56 +1203,129 @@ impl PhononReaderApp {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .gap_2()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap_2p5()
                                     .child(
                                         div()
-                                            .id("open-file-cta")
-                                            .px_4()
-                                            .py_2()
-                                            .rounded_lg()
-                                            .bg(tokens.accent())
-                                            .text_color(tokens.accent_fg())
-                                            .text_sm()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("open-file-cta")
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .px_4()
+                                                    .py_2()
+                                                    .rounded_lg()
+                                                    .bg(tokens.accent())
+                                                    .text_color(tokens.accent_fg())
+                                                    .text_sm()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(tokens.accent_hover()))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.prompt_open_file_dialog(cx);
+                                                        }),
+                                                    )
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::OpenBook,
+                                                        15.0,
+                                                        tokens.accent_fg(),
+                                                    ))
+                                                    .child("Open EPUB or PDF…"),
+                                            )
+                                            .child(
+                                                chrome_button("open-demo-epub-btn", tokens, false)
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .px_3()
+                                                    .py_2()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            let _ = this
+                                                                .controller
+                                                                .open_demo_document(
+                                                                    DocumentFormat::Epub,
+                                                                );
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::Waveform,
+                                                        13.5,
+                                                        tokens.accent(),
+                                                    ))
+                                                    .child("Sample EPUB"),
+                                            )
+                                            .child(
+                                                chrome_button("open-demo-pdf-btn", tokens, false)
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .px_3()
+                                                    .py_2()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            let _ = this
+                                                                .controller
+                                                                .open_demo_document(
+                                                                    DocumentFormat::Pdf,
+                                                                );
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::OcrPrism,
+                                                        13.5,
+                                                        tokens.foil_gold(),
+                                                    ))
+                                                    .child("Sample Scanned PDF"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("welcome-palette-gallery-cta")
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(tokens.border())
+                                            .bg(tokens.sidebar())
+                                            .text_xs()
+                                            .text_color(tokens.text_muted())
                                             .cursor_pointer()
+                                            .hover(|s| {
+                                                s.border_color(tokens.accent())
+                                                    .text_color(tokens.accent())
+                                            })
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _, _, cx| {
-                                                    this.prompt_open_file_dialog(cx);
+                                                    this.toggle_palette_studio(cx);
                                                 }),
                                             )
-                                            .child("Open EPUB or PDF…"),
-                                    )
-                                    .child(
-                                        chrome_button("open-demo-epub-btn", tokens, false)
-                                            .px_3()
-                                            .py_2()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    let _ = this
-                                                        .controller
-                                                        .open_demo_document(DocumentFormat::Epub);
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("Sample EPUB"),
-                                    )
-                                    .child(
-                                        chrome_button("open-demo-pdf-btn", tokens, false)
-                                            .px_3()
-                                            .py_2()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
-                                                    let _ = this
-                                                        .controller
-                                                        .open_demo_document(DocumentFormat::Pdf);
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("Sample Scanned PDF"),
+                                            .child(duotone_icon_element(
+                                                VectorIcon::PaletteGem,
+                                                13.0,
+                                                tokens.accent(),
+                                                tokens.foil_gold(),
+                                            ))
+                                            .child("Explore 8 Creative Color Palettes →"),
                                     ),
                             ),
                     )
@@ -1038,6 +1334,9 @@ impl PhononReaderApp {
                         let progress = hero.progress_fraction();
                         let pct = (progress * 100.0).round() as usize;
                         let noun = hero.format.section_noun();
+                        let motif_name = CoverArtSpec::from_title_author(&hero.title, &hero.author)
+                            .motif
+                            .label();
                         let resume_meta = format!(
                             "{} {} of {} • Sentence {} of {} ({pct}%)",
                             noun,
@@ -1046,15 +1345,9 @@ impl PhononReaderApp {
                             hero.current_chunk + 1,
                             hero.total_chunks_in_section.max(1)
                         );
-                        let monogram: String = hero
-                            .title
-                            .split_whitespace()
-                            .filter_map(|w| w.chars().next())
-                            .take(2)
-                            .collect();
 
                         el.child(
-                            // Featured Resume Reading Hero Card
+                            // Featured Resume Reading Hero Card with 5-Motif Vector Hardcover & Radial Progress Ring
                             div()
                                 .id("resume-reading-hero")
                                 .flex()
@@ -1064,34 +1357,15 @@ impl PhononReaderApp {
                                 .rounded_xl()
                                 .border_1()
                                 .border_color(tokens.border())
-                                .bg(tokens.card())
-                                .child(
-                                    // Decoded cover art RenderImage or stylized monogram cover
-                                    if let Some(cover_img) = featured_cover {
-                                        img(cover_img)
-                                            .w(px(112.0))
-                                            .h(px(156.0))
-                                            .rounded_lg()
-                                            .border_1()
-                                            .border_color(tokens.border())
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .w(px(112.0))
-                                            .h(px(156.0))
-                                            .rounded_lg()
-                                            .border_1()
-                                            .border_color(tokens.accent())
-                                            .bg(tokens.card_elevated())
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_xl()
-                                            .text_color(tokens.accent())
-                                            .child(monogram)
-                                            .into_any_element()
-                                    },
-                                )
+                                .bg(tokens.card().alpha(0.92))
+                                .shadow_md()
+                                .child(render_book_cover_art(
+                                    &hero.title,
+                                    &hero.author,
+                                    116.0,
+                                    164.0,
+                                    tokens,
+                                ))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1102,48 +1376,78 @@ impl PhononReaderApp {
                                         .child(
                                             div()
                                                 .flex()
-                                                .flex_col()
-                                                .gap_1()
+                                                .flex_row()
+                                                .justify_between()
+                                                .items_start()
+                                                .gap_4()
                                                 .child(
                                                     div()
                                                         .flex()
-                                                        .flex_row()
-                                                        .items_center()
-                                                        .gap_2()
+                                                        .flex_col()
+                                                        .gap_1()
                                                         .child(
                                                             div()
-                                                                .px_2()
-                                                                .py_0p5()
-                                                                .rounded_sm()
-                                                                .bg(tokens.active_sentence_bg())
-                                                                .text_xs()
-                                                                .text_color(tokens.accent())
-                                                                .child("RESUME READING"),
+                                                                .flex()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .child(
+                                                                    div()
+                                                                        .px_2()
+                                                                        .py_0p5()
+                                                                        .rounded_sm()
+                                                                        .bg(tokens
+                                                                            .active_sentence_bg())
+                                                                        .text_xs()
+                                                                        .text_color(tokens.accent())
+                                                                        .child("RESUME READING"),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .px_2()
+                                                                        .py_0p5()
+                                                                        .rounded_sm()
+                                                                        .border_1()
+                                                                        .border_color(
+                                                                            tokens.border(),
+                                                                        )
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            tokens.text_muted(),
+                                                                        )
+                                                                        .child(hero.format.badge()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .px_2()
+                                                                        .py_0p5()
+                                                                        .rounded_sm()
+                                                                        .bg(tokens.sidebar())
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            tokens.foil_gold(),
+                                                                        )
+                                                                        .child(format!(
+                                                                            "Edition • {motif_name}"
+                                                                        )),
+                                                                ),
                                                         )
                                                         .child(
                                                             div()
-                                                                .px_2()
-                                                                .py_0p5()
-                                                                .rounded_sm()
-                                                                .border_1()
-                                                                .border_color(tokens.border())
-                                                                .text_xs()
+                                                                .text_xl()
+                                                                .text_color(tokens.text_primary())
+                                                                .child(hero.title.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
                                                                 .text_color(tokens.text_muted())
-                                                                .child(hero.format.badge()),
+                                                                .child(hero.author.clone()),
                                                         ),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .text_xl()
-                                                        .text_color(tokens.text_primary())
-                                                        .child(hero.title.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .text_color(tokens.text_muted())
-                                                        .child(hero.author.clone()),
-                                                ),
+                                                .child(render_radial_progress(
+                                                    progress, 54.0, tokens,
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -1178,6 +1482,10 @@ impl PhononReaderApp {
                                                         .child(
                                                             div()
                                                                 .id("hero-resume-cta")
+                                                                .flex()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .gap_2()
                                                                 .px_4()
                                                                 .py_1p5()
                                                                 .rounded_md()
@@ -1185,6 +1493,9 @@ impl PhononReaderApp {
                                                                 .text_color(tokens.accent_fg())
                                                                 .text_sm()
                                                                 .cursor_pointer()
+                                                                .hover(|s| {
+                                                                    s.bg(tokens.accent_hover())
+                                                                })
                                                                 .on_mouse_down(
                                                                     MouseButton::Left,
                                                                     cx.listener(
@@ -1198,7 +1509,12 @@ impl PhononReaderApp {
                                                                         },
                                                                     ),
                                                                 )
-                                                                .child("Resume →"),
+                                                                .child(vector_icon_element(
+                                                                    VectorIcon::Play,
+                                                                    13.0,
+                                                                    tokens.accent_fg(),
+                                                                ))
+                                                                .child("Resume Reading"),
                                                         ),
                                                 ),
                                         ),
@@ -1206,7 +1522,7 @@ impl PhononReaderApp {
                         )
                     })
                     .child(
-                        // Recent Library List (up to 30 books with click-to-open and × remove)
+                        // Recent Library List with miniature 5-motif hardcovers, radial progress rings, and vector empty scene
                         div()
                             .flex()
                             .flex_col()
@@ -1221,23 +1537,55 @@ impl PhononReaderApp {
                                         div()
                                             .text_sm()
                                             .text_color(tokens.text_primary())
-                                            .child(format!(
-                                                "Recent Library ({})",
-                                                library.len()
-                                            )),
+                                            .child(format!("Recent Library ({})", library.len())),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(tokens.text_muted())
-                                            .child("Up to 30 recent books saved with exact chapter & sentence resume"),
+                                            .child("Collector covers seeded per title • up to 30 books saved with exact sentence resume"),
                                     ),
                             )
+                            .when(library.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .p_6()
+                                        .rounded_xl()
+                                        .border_1()
+                                        .border_color(tokens.border())
+                                        .bg(tokens.card().alpha(0.88))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(render_empty_illustration_canvas(
+                                            EmptySceneKind::Library,
+                                            *tokens,
+                                            phase_secs,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(tokens.text_primary())
+                                                .child("Your Studio Library Is Ready"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(tokens.text_muted())
+                                                .child("Open any local EPUB or PDF file, or explore one of the built-in acoustic sample editions above."),
+                                        ),
+                                )
+                            })
                             .children(library.into_iter().enumerate().map(|(idx, entry)| {
                                 let open_id = entry.id.clone();
                                 let remove_id = entry.id.clone();
-                                let pct = (entry.progress_fraction() * 100.0).round() as usize;
+                                let frac = entry.progress_fraction();
+                                let pct = (frac * 100.0).round() as usize;
                                 let noun = entry.format.section_noun();
+                                let motif = CoverArtSpec::from_title_author(&entry.title, &entry.author)
+                                    .motif
+                                    .label();
 
                                 div()
                                     .id(("library-row", idx))
@@ -1250,9 +1598,11 @@ impl PhononReaderApp {
                                     .rounded_lg()
                                     .border_1()
                                     .border_color(tokens.border())
-                                    .bg(tokens.card())
+                                    .bg(tokens.card().alpha(0.92))
                                     .cursor_pointer()
-                                    .hover(|s| s.border_color(tokens.accent()))
+                                    .hover(|s| {
+                                        s.border_color(tokens.accent()).bg(tokens.card_elevated())
+                                    })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -1265,33 +1615,50 @@ impl PhononReaderApp {
                                             .flex()
                                             .flex_row()
                                             .items_center()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .px_2()
-                                                    .py_0p5()
-                                                    .rounded_sm()
-                                                    .bg(tokens.sidebar())
-                                                    .text_xs()
-                                                    .text_color(tokens.accent())
-                                                    .child(entry.format.badge()),
-                                            )
+                                            .gap_3p5()
+                                            .child(render_book_cover_art(
+                                                &entry.title,
+                                                &entry.author,
+                                                44.0,
+                                                60.0,
+                                                tokens,
+                                            ))
                                             .child(
                                                 div()
                                                     .flex()
                                                     .flex_col()
+                                                    .gap_0p5()
                                                     .child(
                                                         div()
-                                                            .text_sm()
-                                                            .text_color(tokens.text_primary())
-                                                            .child(entry.title.clone()),
+                                                            .flex()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .px_1p5()
+                                                                    .py_0p5()
+                                                                    .rounded_sm()
+                                                                    .bg(tokens.sidebar())
+                                                                    .text_xs()
+                                                                    .text_color(tokens.accent())
+                                                                    .child(entry.format.badge()),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .text_color(
+                                                                        tokens.text_primary(),
+                                                                    )
+                                                                    .child(entry.title.clone()),
+                                                            ),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_xs()
                                                             .text_color(tokens.text_muted())
                                                             .child(format!(
-                                                                "{} • {} {} of {} • {pct}%",
+                                                                "{} • {} {} of {} • {pct}% • {motif}",
                                                                 entry.author,
                                                                 noun,
                                                                 entry.current_section + 1,
@@ -1302,27 +1669,33 @@ impl PhononReaderApp {
                                     )
                                     .child(
                                         div()
-                                            .id(("remove-lib-btn", idx))
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .text_xs()
-                                            .text_color(tokens.text_muted())
-                                            .hover(|s| {
-                                                s.bg(tokens.danger_badge_bg())
-                                                    .text_color(tokens.danger_badge_fg())
-                                            })
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    let _ = this
-                                                        .controller
-                                                        .remove_library_book(&remove_id);
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child("×"),
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(render_radial_progress(frac, 36.0, tokens))
+                                            .child(
+                                                div()
+                                                    .id(("remove-lib-btn", idx))
+                                                    .p_1p5()
+                                                    .rounded_md()
+                                                    .hover(|s| s.bg(tokens.danger_badge_bg()))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            let _ = this
+                                                                .controller
+                                                                .remove_library_book(&remove_id);
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::Close,
+                                                        13.0,
+                                                        tokens.text_muted(),
+                                                    )),
+                                            ),
                                     )
                             })),
                     ),
@@ -1334,6 +1707,7 @@ impl PhononReaderApp {
         &mut self,
         doc: &LoadedDocument,
         tokens: &ThemeTokens,
+        phase_secs: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_tab = self.controller.sidebar_tab;
@@ -1360,6 +1734,10 @@ impl PhononReaderApp {
                         .rounded_md()
                         .text_xs()
                         .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
                         .when(selected, |s| {
                             s.bg(tokens.active_sentence_bg())
                                 .text_color(tokens.accent())
@@ -1376,6 +1754,13 @@ impl PhononReaderApp {
                                 cx.notify();
                             }),
                         )
+                        .when(selected, |el| {
+                            el.child(vector_icon_element(
+                                VectorIcon::Waveform,
+                                11.0,
+                                tokens.accent(),
+                            ))
+                        })
                         .child(item.title.clone())
                 }))
                 .into_any_element(),
@@ -1401,9 +1786,13 @@ impl PhononReaderApp {
                             .border_color(tokens.accent())
                             .bg(tokens.card())
                             .text_xs()
-                            .text_center()
                             .text_color(tokens.accent())
                             .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .justify_center()
+                            .items_center()
+                            .gap_1p5()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -1411,15 +1800,38 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("+ Add / Toggle Current Passage"),
+                            .child(vector_icon_element(
+                                VectorIcon::BookmarkFilled,
+                                12.0,
+                                tokens.foil_gold(),
+                            ))
+                            .child("Bookmark Current Passage"),
                     )
                     .when(bookmarks.is_empty(), |el| {
                         el.child(
                             div()
-                                .pt_4()
-                                .text_xs()
-                                .text_color(tokens.text_muted())
-                                .child("No saved bookmarks yet. Press Cmd/Ctrl+D to bookmark the active sentence."),
+                                .pt_3()
+                                .p_3()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(tokens.border())
+                                .bg(tokens.card().alpha(0.75))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_1p5()
+                                .child(render_empty_illustration_canvas(
+                                    EmptySceneKind::Bookmarks,
+                                    *tokens,
+                                    phase_secs,
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_center()
+                                        .text_color(tokens.text_muted())
+                                        .child("No saved bookmarks yet. Press Cmd/Ctrl+D to ribbon-mark any sentence."),
+                                ),
                         )
                     })
                     .children(bookmarks.into_iter().enumerate().map(|(idx, bm)| {
@@ -1434,6 +1846,7 @@ impl PhononReaderApp {
                             .border_color(tokens.border())
                             .bg(tokens.card())
                             .cursor_pointer()
+                            .hover(|s| s.border_color(tokens.accent()))
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -1454,8 +1867,17 @@ impl PhononReaderApp {
                                     .items_center()
                                     .child(
                                         div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1()
                                             .text_xs()
                                             .text_color(tokens.accent())
+                                            .child(vector_icon_element(
+                                                VectorIcon::BookmarkFilled,
+                                                11.0,
+                                                tokens.foil_gold(),
+                                            ))
                                             .child(format!(
                                                 "{} • #{}",
                                                 bm.section_title,
@@ -1465,10 +1887,9 @@ impl PhononReaderApp {
                                     .child(
                                         div()
                                             .id(("del-bm", idx))
-                                            .px_1p5()
-                                            .text_xs()
-                                            .text_color(tokens.text_muted())
-                                            .hover(|s| s.text_color(tokens.danger_badge_fg()))
+                                            .p_1()
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(tokens.danger_badge_bg()))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(move |this, _, _, cx| {
@@ -1477,7 +1898,11 @@ impl PhononReaderApp {
                                                     cx.notify();
                                                 }),
                                             )
-                                            .child("×"),
+                                            .child(vector_icon_element(
+                                                VectorIcon::Close,
+                                                11.0,
+                                                tokens.text_muted(),
+                                            )),
                                     ),
                             )
                             .child(
@@ -1493,6 +1918,7 @@ impl PhononReaderApp {
             SidebarTab::Search => {
                 let hits = self.controller.search_hits.clone();
                 let query_non_empty = !self.controller.search_query.trim().is_empty();
+                let show_search_scene = hits.is_empty();
                 div()
                     .id("sidebar-search-pane")
                     .flex_1()
@@ -1512,6 +1938,36 @@ impl PhononReaderApp {
                                 "Type any word or phrase to search across the entire book.".into()
                             }),
                     )
+                    .when(show_search_scene, |el| {
+                        el.child(
+                            div()
+                                .p_3()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(tokens.border())
+                                .bg(tokens.card().alpha(0.75))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_1()
+                                .child(render_empty_illustration_canvas(
+                                    EmptySceneKind::Search,
+                                    *tokens,
+                                    phase_secs,
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_center()
+                                        .text_color(tokens.text_muted())
+                                        .child(if query_non_empty {
+                                            "No passages matched your query."
+                                        } else {
+                                            "Instant full-text prism search across all chapters & OCR blocks."
+                                        }),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .id("search-hits-scroll")
@@ -1587,14 +2043,23 @@ impl PhononReaderApp {
                             .bg(tokens.accent())
                             .text_color(tokens.accent_fg())
                             .text_xs()
-                            .text_center()
                             .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .justify_center()
+                            .items_center()
+                            .gap_1p5()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
                                     this.prompt_open_file_dialog(cx);
                                 }),
                             )
+                            .child(vector_icon_element(
+                                VectorIcon::OpenBook,
+                                12.5,
+                                tokens.accent_fg(),
+                            ))
                             .child("Open EPUB or PDF…"),
                     )
                     .children(entries.into_iter().enumerate().map(|(idx, item)| {
@@ -1602,7 +2067,7 @@ impl PhononReaderApp {
                         let item_id = item.id.clone();
                         div()
                             .id(("sidebar-lib-item", idx))
-                            .p_2p5()
+                            .p_2()
                             .rounded_md()
                             .border_1()
                             .border_color(if is_current {
@@ -1612,6 +2077,10 @@ impl PhononReaderApp {
                             })
                             .bg(tokens.card())
                             .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2p5()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
@@ -1619,17 +2088,35 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
+                            .child(render_book_cover_art(
+                                &item.title,
+                                &item.author,
+                                30.0,
+                                42.0,
+                                tokens,
+                            ))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(tokens.text_primary())
-                                    .child(format!("[{}] {}", item.format.badge(), item.title)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(tokens.text_muted())
-                                    .child(item.author),
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(tokens.text_primary())
+                                            .child(format!(
+                                                "[{}] {}",
+                                                item.format.badge(),
+                                                item.title
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(tokens.text_muted())
+                                            .child(item.author),
+                                    ),
                             )
                     }))
                     .into_any_element()
@@ -1637,15 +2124,15 @@ impl PhononReaderApp {
         };
 
         div()
-            .w(px(276.0))
+            .w(px(284.0))
             .h_full()
             .flex()
             .flex_col()
             .border_r_1()
             .border_color(tokens.border())
-            .bg(tokens.sidebar())
+            .bg(tokens.sidebar().alpha(0.90))
             .child(
-                // Sidebar tab switcher: Contents | Bookmarks | Search | Library
+                // Sidebar tab switcher with vector icons
                 div()
                     .flex()
                     .flex_row()
@@ -1655,14 +2142,29 @@ impl PhononReaderApp {
                     .border_color(tokens.border())
                     .children(SidebarTab::ALL.into_iter().enumerate().map(|(idx, tab)| {
                         let selected = tab == active_tab;
+                        let tab_icon = match tab {
+                            SidebarTab::Contents => VectorIcon::OpenBook,
+                            SidebarTab::Bookmarks => VectorIcon::BookmarkOutline,
+                            SidebarTab::Search => VectorIcon::SearchLens,
+                            SidebarTab::Library => VectorIcon::Waveform,
+                        };
+                        let icon_col = if selected {
+                            tokens.accent()
+                        } else {
+                            tokens.text_muted()
+                        };
                         div()
                             .id(("sidebar-tab", idx))
                             .flex_1()
                             .py_1()
                             .rounded_md()
                             .text_xs()
-                            .text_center()
                             .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .justify_center()
+                            .items_center()
+                            .gap_1()
                             .when(selected, |s| {
                                 s.bg(tokens.card()).text_color(tokens.accent())
                             })
@@ -1674,6 +2176,7 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
+                            .child(vector_icon_element(tab_icon, 11.5, icon_col))
                             .child(tab.label())
                     })),
             )
@@ -1686,6 +2189,7 @@ impl PhononReaderApp {
         doc: &LoadedDocument,
         section: &DocumentSection,
         tokens: &ThemeTokens,
+        phase_secs: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_pdf = doc.format == DocumentFormat::Pdf;
@@ -1708,6 +2212,9 @@ impl PhononReaderApp {
         let total_sections = doc.sections.len().max(1);
         let section_counter = format!("{noun} {} of {total_sections}", section.index + 1);
         let active_chunk = self.controller.current_chunk_index;
+        let total_chunks = section.total_chunks().max(1);
+        let section_progress = ((active_chunk + 1).min(total_chunks) as f32) / total_chunks as f32;
+        let is_speaking = self.controller.playback.status == PlaybackStatus::Speaking;
         let typo = self.controller.typography();
         let show_ocr_callout = section.needs_ocr && !section.ocr_applied;
         let zoom = self.controller.pdf_zoom;
@@ -1718,7 +2225,6 @@ impl PhononReaderApp {
             .flex()
             .flex_row()
             .overflow_hidden()
-            .bg(tokens.canvas())
             .when(show_text_pane, |workspace| {
                 workspace.child(
                     div()
@@ -1734,7 +2240,7 @@ impl PhononReaderApp {
                         .gap_4()
                         .when(show_ocr_callout, |el| {
                             el.child(
-                                // Scanned-page OCR callout banner with one-click Run Offline OCR button
+                                // Scanned-page OCR callout banner
                                 div()
                                     .id("scanned-ocr-callout")
                                     .flex()
@@ -1749,24 +2255,41 @@ impl PhononReaderApp {
                                     .child(
                                         div()
                                             .flex()
-                                            .flex_col()
-                                            .gap_0p5()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(duotone_icon_element(
+                                                VectorIcon::OcrPrism,
+                                                22.0,
+                                                tokens.warn_badge_fg(),
+                                                tokens.accent(),
+                                            ))
                                             .child(
                                                 div()
-                                                    .text_sm()
-                                                    .text_color(tokens.warn_badge_fg())
-                                                    .child("Scanned Page / Embedded Figure Detected"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(tokens.text_primary())
-                                                    .child("Run 100% offline OCR to extract narratable sentences from this page."),
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .text_color(tokens.warn_badge_fg())
+                                                            .child("Scanned Page / Embedded Figure Detected"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(tokens.text_primary())
+                                                            .child("Run 100% offline OCR to extract narratable sentences from this page."),
+                                                    ),
                                             ),
                                     )
                                     .child(
                                         div()
                                             .id("run-offline-ocr-banner-btn")
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
                                             .px_3()
                                             .py_1p5()
                                             .rounded_md()
@@ -1783,74 +2306,139 @@ impl PhononReaderApp {
                                                     cx.notify();
                                                 }),
                                             )
+                                            .child(vector_icon_element(
+                                                VectorIcon::OcrPrism,
+                                                13.0,
+                                                tokens.accent_fg(),
+                                            ))
                                             .child("Run Offline OCR"),
                                     ),
                             )
                         })
                         .child(
-                            // Section Header (`Chapter N of M` / `Page N of M` + title + prev/next arrows)
+                            // Single combined Section Header + Ornamental Chapter Crest container
+                            // (preserves `header_children` scroll index mapping 1:1!)
                             div()
                                 .flex()
-                                .flex_row()
-                                .justify_between()
-                                .items_center()
+                                .flex_col()
+                                .gap_2()
                                 .pb_3()
                                 .border_b_1()
                                 .border_color(tokens.border())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(tokens.accent())
-                                                .child(section_counter),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .text_color(tokens.text_primary())
-                                                .child(section.title.clone()),
-                                        ),
-                                )
+                                .child(render_chapter_crest_canvas(
+                                    *tokens,
+                                    section.index,
+                                    phase_secs,
+                                ))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_row()
-                                        .gap_1p5()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_3()
                                         .child(
-                                            chrome_button("sec-prev-header-btn", tokens, false)
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        let _ = this.controller.prev_section();
-                                                        this.reading_scroll_handle
-                                                            .scroll_to_item(0);
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child("← Prev"),
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(render_radial_progress(
+                                                    section_progress,
+                                                    38.0,
+                                                    tokens,
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(tokens.accent())
+                                                                .child(section_counter),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_lg()
+                                                                .text_color(tokens.text_primary())
+                                                                .child(section.title.clone()),
+                                                        ),
+                                                ),
                                         )
                                         .child(
-                                            chrome_button("sec-next-header-btn", tokens, false)
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        let _ = this.controller.next_section();
-                                                        this.reading_scroll_handle
-                                                            .scroll_to_item(0);
-                                                        cx.notify();
-                                                    }),
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .gap_1p5()
+                                                .child(
+                                                    chrome_button(
+                                                        "sec-prev-header-btn",
+                                                        tokens,
+                                                        false,
+                                                    )
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            let _ = this.controller.prev_section();
+                                                            this.reading_scroll_handle
+                                                                .scroll_to_item(0);
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::ChapterPrev,
+                                                        12.5,
+                                                        tokens.text_primary(),
+                                                    ))
+                                                    .child("Prev"),
                                                 )
-                                                .child("Next →"),
+                                                .child(
+                                                    chrome_button(
+                                                        "sec-next-header-btn",
+                                                        tokens,
+                                                        false,
+                                                    )
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            let _ = this.controller.next_section();
+                                                            this.reading_scroll_handle
+                                                                .scroll_to_item(0);
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child("Next")
+                                                    .child(vector_icon_element(
+                                                        VectorIcon::ChapterNext,
+                                                        12.5,
+                                                        tokens.text_primary(),
+                                                    )),
+                                                ),
                                         ),
                                 ),
                         )
                         .children(section.blocks.iter().enumerate().map(|(b_idx, block)| {
-                            render_section_block(b_idx, block, active_chunk, typo, tokens, cx)
-                        })),
+                            render_section_block(
+                                b_idx,
+                                block,
+                                active_chunk,
+                                is_speaking,
+                                typo,
+                                tokens,
+                                cx,
+                            )
+                        }))
+                        .child(render_filigree_divider_canvas(*tokens)),
                 )
             })
             .when(show_pdf_page_pane, |workspace| {
@@ -1865,7 +2453,7 @@ impl PhononReaderApp {
                         .overflow_scroll()
                         .border_l_1()
                         .border_color(tokens.border())
-                        .bg(tokens.sidebar())
+                        .bg(tokens.sidebar().alpha(0.88))
                         .p_6()
                         .flex()
                         .flex_col()
@@ -1926,13 +2514,13 @@ impl PhononReaderApp {
             .collect();
 
         div()
-            .w(px(268.0))
+            .w(px(272.0))
             .h_full()
             .flex()
             .flex_col()
             .border_l_1()
             .border_color(tokens.border())
-            .bg(tokens.sidebar())
+            .bg(tokens.sidebar().alpha(0.90))
             .child(
                 div()
                     .px_3()
@@ -1945,8 +2533,17 @@ impl PhononReaderApp {
                     .items_center()
                     .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
                             .text_xs()
                             .text_color(tokens.text_primary())
+                            .child(vector_icon_element(
+                                VectorIcon::QueueList,
+                                13.0,
+                                tokens.accent(),
+                            ))
                             .child(format!("Sentence Queue ({})", chunks.len())),
                     )
                     .child(
@@ -2025,8 +2622,19 @@ impl PhononReaderApp {
                                     .when(!badge.is_empty(), |el| {
                                         el.child(
                                             div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
                                                 .text_xs()
                                                 .text_color(tokens.accent())
+                                                .when(is_active, |b| {
+                                                    b.child(vector_icon_element(
+                                                        VectorIcon::Waveform,
+                                                        11.0,
+                                                        tokens.foil_gold(),
+                                                    ))
+                                                })
                                                 .child(badge),
                                         )
                                     }),
@@ -2045,16 +2653,18 @@ impl PhononReaderApp {
     fn render_bottom_transport_bar(
         &self,
         tokens: &ThemeTokens,
+        phase_secs: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let status = self.controller.playback.status;
-        let play_label = match status {
-            PlaybackStatus::Speaking => "⏸ Pause",
-            PlaybackStatus::Buffering => "⋯ Buffering",
-            PlaybackStatus::Paused => "▶ Resume",
-            PlaybackStatus::Stopped => "▶ Play",
+        let (play_icon, play_label) = match status {
+            PlaybackStatus::Speaking => (VectorIcon::Pause, "Pause"),
+            PlaybackStatus::Buffering => (VectorIcon::Waveform, "Buffering"),
+            PlaybackStatus::Paused => (VectorIcon::Play, "Resume"),
+            PlaybackStatus::Stopped => (VectorIcon::Play, "Play"),
         };
         let progress_readout = self.controller.sentence_progress_label();
+        let active_text = self.controller.current_chunk_text().unwrap_or("");
         let voice_name = self.controller.active_voice_name();
         let speed = self.controller.playback.speed;
         let muted = self.controller.playback.muted;
@@ -2065,10 +2675,10 @@ impl PhononReaderApp {
             .id("bottom-transport-bar")
             .w_full()
             .px_4()
-            .py_2p5()
+            .py_2()
             .border_t_1()
             .border_color(tokens.border())
-            .bg(tokens.sidebar())
+            .bg(tokens.sidebar().alpha(0.94))
             .flex()
             .flex_row()
             .flex_wrap()
@@ -2076,7 +2686,7 @@ impl PhononReaderApp {
             .items_center()
             .gap_3()
             .child(
-                // Left transport buttons: Prev Section, Prev Sentence, Play/Pause, Stop, Next Sentence, Next Section
+                // Left transport deck with crisp geometric vector icons
                 div()
                     .flex()
                     .flex_row()
@@ -2084,6 +2694,10 @@ impl PhononReaderApp {
                     .gap_1p5()
                     .child(
                         chrome_button("transport-prev-sec", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2092,10 +2706,20 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("⏮ Sect"),
+                            .child(duotone_icon_element(
+                                VectorIcon::ChapterPrev,
+                                13.5,
+                                tokens.text_primary(),
+                                tokens.accent(),
+                            ))
+                            .child("Sect"),
                     )
                     .child(
                         chrome_button("transport-prev-sent", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2104,11 +2728,21 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("⏪ Sent"),
+                            .child(duotone_icon_element(
+                                VectorIcon::SkipPrev,
+                                13.5,
+                                tokens.text_primary(),
+                                tokens.accent_secondary(),
+                            ))
+                            .child("Sent"),
                     )
                     .child(
                         div()
                             .id("transport-play-pause")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
                             .px_4()
                             .py_1p5()
                             .rounded_md()
@@ -2116,6 +2750,7 @@ impl PhononReaderApp {
                             .text_color(tokens.accent_fg())
                             .text_xs()
                             .cursor_pointer()
+                            .hover(|s| s.bg(tokens.accent_hover()))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2123,10 +2758,15 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
+                            .child(vector_icon_element(play_icon, 13.5, tokens.accent_fg()))
                             .child(play_label),
                     )
                     .child(
                         chrome_button("transport-stop", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2134,10 +2774,19 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("⏹ Stop"),
+                            .child(vector_icon_element(
+                                VectorIcon::Stop,
+                                12.5,
+                                tokens.text_primary(),
+                            ))
+                            .child("Stop"),
                     )
                     .child(
                         chrome_button("transport-next-sent", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2146,10 +2795,20 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("Sent ⏩"),
+                            .child("Sent")
+                            .child(duotone_icon_element(
+                                VectorIcon::SkipNext,
+                                13.5,
+                                tokens.text_primary(),
+                                tokens.accent_secondary(),
+                            )),
                     )
                     .child(
                         chrome_button("transport-next-sec", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2158,18 +2817,40 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("Sect ⏭"),
+                            .child("Sect")
+                            .child(duotone_icon_element(
+                                VectorIcon::ChapterNext,
+                                13.5,
+                                tokens.text_primary(),
+                                tokens.accent(),
+                            )),
                     ),
             )
             .child(
-                // Center sentence progress readout
+                // Center stage: Live 60fps Dual-Ribbon Harmonic Oscilloscope & Spectrum Visualizer + readout
                 div()
-                    .text_xs()
-                    .text_color(tokens.text_primary())
-                    .child(progress_readout),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(render_oscilloscope_canvas(
+                        *tokens,
+                        status,
+                        speed,
+                        volume,
+                        muted,
+                        active_text,
+                        phase_secs,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(tokens.text_primary())
+                            .child(progress_readout),
+                    ),
             )
             .child(
-                // Right controls: Voice selector pill, Speed (0.50x - 2.00x), Mute + Volume bar
+                // Right controls: Voice selector pill, Speed (0.50x - 2.00x), Vector Mute + Volume bar
                 div()
                     .flex()
                     .flex_row()
@@ -2177,6 +2858,10 @@ impl PhononReaderApp {
                     .gap_2()
                     .child(
                         chrome_button("voice-cycle-pill", tokens, false)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -2184,10 +2869,15 @@ impl PhononReaderApp {
                                     cx.notify();
                                 }),
                             )
+                            .child(duotone_icon_element(
+                                VectorIcon::Waveform,
+                                12.5,
+                                tokens.accent(),
+                                tokens.foil_gold(),
+                            ))
                             .child(format!("Voice: {voice_name}")),
                     )
                     .child(
-                        // Speed controls: - | 1.00x | +
                         div()
                             .flex()
                             .flex_row()
@@ -2239,7 +2929,6 @@ impl PhononReaderApp {
                             ),
                     )
                     .child(
-                        // Mute toggle + Volume step/bar
                         div()
                             .flex()
                             .flex_row()
@@ -2254,6 +2943,10 @@ impl PhononReaderApp {
                             .child(
                                 div()
                                     .id("mute-toggle-btn")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
                                     .text_xs()
                                     .cursor_pointer()
                                     .text_color(if muted {
@@ -2268,7 +2961,20 @@ impl PhononReaderApp {
                                             cx.notify();
                                         }),
                                     )
-                                    .child(if muted { "🔇 Muted" } else { "🔊" }),
+                                    .child(duotone_icon_element(
+                                        if muted {
+                                            VectorIcon::VolumeMuted
+                                        } else {
+                                            VectorIcon::VolumeHigh
+                                        },
+                                        14.0,
+                                        if muted {
+                                            tokens.danger_badge_fg()
+                                        } else {
+                                            tokens.text_primary()
+                                        },
+                                        tokens.accent(),
+                                    )),
                             )
                             .child(
                                 div()
@@ -2329,9 +3035,231 @@ impl PhononReaderApp {
             .into_any_element()
     }
 
+    fn render_palette_studio_modal(
+        &self,
+        tokens: &ThemeTokens,
+        phase_secs: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_theme = self.controller.theme;
+
+        div()
+            .id("palette-studio-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(tokens.modal_backdrop())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.controller.active_modal = ActiveModal::None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("palette-studio-dialog")
+                    .w(px(920.0))
+                    .max_h(px(720.0))
+                    .overflow_y_scroll()
+                    .p_6()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(tokens.border())
+                    .bg(tokens.card())
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(duotone_icon_element(
+                                        VectorIcon::PaletteGem,
+                                        24.0,
+                                        tokens.accent(),
+                                        tokens.foil_gold(),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(tokens.accent())
+                                                    .child("ART-DIRECTED COLOR STUDIO • 8 SIGNATURE PALETTES"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_lg()
+                                                    .text_color(tokens.text_primary())
+                                                    .child("Choose Your Reading & Acoustic Atmosphere"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                chrome_button("close-palette-studio-btn", tokens, false)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.controller.active_modal = ActiveModal::None;
+                                            this.focus_handle.focus(window, cx);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(vector_icon_element(
+                                        VectorIcon::Close,
+                                        12.0,
+                                        tokens.text_primary(),
+                                    ))
+                                    .child("Done"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_3()
+                            .children(ReaderTheme::ALL.into_iter().enumerate().map(
+                                |(idx, theme)| {
+                                    let pal = theme.palette();
+                                    let selected = theme == active_theme;
+                                    let cr = contrast_ratio(pal.text_primary_hex, pal.canvas_hex);
+                                    let swatches = [
+                                        pal.canvas_hex,
+                                        pal.accent_hex,
+                                        pal.accent_secondary_hex,
+                                        pal.aurora_c_hex,
+                                        pal.foil_gold_hex,
+                                    ];
+
+                                    div()
+                                        .id(("palette-gallery-card", idx))
+                                        .w(px(206.0))
+                                        .p_3()
+                                        .rounded_lg()
+                                        .border_1()
+                                        .border_color(if selected {
+                                            tokens.accent()
+                                        } else {
+                                            tokens.border()
+                                        })
+                                        .bg(if selected {
+                                            tokens.active_sentence_bg()
+                                        } else {
+                                            tokens.sidebar()
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|s| s.border_color(tokens.accent()))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.controller.set_theme(theme);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(render_palette_preview_canvas(theme, phase_secs))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .justify_between()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(render_palette_gem_swatch(
+                                                            theme, selected, 16.0,
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(tokens.text_primary())
+                                                                .child(theme.full_name()),
+                                                        ),
+                                                )
+                                                .when(selected, |el| {
+                                                    el.child(vector_icon_element(
+                                                        VectorIcon::Check,
+                                                        13.0,
+                                                        tokens.accent(),
+                                                    ))
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(tokens.text_muted())
+                                                .child(theme.subtitle()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .justify_between()
+                                                .items_center()
+                                                .pt_0p5()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .gap_1()
+                                                        .children(swatches.into_iter().map(
+                                                            |hex_col| {
+                                                                div()
+                                                                    .size(px(12.0))
+                                                                    .rounded_full()
+                                                                    .border_1()
+                                                                    .border_color(tokens.border())
+                                                                    .bg(rgb(hex_col))
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(tokens.foil_gold())
+                                                        .child(format!("AAA {cr:.1}:1")),
+                                                ),
+                                        )
+                                },
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_cuda_compute_modal(
         &self,
         tokens: &ThemeTokens,
+        phase_secs: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mode = self.controller.compute_mode.clone();
@@ -2367,7 +3295,7 @@ impl PhononReaderApp {
             .bg(tokens.modal_backdrop())
             .child(
                 div()
-                    .w(px(620.0))
+                    .w(px(640.0))
                     .p_6()
                     .rounded_xl()
                     .border_1()
@@ -2376,7 +3304,7 @@ impl PhononReaderApp {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_3p5()
                     .child(
                         div()
                             .flex()
@@ -2386,33 +3314,57 @@ impl PhononReaderApp {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap_0p5()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(duotone_icon_element(
+                                        VectorIcon::GpuChip,
+                                        22.0,
+                                        tokens.accent(),
+                                        tokens.foil_gold(),
+                                    ))
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .text_color(tokens.accent())
-                                            .child("COMPUTE ACCELERATION"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_lg()
-                                            .text_color(tokens.text_primary())
-                                            .child("Do you have access to a CUDA machine?"),
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(tokens.accent())
+                                                    .child("COMPUTE ACCELERATION TOPOLOGY"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_lg()
+                                                    .text_color(tokens.text_primary())
+                                                    .child("Do you have access to a CUDA machine?"),
+                                            ),
                                     ),
                             )
                             .child(
                                 chrome_button("close-cuda-modal-btn", tokens, false)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                        cx.listener(|this, _, window, cx| {
                                             let _ = this.controller.dismiss_cuda_modal();
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         }),
                                     )
+                                    .child(vector_icon_element(
+                                        VectorIcon::Close,
+                                        12.0,
+                                        tokens.text_primary(),
+                                    ))
                                     .child("Close"),
                             ),
                     )
+                    .child(render_cuda_topology_canvas(&mode, *tokens, phase_secs))
                     .child(
                         div()
                             .text_xs()
@@ -2448,8 +3400,8 @@ impl PhononReaderApp {
                                     .gap_2()
                                     .child(
                                         div()
-                                            .id("connect-cuda-ssh-btn")
-                                            .px_3()
+                                            .id("connect-remote-cuda-btn")
+                                            .px_3p5()
                                             .py_1p5()
                                             .rounded_md()
                                             .bg(tokens.accent())
@@ -2481,37 +3433,46 @@ impl PhononReaderApp {
                                             )
                                             .child("Connect Remote CUDA"),
                                     )
-                                    .when_some(connected_summary.clone(), |el, (_, _)| {
-                                        el.child(
-                                            div()
-                                                .id("disconnect-cleanup-cuda-btn")
-                                                .px_3()
-                                                .py_1p5()
-                                                .rounded_md()
-                                                .border_1()
-                                                .border_color(tokens.danger_badge_fg())
-                                                .bg(tokens.danger_badge_bg())
-                                                .text_color(tokens.danger_badge_fg())
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        if let Ok(local) = this
-                                                            .controller
-                                                            .cuda_modal
-                                                            .disconnect_and_cleanup(
-                                                                &this.controller.backend,
-                                                            )
-                                                        {
-                                                            this.controller.compute_mode = local;
-                                                        }
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child("Disconnect & Clean Up Remote Machine"),
-                                        )
-                                    }),
+                                    .when(
+                                        matches!(
+                                            mode,
+                                            ComputeMode::ConnectedCudaSsh { .. }
+                                                | ComputeMode::ConnectingRemote { .. }
+                                                | ComputeMode::ConnectedRemoteUrl { .. }
+                                        ),
+                                        |el| {
+                                            el.child(
+                                                div()
+                                                    .id("disconnect-cleanup-cuda-btn")
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .rounded_md()
+                                                    .border_1()
+                                                    .border_color(tokens.danger_badge_fg())
+                                                    .bg(tokens.danger_badge_bg())
+                                                    .text_xs()
+                                                    .text_color(tokens.danger_badge_fg())
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            if let Ok(local) = this
+                                                                .controller
+                                                                .cuda_modal
+                                                                .disconnect_and_cleanup(
+                                                                    &this.controller.backend,
+                                                                )
+                                                            {
+                                                                this.controller.compute_mode =
+                                                                    local;
+                                                            }
+                                                            cx.notify();
+                                                        }),
+                                                    )
+                                                    .child("Disconnect & Clean Up Remote Machine"),
+                                            )
+                                        },
+                                    ),
                             )
                             .child(
                                 // Live 4-step connection progress banner
@@ -2527,25 +3488,54 @@ impl PhononReaderApp {
                                             crate::cuda_modal::CudaModalController::step_status(
                                                 &mode, step,
                                             );
-                                        let (prefix, color) = match state {
-                                            StepVisualState::Completed => {
-                                                ("✓", tokens.ocr_badge_fg())
-                                            }
-                                            StepVisualState::Active => ("●", tokens.accent()),
-                                            StepVisualState::Pending => ("○", tokens.text_muted()),
+                                        let color = match state {
+                                            StepVisualState::Completed => tokens.ocr_badge_fg(),
+                                            StepVisualState::Active => tokens.accent(),
+                                            StepVisualState::Pending => tokens.text_muted(),
                                         };
                                         div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
                                             .text_xs()
                                             .text_color(color)
-                                            .child(format!("{prefix} {}", step.label()))
+                                            .child(match state {
+                                                StepVisualState::Completed => vector_icon_element(
+                                                    VectorIcon::Check,
+                                                    11.5,
+                                                    tokens.ocr_badge_fg(),
+                                                ),
+                                                StepVisualState::Active => vector_icon_element(
+                                                    VectorIcon::Waveform,
+                                                    11.5,
+                                                    tokens.accent(),
+                                                ),
+                                                StepVisualState::Pending => div()
+                                                    .size(px(6.0))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(tokens.text_muted())
+                                                    .into_any_element(),
+                                            })
+                                            .child(step.label())
                                     }))
                                     .when_some(connected_summary, |el, (banner, _)| {
                                         el.child(
                                             div()
                                                 .pt_1()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1p5()
                                                 .text_xs()
                                                 .text_color(tokens.ocr_badge_fg())
-                                                .child(format!("★ {banner}")),
+                                                .child(vector_icon_element(
+                                                    VectorIcon::Check,
+                                                    12.0,
+                                                    tokens.ocr_badge_fg(),
+                                                ))
+                                                .child(banner),
                                         )
                                     }),
                             )
@@ -2562,7 +3552,7 @@ impl PhononReaderApp {
                             }),
                     )
                     .child(
-                        // Path 2: No CUDA — Use This Mac's Hardware
+                        // Path 2: Local Hardware Inference
                         div()
                             .p_4()
                             .rounded_lg()
@@ -2605,7 +3595,7 @@ impl PhononReaderApp {
                                     .cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                        cx.listener(|this, _, window, cx| {
                                             if let Ok(local) = this
                                                 .controller
                                                 .cuda_modal
@@ -2613,6 +3603,7 @@ impl PhononReaderApp {
                                             {
                                                 this.controller.compute_mode = local;
                                             }
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         }),
                                     )
@@ -2658,19 +3649,42 @@ impl PhononReaderApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_lg()
-                                    .text_color(tokens.text_primary())
-                                    .child("Speech Model & Server Settings"),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(duotone_icon_element(
+                                        VectorIcon::Waveform,
+                                        18.0,
+                                        tokens.accent(),
+                                        tokens.foil_gold(),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .text_color(tokens.text_primary())
+                                            .child("Speech Model & Server Settings"),
+                                    ),
                             )
                             .child(
                                 chrome_button("close-model-modal", tokens, false)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                        cx.listener(|this, _, window, cx| {
                                             this.controller.active_modal = ActiveModal::None;
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         }),
                                     )
+                                    .child(vector_icon_element(
+                                        VectorIcon::Close,
+                                        12.0,
+                                        tokens.text_primary(),
+                                    ))
                                     .child("Close"),
                             ),
                     )
@@ -2717,13 +3731,14 @@ impl PhononReaderApp {
                                     .cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                        cx.listener(|this, _, window, cx| {
                                             let url =
                                                 this.model_url_input.read(cx).text().to_string();
                                             let id =
                                                 this.model_id_input.read(cx).text().to_string();
                                             let _ = this.controller.apply_model_config(url, id);
                                             this.controller.active_modal = ActiveModal::None;
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         }),
                                     )
@@ -2904,19 +3919,42 @@ impl PhononReaderApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_lg()
-                                    .text_color(tokens.text_primary())
-                                    .child("Export Section Audio (.wav)"),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(duotone_icon_element(
+                                        VectorIcon::ExportWave,
+                                        18.0,
+                                        tokens.accent(),
+                                        tokens.foil_gold(),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .text_color(tokens.text_primary())
+                                            .child("Export Section Audio (.wav)"),
+                                    ),
                             )
                             .child(
                                 chrome_button("close-wav-modal", tokens, false)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                        cx.listener(|this, _, window, cx| {
                                             this.controller.active_modal = ActiveModal::None;
+                                            this.focus_handle.focus(window, cx);
                                             cx.notify();
                                         }),
                                     )
+                                    .child(vector_icon_element(
+                                        VectorIcon::Close,
+                                        12.0,
+                                        tokens.text_primary(),
+                                    ))
                                     .child("Close"),
                             ),
                     )
@@ -2936,12 +3974,20 @@ impl PhononReaderApp {
                                 .bg(tokens.sidebar())
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(tokens.text_primary())
-                                        .child(format!(
-                                            "Synthesizing sentences: [{} / {}]",
-                                            prog.done_chunks, prog.total_chunks
-                                        )),
+                                        .flex()
+                                        .flex_row()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(tokens.text_primary())
+                                                .child(format!(
+                                                    "Synthesizing sentences: [{} / {}]",
+                                                    prog.done_chunks, prog.total_chunks
+                                                )),
+                                        )
+                                        .child(render_radial_progress(frac, 34.0, tokens)),
                                 )
                                 .child(
                                     div()
@@ -2967,7 +4013,7 @@ impl PhononReaderApp {
                                         })
                                         .child(if prog.finished {
                                             format!(
-                                                "✓ WAV export complete: {}",
+                                                "WAV export complete: {}",
                                                 prog.target_path.display()
                                             )
                                         } else {
@@ -3021,11 +4067,31 @@ impl PhononReaderApp {
 }
 
 impl Render for PhononReaderApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_input_themes(cx);
-        let tokens = self.controller.theme.tokens();
+        let reduce_motion = self.reduce_motion_env || cx.reduce_motion();
+        if reduce_motion {
+            self.controller.apply_reduce_motion(true);
+        }
+        let tokens = self.controller.theme.palette();
+        let phase_secs = self.anim_phase_secs(cx);
 
-        // 10-second animated startup launch intro cover screen
+        // Drive VSync-locked 60fps animation during active playback, buffering, launch intro,
+        // open modals, or Welcome Studio sculpture; settle into low-overhead ambient drift otherwise.
+        let high_fps_active = self.controller.intro.is_active()
+            || matches!(
+                self.controller.playback.status,
+                PlaybackStatus::Speaking | PlaybackStatus::Buffering
+            )
+            || self.controller.cuda_modal.is_open
+            || self.controller.compute_mode.is_connecting()
+            || self.controller.active_modal != ActiveModal::None
+            || self.controller.current_doc.is_none();
+        if !reduce_motion && high_fps_active {
+            window.request_animation_frame();
+        }
+
+        // 10-second startup launch intro cover screen (static settled frame or bypassed when reduce_motion is active)
         if self.controller.intro.is_active() {
             let readiness = self.controller.engine_readiness();
             let now = Instant::now();
@@ -3038,15 +4104,19 @@ impl Render for PhononReaderApp {
                 .child(render_launch_intro(
                     &self.controller.intro,
                     now,
+                    &tokens,
                     &readiness,
-                    cx.listener(|this, _, _, cx| {
+                    reduce_motion,
+                    cx.listener(|this, _, window, cx| {
                         this.controller.skip_intro();
+                        this.focus_handle.focus(window, cx);
                         cx.notify();
                     }),
                 ))
                 .into_any_element();
         }
 
+        let has_doc = self.controller.current_doc.is_some();
         let header = self.render_top_header(&tokens, cx);
 
         let main_body: AnyElement = if let (Some(doc), Some(section)) = (
@@ -3056,15 +4126,16 @@ impl Render for PhononReaderApp {
             let sidebar = self
                 .controller
                 .sidebar_open
-                .then(|| self.render_left_sidebar(&doc, &tokens, cx));
-            let center = self.render_center_workspace(&doc, &section, &tokens, cx);
+                .then(|| self.render_left_sidebar(&doc, &tokens, phase_secs, cx));
+            let center = self.render_center_workspace(&doc, &section, &tokens, phase_secs, cx);
             let queue = self
                 .controller
                 .queue_open
                 .then(|| self.render_right_queue_panel(&section, &tokens, cx));
-            let transport = self.render_bottom_transport_bar(&tokens, cx);
+            let transport = self.render_bottom_transport_bar(&tokens, phase_secs, cx);
 
             div()
+                .relative()
                 .flex_1()
                 .w_full()
                 .flex()
@@ -3084,7 +4155,7 @@ impl Render for PhononReaderApp {
                 .child(transport)
                 .into_any_element()
         } else {
-            self.render_welcome_library_view(&tokens, cx)
+            self.render_welcome_library_view(&tokens, phase_secs, cx)
         };
 
         let status_banner = self.controller.status_banner.clone();
@@ -3124,6 +4195,14 @@ impl Render for PhononReaderApp {
                     cx.notify();
                 }
             }))
+            .child(
+                // Full-bleed living ambient aurora & orbital astrolabe backdrop canvas
+                div().absolute().inset_0().child(render_ambient_aurora_canvas(
+                    tokens,
+                    phase_secs,
+                    if has_doc { 0.72 } else { 1.0 },
+                )),
+            )
             .child(header)
             .when_some(status_banner, |el, msg| {
                 if active_modal == ActiveModal::WavExport {
@@ -3131,6 +4210,7 @@ impl Render for PhononReaderApp {
                 } else {
                     el.child(
                         div()
+                            .relative()
                             .w_full()
                             .px_4()
                             .py_1p5()
@@ -3162,8 +4242,12 @@ impl Render for PhononReaderApp {
             })
             .child(main_body)
             .when(show_cuda_modal, |el| {
-                el.child(self.render_cuda_compute_modal(&tokens, cx))
+                el.child(self.render_cuda_compute_modal(&tokens, phase_secs, cx))
             })
+            .when(
+                !show_cuda_modal && active_modal == ActiveModal::PaletteStudio,
+                |el| el.child(self.render_palette_studio_modal(&tokens, phase_secs, cx)),
+            )
             .when(
                 !show_cuda_modal && active_modal == ActiveModal::ModelSettings,
                 |el| el.child(self.render_model_settings_modal(&tokens, cx)),
@@ -3180,6 +4264,7 @@ fn render_section_block(
     block_idx: usize,
     block: &SectionBlock,
     active_chunk: usize,
+    is_speaking: bool,
     typo: crate::theme::ReaderTypography,
     tokens: &ThemeTokens,
     cx: &mut Context<PhononReaderApp>,
@@ -3213,7 +4298,7 @@ fn render_section_block(
             .rounded_md()
             .cursor_pointer()
             .when(is_active, |s| s.bg(tokens.active_sentence_bg()))
-            .when(!is_active, |s| s.hover(|h| h.bg(tokens.card())))
+            .when(!is_active, |s| s.hover(|h| h.bg(tokens.card().alpha(0.75))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -3222,8 +4307,7 @@ fn render_section_block(
                 }),
             )
             .child(
-                // Left accent bar on active sentence
-                div().w(px(3.0)).rounded_l_md().when(is_active, |bar| {
+                div().w(px(3.5)).rounded_l_md().when(is_active, |bar| {
                     bar.bg(tokens.active_sentence_bar())
                 }),
             )
@@ -3232,10 +4316,28 @@ fn render_section_block(
                     .flex_1()
                     .px_2p5()
                     .py_1()
-                    .text_size(px(font_px))
-                    .line_height(px(line_px))
-                    .text_color(text_color)
-                    .child(chunk.text.clone()),
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .when(is_active && is_speaking, |el| {
+                        el.child(
+                            div().pt_1().child(duotone_icon_element(
+                                VectorIcon::Waveform,
+                                13.0,
+                                tokens.accent(),
+                                tokens.foil_gold(),
+                            )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(font_px))
+                            .line_height(px(line_px))
+                            .text_color(text_color)
+                            .child(chunk.text.clone()),
+                    ),
             )
     });
 
@@ -3264,8 +4366,8 @@ fn render_section_block(
             .py_2()
             .rounded_r_md()
             .border_l_2()
-            .border_color(tokens.accent())
-            .bg(tokens.quote_bg())
+            .border_color(tokens.foil_gold())
+            .bg(tokens.quote_bg().alpha(0.92))
             .flex()
             .flex_col()
             .gap_1()
@@ -3301,7 +4403,7 @@ fn render_section_block(
             .px_3()
             .py_1p5()
             .rounded_md()
-            .bg(tokens.sidebar())
+            .bg(tokens.sidebar().alpha(0.88))
             .flex()
             .flex_col()
             .gap_1()
@@ -3314,7 +4416,7 @@ fn render_section_block(
             .rounded_lg()
             .border_1()
             .border_color(tokens.ocr_badge_fg())
-            .bg(tokens.card())
+            .bg(tokens.card().alpha(0.92))
             .flex()
             .flex_col()
             .gap_1p5()
@@ -3322,6 +4424,14 @@ fn render_section_block(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .child(duotone_icon_element(
+                        VectorIcon::OcrPrism,
+                        13.0,
+                        tokens.ocr_badge_fg(),
+                        tokens.accent(),
+                    ))
                     .child(
                         div()
                             .px_2()
@@ -3362,28 +4472,6 @@ fn chrome_button(
                 .text_color(tokens.text_primary())
                 .hover(|h| h.border_color(tokens.accent()))
         })
-}
-
-fn render_acoustic_sound_mark(tokens: &ThemeTokens) -> impl IntoElement {
-    let heights = [14.0_f32, 24.0, 36.0, 22.0, 38.0, 26.0, 16.0];
-    div()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(tokens.border())
-        .bg(tokens.sidebar())
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .children(heights.into_iter().map(|h| {
-            div()
-                .w(px(4.0))
-                .h(px(h))
-                .rounded_full()
-                .bg(tokens.accent())
-        }))
 }
 
 fn truncate_preview(text: &str, max_chars: usize) -> String {

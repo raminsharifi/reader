@@ -324,6 +324,12 @@ public struct WAVExportProgressSheet: View {
                 }
             }
 
+            LiquidWaveProgressGraphicView(
+                fraction: (progress?.total ?? 0) > 0 ? progress?.fractionCompleted : nil,
+                isAnimating: exportState.isExporting
+            )
+            .readerThemeStyle(style)
+
             if let progress, progress.total > 0 {
                 ProgressView(value: progress.fractionCompleted, total: 1.0)
                     .progressViewStyle(.linear)
@@ -546,10 +552,12 @@ public struct WAVExportStatusBanner: View {
                 }
 
                 if let progress, progress.total > 0 {
-                    ProgressView(value: progress.fractionCompleted, total: 1.0)
-                        .progressViewStyle(.linear)
-                        .tint(palette.accent.color)
-                        .frame(maxWidth: 220)
+                    LiquidWaveProgressGraphicView(
+                        fraction: progress.fractionCompleted,
+                        isAnimating: true
+                    )
+                    .readerThemeStyle(style)
+                    .frame(maxWidth: 220, maxHeight: 16)
                 }
             }
         }

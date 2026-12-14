@@ -1,12 +1,35 @@
 use std::f32::consts::PI;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui::{MouseButton, div, prelude::*, px, relative, rgb, rgba};
+use gpui::{MouseButton, div, prelude::*, px, relative};
 
 use crate::backend::EngineReadiness;
+use crate::graphics::{
+    VectorIcon, duotone_icon_element, render_ambient_aurora_canvas,
+    render_welcome_sculpture_canvas, vector_icon_element,
+};
+use crate::theme::ThemePalette;
 
 pub const LAUNCH_INTRO_DURATION_SECS: f32 = 10.0;
+pub const SETTLED_WAVEFORM_BARS: [f32; 9] = [0.24, 0.44, 0.72, 0.54, 0.96, 0.60, 0.78, 0.42, 0.22];
+
+/// Computes the background state-polling interval, ensuring the 16ms (~60fps) launch-intro
+/// redraw loop NEVER runs when OS or app `reduce_motion` is active.
+#[inline]
+pub fn ticker_interval_for_state(
+    intro_active: bool,
+    busy_background_work: bool,
+    reduce_motion: bool,
+) -> Duration {
+    if intro_active && !reduce_motion {
+        Duration::from_millis(16)
+    } else if busy_background_work {
+        Duration::from_millis(64)
+    } else {
+        Duration::from_millis(140)
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct LaunchOptions {
@@ -61,9 +84,9 @@ pub enum LaunchIntroPhase {
 impl LaunchIntroPhase {
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::OpeningPages => "Opening local editorial typography engine…",
+            Self::OpeningPages => "Opening local editorial typography & vector graphics engine…",
             Self::MorphingToWaveform => "Synthesizing 24 kHz neural acoustic pipeline…",
-            Self::WordmarkResonance => "Phonon 31M speech & offline OCR ready",
+            Self::WordmarkResonance => "Phonon 31M speech, astrolabe canvas & offline OCR ready",
             Self::SettlingIntoWorkspace | Self::Completed => "Entering reading workspace…",
         }
     }
@@ -74,6 +97,7 @@ pub struct LaunchIntroState {
     started_at: Instant,
     active: bool,
     skipped: bool,
+    reduce_motion: bool,
 }
 
 impl LaunchIntroState {
@@ -83,6 +107,7 @@ impl LaunchIntroState {
             started_at: now,
             active: !bypass,
             skipped: bypass,
+            reduce_motion: options.reduce_motion_env,
         }
     }
 
@@ -94,12 +119,39 @@ impl LaunchIntroState {
         self.skipped
     }
 
+    pub fn is_reduce_motion(&self) -> bool {
+        self.reduce_motion
+    }
+
+    /// Synchronizes OS/GPUI `reduce_motion` state onto the launch intro:
+    /// - When `reduce_motion` is active and `engine_ready` is `true`, bypasses the intro immediately.
+    /// - When `reduce_motion` is active while `engine_ready` is still `false`, freezes the intro onto
+    ///   its settled static frame (`phase = 0.0`, static waveform bars, zero 16ms redraw timer).
+    pub fn set_reduce_motion(&mut self, reduce_motion: bool, engine_ready: bool) -> bool {
+        self.reduce_motion = reduce_motion;
+        if reduce_motion && self.active && engine_ready {
+            self.active = false;
+            self.skipped = true;
+            return true;
+        }
+        false
+    }
+
     pub fn elapsed_secs_at(&self, now: Instant) -> f32 {
         now.saturating_duration_since(self.started_at).as_secs_f32()
     }
 
+    /// Visual animation phase (`0.0` fixed when `reduce_motion` is active so vector canvases stay static).
+    pub fn visual_phase_secs_at(&self, now: Instant, reduce_motion: bool) -> f32 {
+        if self.reduce_motion || reduce_motion {
+            0.0
+        } else {
+            self.elapsed_secs_at(now)
+        }
+    }
+
     pub fn progress_at(&self, now: Instant) -> f32 {
-        if !self.active {
+        if !self.active || self.reduce_motion {
             return 1.0;
         }
         (self.elapsed_secs_at(now) / LAUNCH_INTRO_DURATION_SECS).clamp(0.0, 1.0)
@@ -108,6 +160,9 @@ impl LaunchIntroState {
     pub fn phase_at(&self, now: Instant) -> LaunchIntroPhase {
         if !self.active {
             return LaunchIntroPhase::Completed;
+        }
+        if self.reduce_motion {
+            return LaunchIntroPhase::WordmarkResonance;
         }
         let p = self.progress_at(now);
         if p < 0.28 {
@@ -146,6 +201,9 @@ impl LaunchIntroState {
     }
 
     pub fn book_spread_opacity_at(&self, now: Instant) -> f32 {
+        if self.reduce_motion {
+            return 0.0;
+        }
         let p = self.progress_at(now);
         if p < 0.12 {
             (p / 0.12).clamp(0.0, 1.0)
@@ -159,6 +217,9 @@ impl LaunchIntroState {
     }
 
     pub fn waveform_opacity_at(&self, now: Instant) -> f32 {
+        if self.reduce_motion {
+            return 1.0;
+        }
         let p = self.progress_at(now);
         if p < 0.22 {
             0.15
@@ -170,6 +231,9 @@ impl LaunchIntroState {
     }
 
     pub fn wordmark_opacity_at(&self, now: Instant) -> f32 {
+        if self.reduce_motion {
+            return 1.0;
+        }
         let p = self.progress_at(now);
         if p < 0.35 {
             (p / 0.35) * 0.45
@@ -180,25 +244,36 @@ impl LaunchIntroState {
         }
     }
 
-    /// Computes normalized heights (`0.12..=1.0`) for Phonon's 9-bar acoustic emblem.
-    pub fn waveform_bar_heights_at(&self, now: Instant) -> [f32; 9] {
+    /// Computes normalized heights (`0.12..=1.0`) for Phonon's 9-bar acoustic emblem,
+    /// returning static [`SETTLED_WAVEFORM_BARS`] when `reduce_motion` is active.
+    pub fn waveform_bar_heights_for_motion(&self, now: Instant, reduce_motion: bool) -> [f32; 9] {
+        if self.reduce_motion || reduce_motion {
+            return SETTLED_WAVEFORM_BARS;
+        }
         let t = self.elapsed_secs_at(now);
         let p = self.progress_at(now);
         let morph = ((p - 0.18) / 0.38).clamp(0.0, 1.0);
-        let base_profile: [f32; 9] = [0.24, 0.44, 0.72, 0.54, 0.96, 0.60, 0.78, 0.42, 0.22];
 
         let mut bars = [0.16_f32; 9];
         for (i, slot) in bars.iter_mut().enumerate() {
             let phase = i as f32 * 0.68;
             let wave = (t * 3.6 + phase).sin() * 0.18 + (t * 6.1 - phase * 0.7).cos() * 0.08;
-            let target = (base_profile[i] + wave).clamp(0.16, 1.0);
+            let target = (SETTLED_WAVEFORM_BARS[i] + wave).clamp(0.16, 1.0);
             let page_flat = 0.22 + ((i as f32 - 4.0).abs() * 0.03);
             *slot = (page_flat * (1.0 - morph) + target * morph).clamp(0.12, 1.0);
         }
         bars
     }
 
+    /// Computes normalized heights (`0.12..=1.0`) for Phonon's 9-bar acoustic emblem.
+    pub fn waveform_bar_heights_at(&self, now: Instant) -> [f32; 9] {
+        self.waveform_bar_heights_for_motion(now, self.reduce_motion)
+    }
+
     pub fn cover_fade_opacity_at(&self, now: Instant) -> f32 {
+        if self.reduce_motion {
+            return 1.0;
+        }
         let p = self.progress_at(now);
         if p > 0.90 {
             let tail = ((p - 0.90) / 0.10).clamp(0.0, 1.0);
@@ -212,256 +287,261 @@ impl LaunchIntroState {
 pub fn render_launch_intro<F>(
     intro: &LaunchIntroState,
     now: Instant,
+    palette: &ThemePalette,
     readiness: &EngineReadiness,
+    reduce_motion: bool,
     on_skip: F,
 ) -> impl IntoElement
 where
     F: Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 {
-    let progress = intro.progress_at(now);
-    let phase = intro.phase_at(now);
-    let book_alpha = intro.book_spread_opacity_at(now);
-    let wave_alpha = intro.waveform_opacity_at(now);
-    let wordmark_alpha = intro.wordmark_opacity_at(now);
-    let bars = intro.waveform_bar_heights_at(now);
-    let remaining_secs = (LAUNCH_INTRO_DURATION_SECS - intro.elapsed_secs_at(now)).max(0.0);
-
-    let book_line_alpha = ((book_alpha * 255.0) as u32).min(255);
-    let wave_bar_alpha = ((wave_alpha * 255.0) as u32).clamp(40, 255);
-    let word_alpha = ((wordmark_alpha * 255.0) as u32).clamp(60, 255);
+    let rm = reduce_motion || intro.is_reduce_motion();
+    let elapsed = intro.elapsed_secs_at(now);
+    let anim_phase = intro.visual_phase_secs_at(now, rm);
+    let progress = if rm { 1.0 } else { intro.progress_at(now) };
+    let phase = if rm {
+        LaunchIntroPhase::WordmarkResonance
+    } else {
+        intro.phase_at(now)
+    };
+    let wave_alpha = if rm {
+        1.0
+    } else {
+        intro.waveform_opacity_at(now).clamp(0.18, 1.0)
+    };
+    let wordmark_alpha = if rm {
+        1.0
+    } else {
+        intro.wordmark_opacity_at(now).clamp(0.25, 1.0)
+    };
+    let bars = intro.waveform_bar_heights_for_motion(now, rm);
+    let remaining_secs = (LAUNCH_INTRO_DURATION_SECS - elapsed).max(0.0);
+    let header_badge = if rm {
+        format!("PHONON READER • {}", palette.theme.full_name())
+    } else {
+        format!(
+            "PHONON READER • {} • {:.1}s",
+            palette.theme.full_name(),
+            remaining_secs
+        )
+    };
 
     div()
         .id("phonon-launch-intro")
+        .relative()
         .size_full()
-        .flex()
-        .flex_col()
-        .justify_between()
-        .p_8()
-        .bg(rgb(0x0A0C11))
-        .text_color(rgb(0xECEFF6))
+        .overflow_hidden()
+        .bg(palette.canvas())
+        .text_color(palette.text_primary())
         .child(
-            // Top bar with version tag + Skip Intro (Esc) pill
             div()
+                .absolute()
+                .inset_0()
+                .child(render_ambient_aurora_canvas(*palette, anim_phase, 1.15)),
+        )
+        .child(
+            div()
+                .relative()
+                .size_full()
                 .flex()
-                .flex_row()
-                .w_full()
+                .flex_col()
                 .justify_between()
-                .items_center()
+                .p_8()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(rgb(0x949EB5))
-                        .child("PHONON READER • GPUI DESKTOP STUDIO")
-                        .child(format!("• {:.1}s", remaining_secs)),
-                )
-                .child(
-                    div()
-                        .id("skip-intro-btn")
-                        .px_3()
-                        .py_1p5()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgb(0x2D374D))
-                        .bg(rgb(0x141925))
-                        .text_xs()
-                        .text_color(rgb(0xECEFF6))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x1F293D)).border_color(rgb(0x6CA6FF)))
-                        .on_mouse_down(MouseButton::Left, on_skip)
-                        .child("Skip Intro (Esc)"),
-                ),
-        )
-        .child(
-            // Center stage: Open book pages morphing into 9-bar acoustic waveform + PHONON wordmark
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_6()
-                .child(
-                    // Stylized Open Book Spread (fades out as waveform rises)
+                    // Top bar with palette badge + Skip Intro (Esc) pill
                     div()
                         .flex()
                         .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .justify_center()
-                        .when(book_alpha > 0.04, |el| {
-                            el.child(render_stylized_book_page(book_line_alpha, true))
-                                .child(
-                                    div()
-                                        .w(px(3.0))
-                                        .h(px(76.0))
-                                        .rounded_full()
-                                        .bg(rgba((0x6CA6FF << 8) | book_line_alpha)),
-                                )
-                                .child(render_stylized_book_page(book_line_alpha, false))
-                        }),
-                )
-                .child(
-                    // 9-Bar Acoustic Waveform Emblem
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_center()
-                        .gap_2p5()
-                        .h(px(116.0))
-                        .px_8()
-                        .py_4()
-                        .rounded_2xl()
-                        .border_1()
-                        .border_color(rgb(0x1F2A3F))
-                        .bg(rgb(0x10141E))
-                        .children(bars.into_iter().enumerate().map(|(idx, height_frac)| {
-                            let h_px = (18.0 + height_frac * 76.0).round();
-                            let bar_hex = if idx == 4 {
-                                0x8EC0FF_u32
-                            } else if idx % 2 == 0 {
-                                0x6CA6FF_u32
-                            } else {
-                                0x4B83E8_u32
-                            };
-                            div()
-                                .w(px(9.0))
-                                .h(px(h_px))
-                                .rounded_full()
-                                .bg(rgba((bar_hex << 8) | wave_bar_alpha))
-                        })),
-                )
-                .child(
-                    // Glowing PHONON Wordmark & Subtitle
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(38.0))
-                                .line_height(px(44.0))
-                                .text_color(rgba((0xECEFF6 << 8) | word_alpha))
-                                .child("P H O N O N"),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x6CA6FF))
-                                .child("EPUB & PDF Editorial Narration Studio"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0x949EB5))
-                                .child(phase.subtitle()),
-                        ),
-                ),
-        )
-        .child(
-            // Footer readiness status + 10.0-second timeline progress bar
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                        .w_full()
                         .justify_between()
                         .items_center()
-                        .px_4()
-                        .py_2p5()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(rgb(0x1E2638))
-                        .bg(rgb(0x121621))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .size(px(8.0))
-                                        .rounded_full()
-                                        .bg(if readiness.ready {
-                                            rgb(0x34D399)
-                                        } else {
-                                            rgb(0xFBBF24)
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(0xECEFF6))
-                                        .child(readiness.stage_label.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(0x949EB5))
-                                        .child(format!("• {}", readiness.detail)),
-                                ),
+                                .text_xs()
+                                .text_color(palette.text_muted())
+                                .child(duotone_icon_element(
+                                    VectorIcon::PaletteGem,
+                                    15.0,
+                                    palette.accent(),
+                                    palette.foil_gold(),
+                                ))
+                                .child(header_badge),
                         )
                         .child(
                             div()
+                                .id("skip-intro-btn")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .px_3p5()
+                                .py_1p5()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(palette.border())
+                                .bg(palette.card().alpha(0.90))
                                 .text_xs()
-                                .text_color(rgb(0x6CA6FF))
-                                .child(format!(
-                                    "{} • {}",
-                                    readiness.active_model, readiness.compute_summary
+                                .text_color(palette.text_primary())
+                                .cursor_pointer()
+                                .hover(|s| {
+                                    s.bg(palette.card_elevated()).border_color(palette.accent())
+                                })
+                                .on_mouse_down(MouseButton::Left, on_skip)
+                                .child("Skip Intro (Esc)")
+                                .child(vector_icon_element(
+                                    VectorIcon::SkipNext,
+                                    12.0,
+                                    palette.accent(),
                                 )),
                         ),
                 )
                 .child(
+                    // Center stage: 60fps open-book vector sculpture + 9-bar harmonic emblem + wordmark
                     div()
-                        .w_full()
-                        .h(px(4.0))
-                        .rounded_full()
-                        .bg(rgb(0x1A2030))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_5()
+                        .child(render_welcome_sculpture_canvas(*palette, anim_phase))
                         .child(
                             div()
-                                .h_full()
-                                .w(relative(progress))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap_2p5()
+                                .h(px(96.0))
+                                .px_8()
+                                .py_3()
+                                .rounded_2xl()
+                                .border_1()
+                                .border_color(palette.border())
+                                .bg(palette.card().alpha(0.86))
+                                .children(bars.into_iter().enumerate().map(|(idx, height_frac)| {
+                                    let h_px = (14.0 + height_frac * 62.0).round();
+                                    let bar_col = if idx == 4 {
+                                        palette.foil_gold()
+                                    } else if idx % 2 == 0 {
+                                        palette.accent()
+                                    } else {
+                                        palette.accent_secondary()
+                                    };
+                                    div()
+                                        .w(px(8.5))
+                                        .h(px(h_px))
+                                        .rounded_full()
+                                        .bg(bar_col.alpha(wave_alpha))
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_size(px(38.0))
+                                        .line_height(px(44.0))
+                                        .text_color(palette.text_primary().alpha(wordmark_alpha))
+                                        .child("P H O N O N"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(palette.accent())
+                                        .child("EPUB & PDF Editorial Narration Studio"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(palette.text_muted())
+                                        .child(phase.subtitle()),
+                                ),
+                        ),
+                )
+                .child(
+                    // Footer readiness status + 10.0-second timeline progress bar
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .justify_between()
+                                .items_center()
+                                .px_4()
+                                .py_2p5()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(palette.border())
+                                .bg(palette.card().alpha(0.88))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div().size(px(8.0)).rounded_full().bg(
+                                                if readiness.ready {
+                                                    palette.ocr_badge_fg()
+                                                } else {
+                                                    palette.foil_gold()
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(palette.text_primary())
+                                                .child(readiness.stage_label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(palette.text_muted())
+                                                .child(format!("• {}", readiness.detail)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .text_xs()
+                                        .text_color(palette.accent())
+                                        .child(vector_icon_element(
+                                            VectorIcon::GpuChip,
+                                            13.0,
+                                            palette.accent(),
+                                        ))
+                                        .child(format!(
+                                            "{} • {}",
+                                            readiness.active_model, readiness.compute_summary
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.5))
                                 .rounded_full()
-                                .bg(rgb(0x6CA6FF)),
+                                .bg(palette.sidebar())
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(progress))
+                                        .rounded_full()
+                                        .bg(palette.accent()),
+                                ),
                         ),
                 ),
         )
-}
-
-fn render_stylized_book_page(alpha: u32, left_page: bool) -> impl IntoElement {
-    let border_rgba = rgba((0x385282_u32 << 8) | alpha);
-    let fill_rgba = rgba((0x141B29_u32 << 8) | alpha);
-    let line_rgba = rgba((0x6CA6FF_u32 << 8) | (alpha / 2).max(24));
-
-    let widths = if left_page {
-        [62.0_f32, 74.0, 68.0, 52.0]
-    } else {
-        [70.0_f32, 58.0, 74.0, 46.0]
-    };
-
-    div()
-        .w(px(96.0))
-        .h(px(72.0))
-        .p_2p5()
-        .flex()
-        .flex_col()
-        .justify_between()
-        .rounded_md()
-        .border_1()
-        .border_color(border_rgba)
-        .bg(fill_rgba)
-        .children(widths.into_iter().map(|w| {
-            div()
-                .w(px(w))
-                .h(px(4.0))
-                .rounded_full()
-                .bg(line_rgba)
-        }))
 }

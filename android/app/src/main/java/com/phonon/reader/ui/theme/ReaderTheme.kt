@@ -27,6 +27,7 @@ import kotlin.math.pow
 data class ReaderPalette(
     val id: ReaderThemeId,
     val label: String,
+    val tagline: String,
     val isDark: Boolean,
     val bg: Color,
     val surface: Color,
@@ -36,6 +37,7 @@ data class ReaderPalette(
     val textMuted: Color,
     val accent: Color,
     val accentFg: Color,
+    val accentSecondary: Color,
     val playbackAccent: Color,
     val highlightBg: Color,
     val highlightFg: Color,
@@ -48,117 +50,332 @@ data class ReaderPalette(
     val glassSurface: Color,
     val glassBorder: Color,
     val auroraSecondary: Color,
+    val auroraTertiary: Color,
+    val foilAccent: Color,
     val amoledFactor: Float = 0f
 )
 
 object ReaderPalettes {
+    // 1. DARK ("Obsidian Emerald") — Volcanic slate-ink, mint-jade, electric teal & lagoon aurora
     val Dark = ReaderPalette(
         id = ReaderThemeId.DARK,
-        label = "Obsidian Dark",
+        label = "Obsidian Emerald",
+        tagline = "Volcanic slate · Mint-jade",
         isDark = true,
-        bg = Color(0xFF0A1113),
-        surface = Color(0xFF141F22),
-        surfaceAlt = Color(0xFF1E2D31),
-        border = Color(0xFF314448),
-        text = Color(0xFFF8FAFC),
-        textMuted = Color(0xFFA6B9BC),
-        accent = Color(0xFF7BE8CA),
-        accentFg = Color(0xFF091416),
-        playbackAccent = Color(0xFF6FE7C8),
-        highlightBg = Color(0xFF1D463F),
-        highlightFg = Color(0xFFF8FAFC),
-        readerBg = Color(0xFF0C1416),
-        readerFg = Color(0xFFF1F6F8),
-        badgeOkBg = Color(0xFF122A38),
+        bg = Color(0xFF0B1214),
+        surface = Color(0xFF131E22),
+        surfaceAlt = Color(0xFF1C2B30),
+        border = Color(0xFF2E444A),
+        text = Color(0xFFF6FBFA),
+        textMuted = Color(0xFFA3B9BD),
+        accent = Color(0xFF6EE7B7),
+        accentFg = Color(0xFF061512),
+        accentSecondary = Color(0xFF2DD4BF),
+        playbackAccent = Color(0xFF5EEAD4),
+        highlightBg = Color(0xFF163F39),
+        highlightFg = Color(0xFFF4FCF9),
+        readerBg = Color(0xFF0D1518),
+        readerFg = Color(0xFFEFF7F6),
+        badgeOkBg = Color(0xFF112C38),
         badgeOkFg = Color(0xFF7DD3FC),
         badgeWarnBg = Color(0xFF3A2811),
         badgeWarnFg = Color(0xFFFCD34D),
-        glassSurface = Color(0xCC142124),
-        glassBorder = Color(0x3D9FE8D6),
-        auroraSecondary = Color(0xFF38BDF8),
+        glassSurface = Color(0xCC132024),
+        glassBorder = Color(0x426EE7B7),
+        auroraSecondary = Color(0xFF2DD4BF),
+        auroraTertiary = Color(0xFF0EA5E9),
+        foilAccent = Color(0xFFA7F3D0),
         amoledFactor = 0f
     )
 
-    val Amoled = Dark.copy(
+    // 2. AMOLED ("Abyssal OLED Neon") — True #000000 pitch-black, electric cyan-emerald & neon violet
+    val Amoled = ReaderPalette(
         id = ReaderThemeId.AMOLED,
-        label = "AMOLED",
+        label = "Abyssal OLED Neon",
+        tagline = "True zero-black · Neon violet",
+        isDark = true,
         bg = Color(0xFF000000),
-        surface = Color(0xFF0B1014),
-        surfaceAlt = Color(0xFF141B22),
-        border = Color(0xFF212B38),
+        surface = Color(0xFF090E14),
+        surfaceAlt = Color(0xFF121924),
+        border = Color(0xFF222E40),
+        text = Color(0xFFF5FAFF),
+        textMuted = Color(0xFFA2B3C8),
+        accent = Color(0xFF00F5D4),
+        accentFg = Color(0xFF021110),
+        accentSecondary = Color(0xFFB884FF),
+        playbackAccent = Color(0xFF00E8C6),
+        highlightBg = Color(0xFF133638),
+        highlightFg = Color(0xFFF4FFFD),
         readerBg = Color(0xFF000000),
-        glassSurface = Color(0xD90A0F14),
-        glassBorder = Color(0x387BE8CA),
-        auroraSecondary = Color(0xFF60A5FA),
+        readerFg = Color(0xFFF0F7FC),
+        badgeOkBg = Color(0xFF0D2736),
+        badgeOkFg = Color(0xFF67E8F9),
+        badgeWarnBg = Color(0xFF33210D),
+        badgeWarnFg = Color(0xFFFDE047),
+        glassSurface = Color(0xDC080D14),
+        glassBorder = Color(0x4200F5D4),
+        auroraSecondary = Color(0xFF9B5DE5),
+        auroraTertiary = Color(0xFF38BDF8),
+        foilAccent = Color(0xFF80FFEA),
         amoledFactor = 1f
     )
 
+    // 3. ABYSS ("Bioluminescent Abyss") — Mariana midnight indigo, bioluminescent cyan, orchid & sapphire
+    val Abyss = ReaderPalette(
+        id = ReaderThemeId.ABYSS,
+        label = "Bioluminescent Abyss",
+        tagline = "Mariana indigo · Orchid & cyan",
+        isDark = true,
+        bg = Color(0xFF060A17),
+        surface = Color(0xFF0E162B),
+        surfaceAlt = Color(0xFF162240),
+        border = Color(0xFF283A63),
+        text = Color(0xFFEFF6FF),
+        textMuted = Color(0xFF9FB4D9),
+        accent = Color(0xFF00E5FF),
+        accentFg = Color(0xFF03111C),
+        accentSecondary = Color(0xFFC084FC),
+        playbackAccent = Color(0xFF22D3EE),
+        highlightBg = Color(0xFF112F54),
+        highlightFg = Color(0xFFF0F7FF),
+        readerBg = Color(0xFF080D1E),
+        readerFg = Color(0xFFEFF6FF),
+        badgeOkBg = Color(0xFF0F2948),
+        badgeOkFg = Color(0xFF67E8F9),
+        badgeWarnBg = Color(0xFF362318),
+        badgeWarnFg = Color(0xFFFDBA74),
+        glassSurface = Color(0xCC0D162C),
+        glassBorder = Color(0x4500E5FF),
+        auroraSecondary = Color(0xFFA855F7),
+        auroraTertiary = Color(0xFF3B82F6),
+        foilAccent = Color(0xFF7DD3FC),
+        amoledFactor = 0.15f
+    )
+
+    // 4. SOLARIS ("Solaris Sunset") — Velvet desert-dusk plum-umber, molten coral, desert rose & saffron gold
+    val Solaris = ReaderPalette(
+        id = ReaderThemeId.SOLARIS,
+        label = "Solaris Sunset",
+        tagline = "Velvet dusk · Coral & saffron",
+        isDark = true,
+        bg = Color(0xFF190C14),
+        surface = Color(0xFF26131E),
+        surfaceAlt = Color(0xFF351B2A),
+        border = Color(0xFF542C41),
+        text = Color(0xFFFFF6F0),
+        textMuted = Color(0xFFD6B4C0),
+        accent = Color(0xFFFF6B4A),
+        accentFg = Color(0xFF140608),
+        accentSecondary = Color(0xFFF472B6),
+        playbackAccent = Color(0xFFFF825C),
+        highlightBg = Color(0xFF4F202A),
+        highlightFg = Color(0xFFFFF6F0),
+        readerBg = Color(0xFF1C0E16),
+        readerFg = Color(0xFFFFF6F0),
+        badgeOkBg = Color(0xFF213328),
+        badgeOkFg = Color(0xFF86EFAC),
+        badgeWarnBg = Color(0xFF472813),
+        badgeWarnFg = Color(0xFFFDE68A),
+        glassSurface = Color(0xCC281320),
+        glassBorder = Color(0x47FF6B4A),
+        auroraSecondary = Color(0xFFF472B6),
+        auroraTertiary = Color(0xFFFBBF24),
+        foilAccent = Color(0xFFFCD34D),
+        amoledFactor = 0f
+    )
+
+    // 5. SAKURA ("Cyber-Sakura Dusk") — Tokyo twilight violet, blossom magenta, glacier cyan & lavender
+    val Sakura = ReaderPalette(
+        id = ReaderThemeId.SAKURA,
+        label = "Cyber-Sakura Dusk",
+        tagline = "Twilight violet · Blossom & cyan",
+        isDark = true,
+        bg = Color(0xFF110E22),
+        surface = Color(0xFF1B1633),
+        surfaceAlt = Color(0xFF261F47),
+        border = Color(0xFF3F356E),
+        text = Color(0xFFFDF4FF),
+        textMuted = Color(0xFFC2B5DF),
+        accent = Color(0xFFFF4D8D),
+        accentFg = Color(0xFF14050D),
+        accentSecondary = Color(0xFF38BDF8),
+        playbackAccent = Color(0xFFFF66A1),
+        highlightBg = Color(0xFF3E1C4E),
+        highlightFg = Color(0xFFFDF4FF),
+        readerBg = Color(0xFF141028),
+        readerFg = Color(0xFFFDF4FF),
+        badgeOkBg = Color(0xFF152D42),
+        badgeOkFg = Color(0xFF7DD3FC),
+        badgeWarnBg = Color(0xFF3F2334),
+        badgeWarnFg = Color(0xFFFBCFE8),
+        glassSurface = Color(0xCC1C1636),
+        glassBorder = Color(0x47FF4D8D),
+        auroraSecondary = Color(0xFF38BDF8),
+        auroraTertiary = Color(0xFFC084FC),
+        foilAccent = Color(0xFFF9A8D4),
+        amoledFactor = 0f
+    )
+
+    // 6. MATCHA ("Kyoto Moss & Gold") — Ancient cedar-moss, ceremonial matcha-jade & kintsugi gold
+    val Matcha = ReaderPalette(
+        id = ReaderThemeId.MATCHA,
+        label = "Kyoto Moss & Gold",
+        tagline = "Cedar moss · Matcha & kintsugi",
+        isDark = true,
+        bg = Color(0xFF0C1712),
+        surface = Color(0xFF14241D),
+        surfaceAlt = Color(0xFF1D3329),
+        border = Color(0xFF315243),
+        text = Color(0xFFF4FAF5),
+        textMuted = Color(0xFFA9C4B4),
+        accent = Color(0xFF52D68A),
+        accentFg = Color(0xFF06150C),
+        accentSecondary = Color(0xFFF4C95D),
+        playbackAccent = Color(0xFF65DF99),
+        highlightBg = Color(0xFF1B3F2D),
+        highlightFg = Color(0xFFF4FAF5),
+        readerBg = Color(0xFF0E1B15),
+        readerFg = Color(0xFFF4FAF5),
+        badgeOkBg = Color(0xFF173828),
+        badgeOkFg = Color(0xFF86EFAC),
+        badgeWarnBg = Color(0xFF3B2E12),
+        badgeWarnFg = Color(0xFFFDE68A),
+        glassSurface = Color(0xCC14251D),
+        glassBorder = Color(0x45F4C95D),
+        auroraSecondary = Color(0xFFF4C95D),
+        auroraTertiary = Color(0xFF34D399),
+        foilAccent = Color(0xFFFDE68A),
+        amoledFactor = 0f
+    )
+
+    // 7. NORDIC ("Nordic Glacier" — Creative Daylight) — Frosted arctic mist, cerulean, deep fjord-teal & bronze
+    val Nordic = ReaderPalette(
+        id = ReaderThemeId.NORDIC,
+        label = "Nordic Glacier",
+        tagline = "Arctic mist · Cerulean & emerald",
+        isDark = false,
+        bg = Color(0xFFECF3F9),
+        surface = Color(0xFFF8FBFF),
+        surfaceAlt = Color(0xFFDCEAF5),
+        border = Color(0xFFBBD0E2),
+        text = Color(0xFF0F1D2D),
+        textMuted = Color(0xFF455B73),
+        accent = Color(0xFF03669C),
+        accentFg = Color(0xFFFFFFFF),
+        accentSecondary = Color(0xFF0B6B63),
+        playbackAccent = Color(0xFF075985),
+        highlightBg = Color(0xFFC4E5FA),
+        highlightFg = Color(0xFF082036),
+        readerBg = Color(0xFFF7FBFF),
+        readerFg = Color(0xFF0F1D2D),
+        badgeOkBg = Color(0xFFD1FAE5),
+        badgeOkFg = Color(0xFF065F46),
+        badgeWarnBg = Color(0xFFFEF3C7),
+        badgeWarnFg = Color(0xFF92400E),
+        glassSurface = Color(0xE8F6FBFF),
+        glassBorder = Color(0x420284C7),
+        auroraSecondary = Color(0xFF0D9488),
+        auroraTertiary = Color(0xFF0284C7),
+        foilAccent = Color(0xFF734E14),
+        amoledFactor = 0f
+    )
+
+    // 8. SEPIA ("Illuminated Vellum" — Warm Daylight) — Gilded parchment, amber-sienna & burnished antique gold-bronze
+    val Sepia = ReaderPalette(
+        id = ReaderThemeId.SEPIA,
+        label = "Illuminated Vellum",
+        tagline = "Gilded parchment · Gold-leaf",
+        isDark = false,
+        bg = Color(0xFFF4EAD5),
+        surface = Color(0xFFFCF6E8),
+        surfaceAlt = Color(0xFFE9DCC2),
+        border = Color(0xFFCBB894),
+        text = Color(0xFF241A10),
+        textMuted = Color(0xFF65503A),
+        accent = Color(0xFF9A4409),
+        accentFg = Color(0xFFFFFFFF),
+        accentSecondary = Color(0xFF7C4A0E),
+        playbackAccent = Color(0xFF8F3F08),
+        highlightBg = Color(0xFFF1CF94),
+        highlightFg = Color(0xFF221509),
+        readerBg = Color(0xFFFAF3E3),
+        readerFg = Color(0xFF241A10),
+        badgeOkBg = Color(0xFFDCEAD4),
+        badgeOkFg = Color(0xFF214D24),
+        badgeWarnBg = Color(0xFFF3DAB0),
+        badgeWarnFg = Color(0xFF78450F),
+        glassSurface = Color(0xE8FBF3E4),
+        glassBorder = Color(0x469A4409),
+        auroraSecondary = Color(0xFFD97706),
+        auroraTertiary = Color(0xFFB45309),
+        foilAccent = Color(0xFF6E470B),
+        amoledFactor = 0f
+    )
+
+    // 9. LIGHT ("Atelier Porcelain" — Crisp Daylight) — Alabaster gallery paper, ultramarine, royal violet & burnished amber
     val Light = ReaderPalette(
         id = ReaderThemeId.LIGHT,
-        label = "Editorial Light",
+        label = "Atelier Porcelain",
+        tagline = "Alabaster paper · Ultramarine",
         isDark = false,
-        bg = Color(0xFFF4F6F1),
+        bg = Color(0xFFF7F8FC),
         surface = Color(0xFFFFFFFF),
-        surfaceAlt = Color(0xFFE6EEEA),
-        border = Color(0xFFD2DCE4),
-        text = Color(0xFF16202A),
-        textMuted = Color(0xFF566476),
-        accent = Color(0xFF0A6A55),
+        surfaceAlt = Color(0xFFE8ECF7),
+        border = Color(0xFFCBD3E6),
+        text = Color(0xFF141724),
+        textMuted = Color(0xFF4E5670),
+        accent = Color(0xFF1E54D4),
         accentFg = Color(0xFFFFFFFF),
-        playbackAccent = Color(0xFF0B745D),
-        highlightBg = Color(0xFFC8EEDD),
-        highlightFg = Color(0xFF0D3B31),
-        readerBg = Color(0xFFFCFDFB),
-        readerFg = Color(0xFF1B2636),
+        accentSecondary = Color(0xFF6D28D9),
+        playbackAccent = Color(0xFF1D4ED8),
+        highlightBg = Color(0xFFDBEAFE),
+        highlightFg = Color(0xFF0F2147),
+        readerBg = Color(0xFFFFFFFF),
+        readerFg = Color(0xFF141724),
         badgeOkBg = Color(0xFFDCFCE7),
         badgeOkFg = Color(0xFF166534),
         badgeWarnBg = Color(0xFFFEF3C7),
         badgeWarnFg = Color(0xFF92400E),
-        glassSurface = Color(0xE6FFFFFF),
-        glassBorder = Color(0x400A6A55),
-        auroraSecondary = Color(0xFF38B2AC),
-        amoledFactor = 0f
-    )
-
-    val Sepia = ReaderPalette(
-        id = ReaderThemeId.SEPIA,
-        label = "Warm Sepia",
-        isDark = false,
-        bg = Color(0xFFEDE2CF),
-        surface = Color(0xFFF8F0E2),
-        surfaceAlt = Color(0xFFE5D8C1),
-        border = Color(0xFFCDBEA1),
-        text = Color(0xFF35291D),
-        textMuted = Color(0xFF6E5B48),
-        accent = Color(0xFFA24F26),
-        accentFg = Color(0xFFFFFFFF),
-        playbackAccent = Color(0xFFAE572B),
-        highlightBg = Color(0xFFF0D098),
-        highlightFg = Color(0xFF26190D),
-        readerBg = Color(0xFFFAF4E7),
-        readerFg = Color(0xFF32261A),
-        badgeOkBg = Color(0xFFDAE8D3),
-        badgeOkFg = Color(0xFF245027),
-        badgeWarnBg = Color(0xFFF3DCB0),
-        badgeWarnFg = Color(0xFF7A4813),
-        glassSurface = Color(0xE6F8EFE0),
-        glassBorder = Color(0x44A24F26),
-        auroraSecondary = Color(0xFFD97706),
+        glassSurface = Color(0xEBFFFFFF),
+        glassBorder = Color(0x3D2563EB),
+        auroraSecondary = Color(0xFF7C3AED),
+        auroraTertiary = Color(0xFF3B82F6),
+        foilAccent = Color(0xFF7C4D0B),
         amoledFactor = 0f
     )
 
     fun forId(id: ReaderThemeId): ReaderPalette = when (id) {
         ReaderThemeId.DARK -> Dark
         ReaderThemeId.AMOLED -> Amoled
-        ReaderThemeId.LIGHT -> Light
+        ReaderThemeId.ABYSS -> Abyss
+        ReaderThemeId.SOLARIS -> Solaris
+        ReaderThemeId.SAKURA -> Sakura
+        ReaderThemeId.MATCHA -> Matcha
+        ReaderThemeId.NORDIC -> Nordic
         ReaderThemeId.SEPIA -> Sepia
+        ReaderThemeId.LIGHT -> Light
     }
 
-    val all: List<ReaderPalette> = listOf(Dark, Amoled, Light, Sepia)
+    val all: List<ReaderPalette> = listOf(
+        Dark,
+        Amoled,
+        Abyss,
+        Solaris,
+        Sakura,
+        Matcha,
+        Nordic,
+        Sepia,
+        Light
+    )
+
+    fun nextPaletteId(current: ReaderThemeId): ReaderThemeId {
+        val idx = all.indexOfFirst { it.id == current }
+        return if (idx < 0) Dark.id else all[(idx + 1) % all.size].id
+    }
 
     /**
      * Pure-Kotlin optical palette interpolation between two ReaderPalettes.
-     * Smoothly blends all 20 color slots and `amoledFactor` for zero-cut theme transitions.
+     * Smoothly blends all 23 color slots and `amoledFactor` for zero-cut theme transitions.
      */
     fun lerpPalette(start: ReaderPalette, stop: ReaderPalette, fraction: Float): ReaderPalette {
         val t = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 1f
@@ -166,6 +383,7 @@ object ReaderPalettes {
         return ReaderPalette(
             id = activeMeta.id,
             label = activeMeta.label,
+            tagline = activeMeta.tagline,
             isDark = activeMeta.isDark,
             bg = lerp(start.bg, stop.bg, t),
             surface = lerp(start.surface, stop.surface, t),
@@ -175,6 +393,7 @@ object ReaderPalettes {
             textMuted = lerp(start.textMuted, stop.textMuted, t),
             accent = lerp(start.accent, stop.accent, t),
             accentFg = lerp(start.accentFg, stop.accentFg, t),
+            accentSecondary = lerp(start.accentSecondary, stop.accentSecondary, t),
             playbackAccent = lerp(start.playbackAccent, stop.playbackAccent, t),
             highlightBg = lerp(start.highlightBg, stop.highlightBg, t),
             highlightFg = lerp(start.highlightFg, stop.highlightFg, t),
@@ -187,6 +406,8 @@ object ReaderPalettes {
             glassSurface = lerp(start.glassSurface, stop.glassSurface, t),
             glassBorder = lerp(start.glassBorder, stop.glassBorder, t),
             auroraSecondary = lerp(start.auroraSecondary, stop.auroraSecondary, t),
+            auroraTertiary = lerp(start.auroraTertiary, stop.auroraTertiary, t),
+            foilAccent = lerp(start.foilAccent, stop.foilAccent, t),
             amoledFactor = (start.amoledFactor + (stop.amoledFactor - start.amoledFactor) * t).coerceIn(0f, 1f)
         )
     }
@@ -213,7 +434,7 @@ object ReaderPalettes {
 val LocalReaderPalette = staticCompositionLocalOf { ReaderPalettes.Dark }
 
 /**
- * Spring-driven optical palette morphing across all 20 color slots + `amoledFactor`.
+ * Spring-driven optical palette morphing across all 23 color slots + `amoledFactor`.
  * Snaps immediately in 0ms when `reducedMotion` is active; otherwise melts via coordinated
  * non-bouncy optical springs without 1-frame cuts.
  */
@@ -251,6 +472,7 @@ fun rememberAnimatedReaderPalette(
     val textMuted by animateColorAsState(target.textMuted, colorSpec, label = "palette_textMuted")
     val accent by animateColorAsState(target.accent, colorSpec, label = "palette_accent")
     val accentFg by animateColorAsState(target.accentFg, colorSpec, label = "palette_accentFg")
+    val accentSecondary by animateColorAsState(target.accentSecondary, colorSpec, label = "palette_accentSecondary")
     val playbackAccent by animateColorAsState(target.playbackAccent, colorSpec, label = "palette_playbackAccent")
     val highlightBg by animateColorAsState(target.highlightBg, colorSpec, label = "palette_highlightBg")
     val highlightFg by animateColorAsState(target.highlightFg, colorSpec, label = "palette_highlightFg")
@@ -263,11 +485,14 @@ fun rememberAnimatedReaderPalette(
     val glassSurface by animateColorAsState(target.glassSurface, colorSpec, label = "palette_glassSurface")
     val glassBorder by animateColorAsState(target.glassBorder, colorSpec, label = "palette_glassBorder")
     val auroraSecondary by animateColorAsState(target.auroraSecondary, colorSpec, label = "palette_auroraSecondary")
+    val auroraTertiary by animateColorAsState(target.auroraTertiary, colorSpec, label = "palette_auroraTertiary")
+    val foilAccent by animateColorAsState(target.foilAccent, colorSpec, label = "palette_foilAccent")
     val amoledFactor by animateFloatAsState(target.amoledFactor, floatSpec, label = "palette_amoledFactor")
 
     return ReaderPalette(
         id = target.id,
         label = target.label,
+        tagline = target.tagline,
         isDark = target.isDark,
         bg = bg,
         surface = surface,
@@ -277,6 +502,7 @@ fun rememberAnimatedReaderPalette(
         textMuted = textMuted,
         accent = accent,
         accentFg = accentFg,
+        accentSecondary = accentSecondary,
         playbackAccent = playbackAccent,
         highlightBg = highlightBg,
         highlightFg = highlightFg,
@@ -289,6 +515,8 @@ fun rememberAnimatedReaderPalette(
         glassSurface = glassSurface,
         glassBorder = glassBorder,
         auroraSecondary = auroraSecondary,
+        auroraTertiary = auroraTertiary,
+        foilAccent = foilAccent,
         amoledFactor = amoledFactor.coerceIn(0f, 1f)
     )
 }
@@ -311,6 +539,7 @@ fun PhononReaderTheme(
             onPrimary = palette.accentFg,
             secondary = palette.playbackAccent,
             onSecondary = palette.accentFg,
+            tertiary = palette.accentSecondary,
             background = palette.bg,
             onBackground = palette.text,
             surface = palette.surface,
@@ -326,6 +555,7 @@ fun PhononReaderTheme(
             onPrimary = palette.accentFg,
             secondary = palette.playbackAccent,
             onSecondary = palette.accentFg,
+            tertiary = palette.accentSecondary,
             background = palette.bg,
             onBackground = palette.text,
             surface = palette.surface,

@@ -104,11 +104,35 @@ struct TransportPlayPauseButtonStyle: ButtonStyle {
             .frame(minWidth: minWidth, minHeight: minHeight)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(background.color)
+                    .fill(
+                        isEnabled
+                            ? LinearGradient(
+                                colors: [
+                                    background.color,
+                                    background.blended(toward: palette.auroraSecondary, fraction: 0.22).color,
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            : LinearGradient(
+                                colors: [background.color, background.color],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                    )
+                    .shadow(
+                        color: isEnabled ? palette.accent.color.opacity(isHovered ? 0.42 : 0.24) : .clear,
+                        radius: isHovered ? 8 : 5,
+                        x: 0,
+                        y: 1.5
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(border.color, lineWidth: style.borderWidth)
+                    .strokeBorder(
+                        isEnabled && isHovered ? palette.foilAccent.color : border.color,
+                        lineWidth: style.borderWidth
+                    )
             )
             .opacity(isEnabled ? 1.0 : 0.72)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

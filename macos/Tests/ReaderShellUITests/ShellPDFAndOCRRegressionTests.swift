@@ -123,14 +123,14 @@ struct ShellPDFAndOCRRegressionTests {
         #expect(renderedBothPanes)
         #expect(hosted.accessibilityElement(identifier: WorkspaceAccessibilityID.pdfPane) != nil)
 
-        // Verify Obsidian Dark (#0E1617) background and mint (#85E5CA) narration highlight on hosted ReaderPlatformTextView
+        // Verify Obsidian Emerald (#0B1214) background and mint-jade (#6EE7B7) narration highlight on hosted ReaderPlatformTextView
         let textView = try #require(hosted.findSubviews(ofType: ReaderPlatformTextView.self).first)
         let obsidian = ReaderColorPalette.obsidianDark
-        #expect(obsidian.background == ThemeColor(hex: "#0E1617"))
-        #expect(obsidian.playbackAccent == ThemeColor(hex: "#85E5CA"))
+        #expect(obsidian.background == ThemeColor(hex: "#0B1214"))
+        #expect(obsidian.playbackAccent == ThemeColor(hex: "#6EE7B7"))
         #expect(textView.themeStyle.theme == .dark)
-        #expect(textView.themeStyle.palette.readerBackground == ThemeColor(hex: "#0E1617"))
-        #expect(textView.themeStyle.palette.playbackAccent == ThemeColor(hex: "#85E5CA"))
+        #expect(textView.themeStyle.palette.readerBackground == ThemeColor(hex: "#0B1214"))
+        #expect(textView.themeStyle.palette.playbackAccent == ThemeColor(hex: "#6EE7B7"))
         #expect(Self.colorsMatch(textView.backgroundColor, obsidian.readerBackground.nsColor))
 
         let chunk1Range = try #require(textView.preparedLayout.range(forChunkIndex: 1))

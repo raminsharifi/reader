@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -26,8 +27,10 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,6 +85,7 @@ import com.phonon.reader.ui.shaders.LocalSystemMotionScale
 import com.phonon.reader.ui.shaders.ShaderTimeSource
 import com.phonon.reader.ui.shaders.holographicFoilSheen
 import com.phonon.reader.ui.theme.LocalReaderPalette
+import com.phonon.reader.ui.theme.ReaderPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -209,6 +214,44 @@ data class PlinthLevitationShadow(
 data class ManuscriptStats(
     val wordCount: Int,
     val estimatedMinutes: Int
+)
+
+enum class GenerativeCoverMotif(val badgeLabel: String) {
+    CELESTIAL_ASTROLABE("ASTROLABE"),
+    BAUHAUS_CHROMATIC_ARCHES("BAUHAUS"),
+    BOTANICAL_WAVE_CONTOURS("BOTANICA"),
+    PRISMATIC_CRYSTAL_LATTICE("PRISM"),
+    HORIZON_SOUNDSCAPE("HORIZON")
+}
+
+@Immutable
+data class GenerativeCoverSpec(
+    val motif: GenerativeCoverMotif,
+    val seedHash: Int,
+    val colorMixA: Float,
+    val colorMixB: Float,
+    val geometryPhase: Float,
+    val ringCount: Int,
+    val symmetryOrder: Int,
+    val monogram: String
+)
+
+@Immutable
+data class GenerativeEditionColors(
+    val primaryTint: Color,
+    val secondaryTint: Color,
+    val foilTint: Color,
+    val spineTint: Color
+)
+
+@Immutable
+data class GenerativeCoverSurfaceColors(
+    val clothTop: Color,
+    val clothMid: Color,
+    val clothBottom: Color,
+    val sealSurface: Color,
+    val medallionSurface: Color,
+    val cartoucheSurface: Color
 )
 
 /**
@@ -836,6 +879,111 @@ object Spatial3DMath {
         val span = (maxSpeed - minSpeed).coerceAtLeast(0.01f)
         return ((speed - minSpeed) / span).coerceIn(0f, 1f)
     }
+
+    /**
+     * Deterministically maps `(title, author)` via 32-bit FNV-1a + Murmur3 avalanche mixing
+     * onto one of the 5 collector's vector cover art motifs and geometric parameters.
+     */
+    fun computeGenerativeCoverSpec(
+        title: String,
+        author: String
+    ): GenerativeCoverSpec {
+        val cleanTitle = title.trim().ifBlank { "Untitled Edition" }
+        val cleanAuthor = author.trim().ifBlank { "Unknown Author" }
+        val key = "${cleanTitle.lowercase()}|${cleanAuthor.lowercase()}"
+
+        // 32-bit FNV-1a followed by Murmur3 finalizer avalanche
+        var h = 0x811C9DC5u.toInt()
+        for (i in key.indices) {
+            h = h xor key[i].code
+            h *= 0x01000193
+        }
+        h = h xor (h ushr 16)
+        h *= 0x85EBCA6Bu.toInt()
+        h = h xor (h ushr 13)
+        h *= 0xC2B2AE35u.toInt()
+        h = h xor (h ushr 16)
+
+        val motifs = GenerativeCoverMotif.entries
+        val motifIdx = ((h ushr 3) and 0x7FFFFFFF) % motifs.size
+        val mixA = (((h ushr 8) and 0xFF) / 255f).coerceIn(0f, 1f)
+        val mixB = (((h ushr 16) and 0xFF) / 255f).coerceIn(0f, 1f)
+        val phase = (((h ushr 24) and 0xFF) / 255f).coerceIn(0f, 1f)
+        val rings = 3 + ((h and 0x7FFFFFFF) % 4)         // 3..6
+        val symmetry = 5 + (((h ushr 5) and 0x7FFFFFFF) % 4) // 5..8
+
+        val monogram = extractCollectorMonogram(cleanTitle)
+        return GenerativeCoverSpec(
+            motif = motifs[motifIdx],
+            seedHash = h,
+            colorMixA = mixA,
+            colorMixB = mixB,
+            geometryPhase = phase,
+            ringCount = rings,
+            symmetryOrder = symmetry,
+            monogram = monogram
+        )
+    }
+
+    private fun extractCollectorMonogram(cleanTitle: String): String {
+        val stopWords = setOf("the", "a", "an", "of", "and", "in", "on", "to")
+        val rawTokens = cleanTitle.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+        val significant = rawTokens.filter { it.lowercase() !in stopWords }.ifEmpty { rawTokens }
+        if (significant.isEmpty()) return "PH"
+        if (significant.size == 1) {
+            val word = significant[0].uppercase()
+            return if (word.length >= 2) word.substring(0, 2) else "${word}E"
+        }
+        return "${significant[0][0].uppercaseChar()}${significant[1][0].uppercaseChar()}"
+    }
+}
+
+fun resolveGenerativeEditionColors(
+    spec: GenerativeCoverSpec,
+    palette: ReaderPalette
+): GenerativeEditionColors {
+    val rawPrimary = lerp(palette.playbackAccent, palette.accentSecondary, spec.colorMixA * 0.65f)
+    val primary = if (palette.isDark) {
+        lerp(rawPrimary, Color(0xFFFFF8EE), 0.24f)
+    } else {
+        lerp(rawPrimary, palette.text, 0.24f)
+    }
+    val secondary = lerp(palette.auroraTertiary, palette.auroraSecondary, spec.colorMixB * 0.72f)
+    val foil = if (palette.isDark) {
+        lerp(palette.foilAccent, Color(0xFFFFE7BA), 0.30f + 0.26f * spec.geometryPhase)
+    } else {
+        val burnishedBronzeInk = lerp(palette.text, Color(0xFF4A2E08), 0.50f)
+        lerp(palette.foilAccent, burnishedBronzeInk, 0.26f + 0.22f * spec.geometryPhase)
+    }
+    val spine = lerp(
+        palette.highlightBg,
+        lerp(primary, palette.surfaceAlt, 0.55f),
+        0.48f
+    )
+    return GenerativeEditionColors(
+        primaryTint = primary,
+        secondaryTint = secondary,
+        foilTint = foil,
+        spineTint = spine
+    )
+}
+
+fun resolveGenerativeCoverSurfaceColors(
+    colors: GenerativeEditionColors,
+    palette: ReaderPalette
+): GenerativeCoverSurfaceColors {
+    val clothTop = lerp(palette.bg, colors.spineTint, if (palette.isDark) 0.40f else 0.20f)
+    val clothMid = lerp(palette.surface, colors.secondaryTint, if (palette.isDark) 0.15f else 0.10f)
+    val clothBottom = lerp(palette.surfaceAlt, colors.primaryTint, if (palette.isDark) 0.14f else 0.09f)
+    val plateAlpha = if (palette.isDark) 0.86f else 0.94f
+    return GenerativeCoverSurfaceColors(
+        clothTop = clothTop,
+        clothMid = clothMid,
+        clothBottom = clothBottom,
+        sealSurface = lerp(clothTop, palette.surface, plateAlpha),
+        medallionSurface = lerp(clothMid, palette.surface, plateAlpha),
+        cartoucheSurface = lerp(clothBottom, palette.surface, plateAlpha)
+    )
 }
 
 /**
@@ -1290,8 +1438,14 @@ fun Book3DCard(
     val latestOnOrbitActive by rememberUpdatedState(onOrbitActiveChange)
 
     val coverAsset = rememberCoverVisualAsset(coverFile, palette.accent)
-    val glowColor = coverAsset?.dominantColor ?: palette.playbackAccent
-    val spineColor = coverAsset?.spineColor ?: palette.highlightBg
+    val generativeSpec = remember(title, author) {
+        Spatial3DMath.computeGenerativeCoverSpec(title, author)
+    }
+    val editionColors = remember(generativeSpec, palette) {
+        resolveGenerativeEditionColors(generativeSpec, palette)
+    }
+    val glowColor = coverAsset?.dominantColor ?: editionColors.primaryTint
+    val spineColor = coverAsset?.spineColor ?: editionColors.spineTint
 
     val orbitX = remember { Animatable(0f) } // -1..1 horizontal drag -> rotationY
     val orbitY = remember { Animatable(0f) } // -1..1 vertical drag -> rotationX
@@ -1745,7 +1899,7 @@ fun Book3DCard(
                     }
                 }
         ) {
-            // Plane 1 (Deep Background Cloth / Art Plane + Debossed Inner Vignette Frame)
+            // Plane 1 (Deep Background Cloth / Generative Collector's Art Plane + Debossed Vignette Frame)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1760,31 +1914,25 @@ fun Book3DCard(
                         translationX = par.backgroundOffsetXFactor * 6.dp.toPx()
                         translationY = par.backgroundOffsetYFactor * 5.dp.toPx()
                     }
-                    .drawWithCache {
-                        val clothPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            shader = LinearGradient(
-                                0f,
-                                0f,
-                                size.width,
-                                size.height,
-                                intArrayOf(
-                                    spineColor.toArgb(),
-                                    palette.surface.toArgb(),
-                                    palette.surfaceAlt.toArgb()
-                                ),
-                                floatArrayOf(0f, 0.55f, 1f),
-                                Shader.TileMode.CLAMP
+                    .then(
+                        if (coverAsset == null) {
+                            Modifier.drawGenerativeCollectorCover(
+                                spec = generativeSpec,
+                                palette = palette,
+                                colors = editionColors,
+                                compact = false
                             )
+                        } else {
+                            Modifier
                         }
+                    )
+                    .drawWithCache {
                         val vignettePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             style = android.graphics.Paint.Style.STROKE
                             strokeWidth = 6.dp.toPx()
                             color = Color.Black.copy(alpha = 0.24f).toArgb()
                         }
                         onDrawWithContent {
-                            if (coverAsset == null) {
-                                drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, clothPaint)
-                            }
                             drawContent()
                             // Debossed inner vignette shadow frame
                             drawContext.canvas.nativeCanvas.drawRoundRect(
@@ -1809,7 +1957,7 @@ fun Book3DCard(
                 }
             }
 
-            // Plane 2 (Mid-Plane Metallic Foil Border Frame with differential parallax)
+            // Plane 2 (Mid-Plane Metallic Foil Border Frame & Corner Filigree with differential parallax)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1823,44 +1971,67 @@ fun Book3DCard(
                         translationY = par.foilFrameOffsetYFactor * 5.dp.toPx()
                     }
                     .drawWithCache {
+                        val insetLeft = (size.width * 0.135f).coerceAtLeast(16.dp.toPx())
+                        val inset = 8.5.dp.toPx()
+                        val right = size.width - inset
+                        val bottom = size.height - inset
+                        val r = 6.dp.toPx()
+                        val innerGap = 2.5.dp.toPx()
+
+                        val filigreePath = Path().apply {
+                            val arm = 8.dp.toPx()
+                            val pad = 4.5.dp.toPx()
+                            // Four corner L-scrolls + diamond pips
+                            moveTo(insetLeft + pad, inset + pad + arm)
+                            lineTo(insetLeft + pad, inset + pad)
+                            lineTo(insetLeft + pad + arm, inset + pad)
+
+                            moveTo(right - pad - arm, inset + pad)
+                            lineTo(right - pad, inset + pad)
+                            lineTo(right - pad, inset + pad + arm)
+
+                            moveTo(insetLeft + pad, bottom - pad - arm)
+                            lineTo(insetLeft + pad, bottom - pad)
+                            lineTo(insetLeft + pad + arm, bottom - pad)
+
+                            moveTo(right - pad - arm, bottom - pad)
+                            lineTo(right - pad, bottom - pad)
+                            lineTo(right - pad, bottom - pad - arm)
+                        }
+
                         val outerFoilPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             style = android.graphics.Paint.Style.STROKE
                             strokeWidth = 1.dp.toPx()
                             color = if (coverAsset != null) {
                                 Color(0x66FFE8C2).toArgb()
                             } else {
-                                glowColor.copy(alpha = 0.52f).toArgb()
+                                editionColors.foilTint.copy(alpha = 0.62f).toArgb()
                             }
                         }
                         val innerFoilPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = 0.7.dp.toPx()
-                            color = Color(0x40FFF8EB).toArgb()
+                            strokeWidth = 0.75.dp.toPx()
+                            color = if (coverAsset != null) {
+                                Color(0x40FFF8EB).toArgb()
+                            } else {
+                                editionColors.foilTint.copy(alpha = 0.36f).toArgb()
+                            }
                         }
                         onDrawBehind {
                             val native = drawContext.canvas.nativeCanvas
-                            val insetLeft = (size.width * 0.135f).coerceAtLeast(16.dp.toPx())
-                            val inset = 8.5.dp.toPx()
-                            val r = 6.dp.toPx()
-                            native.drawRoundRect(
-                                insetLeft,
-                                inset,
-                                size.width - inset,
-                                size.height - inset,
-                                r,
-                                r,
-                                outerFoilPaint
-                            )
-                            val innerGap = 2.5.dp.toPx()
+                            native.drawRoundRect(insetLeft, inset, right, bottom, r, r, outerFoilPaint)
                             native.drawRoundRect(
                                 insetLeft + innerGap,
                                 inset + innerGap,
-                                size.width - inset - innerGap,
-                                size.height - inset - innerGap,
+                                right - innerGap,
+                                bottom - innerGap,
                                 r * 0.75f,
                                 r * 0.75f,
                                 innerFoilPaint
                             )
+                            if (coverAsset == null) {
+                                native.drawPath(filigreePath, outerFoilPaint)
+                            }
                         }
                     }
             )
@@ -1884,7 +2055,9 @@ fun Book3DCard(
                         title = title,
                         author = author,
                         format = format,
-                        accent = glowColor
+                        accent = glowColor,
+                        spec = generativeSpec,
+                        foilTint = editionColors.foilTint
                     )
                 } else {
                     // Subtle elevated museum format seal on raster cover editions
@@ -1911,74 +2084,479 @@ fun Book3DCard(
     }
 }
 
+/**
+ * 5-Motif Collector's Generative Vector Cover Art Engine:
+ * 1. [GenerativeCoverMotif.CELESTIAL_ASTROLABE]
+ * 2. [GenerativeCoverMotif.BAUHAUS_CHROMATIC_ARCHES]
+ * 3. [GenerativeCoverMotif.BOTANICAL_WAVE_CONTOURS]
+ * 4. [GenerativeCoverMotif.PRISMATIC_CRYSTAL_LATTICE]
+ * 5. [GenerativeCoverMotif.HORIZON_SOUNDSCAPE]
+ *
+ * Pre-builds all vector `Path`s, `LinearGradient`s, `RadialGradient`s, and `Paint`s inside
+ * `drawWithCache` setup so `onDrawBehind` performs ZERO per-frame allocations or trigonometry!
+ */
+fun Modifier.drawGenerativeCollectorCover(
+    spec: GenerativeCoverSpec,
+    palette: ReaderPalette,
+    colors: GenerativeEditionColors,
+    compact: Boolean = false
+): Modifier = this.drawWithCache {
+    val w = size.width.coerceAtLeast(8f)
+    val h = size.height.coerceAtLeast(8f)
+    val boardLeft = if (compact) w * 0.12f else (w * 0.13f).coerceAtLeast(14.dp.toPx())
+    val artCx = boardLeft + (w - boardLeft) * 0.50f
+    val artCy = h * (if (compact) 0.46f else 0.37f)
+    val unitR = minOf(w - boardLeft, h) * (if (compact) 0.38f else 0.34f)
+
+    val coverSurfaces = resolveGenerativeCoverSurfaceColors(colors, palette)
+    val clothBaseDark = coverSurfaces.clothTop
+    val clothBaseMid = coverSurfaces.clothMid
+    val clothBaseBot = coverSurfaces.clothBottom
+
+    val backdropPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            0f,
+            0f,
+            w,
+            h,
+            intArrayOf(clothBaseDark.toArgb(), clothBaseMid.toArgb(), clothBaseBot.toArgb()),
+            floatArrayOf(0f, 0.54f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    val glowOrbPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            artCx,
+            artCy,
+            unitR * 1.55f,
+            intArrayOf(
+                colors.primaryTint.copy(alpha = if (palette.isDark) 0.36f else 0.24f).toArgb(),
+                colors.secondaryTint.copy(alpha = if (palette.isDark) 0.18f else 0.12f).toArgb(),
+                Color.Transparent.toArgb()
+            ),
+            floatArrayOf(0f, 0.56f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    val fillPathA = Path()
+    val fillPathB = Path()
+    val strokePathPrimary = Path()
+    val strokePathFoil = Path()
+    val accentNodesPath = Path()
+
+    val strokeBase = if (compact) 0.85.dp.toPx() else 1.15.dp.toPx()
+    val fillPaintA = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+        color = colors.primaryTint.copy(alpha = if (palette.isDark) 0.28f else 0.22f).toArgb()
+    }
+    val fillPaintB = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+        color = colors.secondaryTint.copy(alpha = if (palette.isDark) 0.30f else 0.22f).toArgb()
+    }
+    val strokePaintPrimary = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = strokeBase
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        color = colors.primaryTint.copy(alpha = if (palette.isDark) 0.74f else 0.82f).toArgb()
+    }
+    val strokePaintFoil = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = strokeBase * 0.88f
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        color = colors.foilTint.copy(alpha = if (palette.isDark) 0.82f else 0.86f).toArgb()
+    }
+    val nodeFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+        color = colors.foilTint.copy(alpha = if (palette.isDark) 0.90f else 0.94f).toArgb()
+    }
+
+    val phaseAngle = spec.geometryPhase * (2f * PI.toFloat())
+
+    when (spec.motif) {
+        GenerativeCoverMotif.CELESTIAL_ASTROLABE -> {
+            // Outer armillary rings + ecliptic offset orbits + 8-point compass rose + constellation stars
+            val outerR = unitR * 0.96f
+            val midR = unitR * 0.68f
+            val innerR = unitR * 0.38f
+            strokePathFoil.addCircle(artCx, artCy, outerR, Path.Direction.CW)
+            strokePathPrimary.addCircle(artCx, artCy, midR, Path.Direction.CW)
+            strokePathFoil.addCircle(artCx, artCy, innerR, Path.Direction.CW)
+
+            // Offset ecliptic orbital ring & translucent lunar disc
+            val offX = cos(phaseAngle) * unitR * 0.18f
+            val offY = sin(phaseAngle) * unitR * 0.16f
+            strokePathPrimary.addOval(
+                RectF(artCx - outerR * 0.86f, artCy - midR * 0.62f, artCx + outerR * 0.86f, artCy + midR * 0.62f),
+                Path.Direction.CW
+            )
+            fillPathA.addCircle(artCx + offX, artCy + offY, innerR * 0.82f, Path.Direction.CW)
+            fillPathB.addCircle(artCx - offX * 1.4f, artCy - offY * 1.2f, innerR * 0.44f, Path.Direction.CW)
+
+            // Engraved degree bezel ticks
+            val tickCount = if (compact) 12 else 24
+            for (i in 0 until tickCount) {
+                val a = (i.toFloat() / tickCount) * 2f * PI.toFloat()
+                val r0 = if (i % 3 == 0) outerR * 0.86f else outerR * 0.91f
+                strokePathFoil.moveTo(artCx + cos(a) * r0, artCy + sin(a) * r0)
+                strokePathFoil.lineTo(artCx + cos(a) * outerR, artCy + sin(a) * outerR)
+            }
+
+            // Central 8-point compass star rose
+            val starPoints = 8
+            for (i in 0 until starPoints * 2) {
+                val a = phaseAngle * 0.25f + i * (PI.toFloat() / starPoints)
+                val rad = if (i % 2 == 0) midR * 0.88f else innerR * 0.30f
+                val px = artCx + cos(a) * rad
+                val py = artCy + sin(a) * rad
+                if (i == 0) strokePathFoil.moveTo(px, py) else strokePathFoil.lineTo(px, py)
+            }
+            strokePathFoil.close()
+
+            // Axis crosshairs & orbital node jewels
+            strokePathPrimary.moveTo(artCx - outerR * 1.12f, artCy)
+            strokePathPrimary.lineTo(artCx + outerR * 1.12f, artCy)
+            strokePathPrimary.moveTo(artCx, artCy - outerR * 1.12f)
+            strokePathPrimary.lineTo(artCx, artCy + outerR * 1.12f)
+
+            val nodeR = if (compact) 1.5.dp.toPx() else 2.2.dp.toPx()
+            for (i in 0 until spec.ringCount) {
+                val a = phaseAngle + i * (2f * PI.toFloat() / spec.ringCount)
+                val rad = midR + (i % 2) * (outerR - midR) * 0.5f
+                accentNodesPath.addCircle(artCx + cos(a) * rad, artCy + sin(a) * rad, nodeR, Path.Direction.CW)
+            }
+        }
+
+        GenerativeCoverMotif.BAUHAUS_CHROMATIC_ARCHES -> {
+            // Mid-century architectural arches, cathedral monolith, constructivist diagonal & solar orb
+            val archW = unitR * 1.55f
+            val archBaseY = artCy + unitR * 0.95f
+            val archTopY = artCy - unitR * 0.78f
+            fillPathA.addRoundRect(
+                RectF(artCx - archW * 0.5f, archTopY, artCx + archW * 0.5f, archBaseY),
+                floatArrayOf(archW * 0.5f, archW * 0.5f, archW * 0.5f, archW * 0.5f, 0f, 0f, 0f, 0f),
+                Path.Direction.CW
+            )
+            val innerW = archW * 0.64f
+            fillPathB.addRoundRect(
+                RectF(artCx - innerW * 0.36f, archTopY + unitR * 0.32f, artCx + innerW * 0.64f, archBaseY + unitR * 0.25f),
+                floatArrayOf(innerW * 0.5f, innerW * 0.5f, innerW * 0.5f, innerW * 0.5f, 0f, 0f, 0f, 0f),
+                Path.Direction.CW
+            )
+
+            // Concentric stepped Bauhaus wireframe arches
+            for (step in 0 until 3) {
+                val inset = step * unitR * 0.18f
+                val rw = (archW - inset * 2f).coerceAtLeast(8f)
+                strokePathPrimary.addRoundRect(
+                    RectF(artCx - rw * 0.5f, archTopY + inset, artCx + rw * 0.5f, archBaseY),
+                    floatArrayOf(rw * 0.5f, rw * 0.5f, rw * 0.5f, rw * 0.5f, 0f, 0f, 0f, 0f),
+                    Path.Direction.CW
+                )
+            }
+
+            // Constructivist golden sun disc & drafting diagonals
+            val sunX = artCx + (spec.colorMixA - 0.5f) * unitR * 0.55f
+            val sunY = archTopY + unitR * 0.42f
+            val sunR = unitR * 0.28f
+            accentNodesPath.addCircle(sunX, sunY, sunR, Path.Direction.CW)
+            strokePathFoil.addCircle(sunX, sunY, sunR * 1.38f, Path.Direction.CW)
+            strokePathFoil.moveTo(boardLeft + 6.dp.toPx(), archBaseY - unitR * 0.2f)
+            strokePathFoil.lineTo(w - 6.dp.toPx(), archTopY + unitR * 0.15f)
+            strokePathFoil.moveTo(artCx, archTopY - unitR * 0.22f)
+            strokePathFoil.lineTo(artCx, h * 0.88f)
+        }
+
+        GenerativeCoverMotif.BOTANICAL_WAVE_CONTOURS -> {
+            // Flowing topographic cubic-Bezier contour waves + symmetrical gilded botanical fronds
+            val waveCount = if (compact) 4 else (spec.ringCount + 2)
+            for (i in 0 until waveCount) {
+                val frac = i.toFloat() / (waveCount - 1).coerceAtLeast(1)
+                val baseY = h * (0.16f + 0.58f * frac)
+                val amp = unitR * (0.24f + 0.18f * sin(phaseAngle + i * 0.8f))
+                strokePathPrimary.moveTo(boardLeft, baseY)
+                strokePathPrimary.cubicTo(
+                    boardLeft + (w - boardLeft) * 0.32f,
+                    baseY - amp,
+                    boardLeft + (w - boardLeft) * 0.68f,
+                    baseY + amp,
+                    w,
+                    baseY - amp * 0.35f
+                )
+            }
+
+            // Symmetrical botanical stem & paired leaf petals along the cover axis
+            val stemTop = artCy - unitR * 0.92f
+            val stemBot = artCy + unitR * 1.05f
+            strokePathFoil.moveTo(artCx, stemBot)
+            strokePathFoil.lineTo(artCx, stemTop)
+
+            val leafPairs = if (compact) 3 else 4
+            val nodeR = if (compact) 1.3.dp.toPx() else 2.0.dp.toPx()
+            for (p in 0 until leafPairs) {
+                val lf = (p + 0.5f) / leafPairs
+                val ly = stemBot - (stemBot - stemTop) * (0.18f + 0.72f * lf)
+                val span = unitR * (0.78f - 0.38f * lf)
+                val lift = unitR * 0.34f
+                val targetFill = if (p % 2 == 0) fillPathA else fillPathB
+
+                // Left petal
+                targetFill.moveTo(artCx, ly)
+                targetFill.cubicTo(artCx - span * 0.55f, ly - lift, artCx - span, ly - lift * 0.45f, artCx - span, ly - lift * 0.85f)
+                targetFill.cubicTo(artCx - span * 0.45f, ly - lift * 0.1f, artCx - span * 0.35f, ly + lift * 0.15f, artCx, ly)
+
+                // Right petal
+                targetFill.moveTo(artCx, ly)
+                targetFill.cubicTo(artCx + span * 0.55f, ly - lift, artCx + span, ly - lift * 0.45f, artCx + span, ly - lift * 0.85f)
+                targetFill.cubicTo(artCx + span * 0.45f, ly - lift * 0.1f, artCx + span * 0.35f, ly + lift * 0.15f, artCx, ly)
+
+                strokePathFoil.moveTo(artCx - span, ly - lift * 0.85f)
+                strokePathFoil.quadTo(artCx, ly + lift * 0.1f, artCx + span, ly - lift * 0.85f)
+                accentNodesPath.addCircle(artCx - span, ly - lift * 0.85f, nodeR, Path.Direction.CW)
+                accentNodesPath.addCircle(artCx + span, ly - lift * 0.85f, nodeR, Path.Direction.CW)
+            }
+            accentNodesPath.addCircle(artCx, stemTop, nodeR * 1.4f, Path.Direction.CW)
+        }
+
+        GenerativeCoverMotif.PRISMATIC_CRYSTAL_LATTICE -> {
+            // Sacred-geometry faceted polyhedron crystal with internal refraction triangles
+            val sides = spec.symmetryOrder.coerceIn(5, 8)
+            val outerR = unitR * 0.98f
+            val midR = unitR * 0.62f
+            val apexYOffset = -unitR * 0.12f
+
+            for (i in 0 until sides) {
+                val a0 = phaseAngle + i * (2f * PI.toFloat() / sides)
+                val a1 = phaseAngle + (i + 1) * (2f * PI.toFloat() / sides)
+                val x0 = artCx + cos(a0) * outerR
+                val y0 = artCy + sin(a0) * outerR * 1.12f
+                val x1 = artCx + cos(a1) * outerR
+                val y1 = artCy + sin(a1) * outerR * 1.12f
+
+                val mx = artCx + cos((a0 + a1) * 0.5f) * midR
+                val my = artCy + apexYOffset + sin((a0 + a1) * 0.5f) * midR * 1.08f
+
+                if (i % 2 == 0) {
+                    fillPathA.moveTo(artCx, artCy + apexYOffset)
+                    fillPathA.lineTo(x0, y0)
+                    fillPathA.lineTo(mx, my)
+                    fillPathA.close()
+                } else {
+                    fillPathB.moveTo(artCx, artCy + apexYOffset)
+                    fillPathB.lineTo(x0, y0)
+                    fillPathB.lineTo(x1, y1)
+                    fillPathB.close()
+                }
+
+                // Outer polygon edge + radial crystal facet struts
+                strokePathFoil.moveTo(x0, y0)
+                strokePathFoil.lineTo(x1, y1)
+                strokePathPrimary.moveTo(artCx, artCy + apexYOffset)
+                strokePathPrimary.lineTo(x0, y0)
+                strokePathPrimary.moveTo(x0, y0)
+                strokePathPrimary.lineTo(mx, my)
+                strokePathPrimary.lineTo(x1, y1)
+
+                val nodeR = if (compact) 1.4.dp.toPx() else 2.1.dp.toPx()
+                accentNodesPath.addCircle(x0, y0, nodeR, Path.Direction.CW)
+            }
+            // Framing elongated diamond halo
+            strokePathFoil.moveTo(artCx, artCy - outerR * 1.30f)
+            strokePathFoil.lineTo(artCx + outerR * 1.06f, artCy)
+            strokePathFoil.lineTo(artCx, artCy + outerR * 1.30f)
+            strokePathFoil.lineTo(artCx - outerR * 1.06f, artCy)
+            strokePathFoil.close()
+        }
+
+        GenerativeCoverMotif.HORIZON_SOUNDSCAPE -> {
+            // Rising solar/lunar orb, radial zenith sunbeams, layered mountain ridges & water reflections
+            val horizonY = artCy + unitR * 0.34f
+            val sunR = unitR * 0.56f
+            val sunCx = artCx + (spec.colorMixB - 0.5f) * unitR * 0.32f
+            val sunCy = horizonY - sunR * 0.22f
+
+            fillPathA.addCircle(sunCx, sunCy, sunR, Path.Direction.CW)
+            strokePathFoil.addCircle(sunCx, sunCy, sunR * 1.24f, Path.Direction.CW)
+
+            // Radial zenith acoustic rays above horizon
+            val rayCount = if (compact) 7 else 11
+            for (i in 0 until rayCount) {
+                val a = PI.toFloat() + (i + 0.5f) * (PI.toFloat() / rayCount)
+                val r0 = sunR * 1.34f
+                val r1 = sunR * (1.72f + 0.25f * (i % 2))
+                strokePathFoil.moveTo(sunCx + cos(a) * r0, sunCy + sin(a) * r0)
+                strokePathFoil.lineTo(sunCx + cos(a) * r1, sunCy + sin(a) * r1)
+            }
+
+            // Layered Bezier mountain / dune horizons
+            val spanW = w - boardLeft
+            fillPathB.moveTo(boardLeft, horizonY + unitR * 0.65f)
+            fillPathB.lineTo(boardLeft, horizonY + unitR * 0.08f)
+            fillPathB.cubicTo(
+                boardLeft + spanW * 0.28f,
+                horizonY - unitR * 0.42f,
+                boardLeft + spanW * 0.58f,
+                horizonY + unitR * 0.18f,
+                w,
+                horizonY - unitR * 0.26f
+            )
+            fillPathB.lineTo(w, horizonY + unitR * 0.65f)
+            fillPathB.close()
+
+            for (ridge in 0 until 3) {
+                val ry = horizonY + ridge * unitR * 0.22f
+                val crest = unitR * (0.30f - ridge * 0.07f) * (if (ridge % 2 == 0) 1f else -1f)
+                strokePathPrimary.moveTo(boardLeft, ry)
+                strokePathPrimary.cubicTo(
+                    boardLeft + spanW * 0.34f,
+                    ry - crest,
+                    boardLeft + spanW * 0.66f,
+                    ry + crest * 0.8f,
+                    w,
+                    ry - crest * 0.4f
+                )
+            }
+
+            // Shimmering water reflection bars below horizon
+            val reflCount = if (compact) 3 else 5
+            for (r in 0 until reflCount) {
+                val ry = horizonY + unitR * (0.20f + r * 0.16f)
+                val halfSpan = sunR * (0.92f - r * 0.14f).coerceAtLeast(0.2f)
+                strokePathFoil.moveTo(sunCx - halfSpan, ry)
+                strokePathFoil.lineTo(sunCx + halfSpan, ry)
+            }
+        }
+    }
+
+    onDrawBehind {
+        val native = drawContext.canvas.nativeCanvas
+        native.drawRect(0f, 0f, w, h, backdropPaint)
+        native.drawRect(0f, 0f, w, h, glowOrbPaint)
+        native.drawPath(fillPathA, fillPaintA)
+        native.drawPath(fillPathB, fillPaintB)
+        native.drawPath(strokePathPrimary, strokePaintPrimary)
+        native.drawPath(strokePathFoil, strokePaintFoil)
+        native.drawPath(accentNodesPath, nodeFillPaint)
+    }
+}
+
 @Composable
 internal fun ProceduralHardcoverForegroundPlate(
     title: String,
     author: String,
     format: DocumentFormat,
-    accent: Color
+    accent: Color,
+    spec: GenerativeCoverSpec = remember(title, author) {
+        Spatial3DMath.computeGenerativeCoverSpec(title, author)
+    },
+    foilTint: Color = LocalReaderPalette.current.foilAccent
 ) {
     val palette = LocalReaderPalette.current
+    val plateAlpha = if (palette.isDark) 0.86f else 0.94f
+    val motifRubric = remember(accent, palette.isDark, palette.text) {
+        if (palette.isDark) {
+            lerp(accent, Color(0xFFFFF8EE), 0.12f)
+        } else {
+            lerp(accent, palette.text, 0.18f)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 22.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+            .padding(start = 21.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(palette.surface.copy(alpha = 0.78f))
-                .border(0.8.dp, accent.copy(alpha = 0.55f), CircleShape),
-            contentAlignment = Alignment.Center
+        // Top Collector's Row: Format Seal + Hot-Stamped Monogram Medallion
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = when (format) {
-                    DocumentFormat.EPUB -> Icons.Rounded.AutoStories
-                    DocumentFormat.PDF -> Icons.Rounded.PictureAsPdf
-                    DocumentFormat.TEXT -> Icons.Rounded.Description
-                },
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(15.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.surface.copy(alpha = plateAlpha))
+                    .border(0.8.dp, foilTint.copy(alpha = if (palette.isDark) 0.58f else 0.68f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+            ) {
+                Icon(
+                    imageVector = when (format) {
+                        DocumentFormat.EPUB -> Icons.Rounded.AutoStories
+                        DocumentFormat.PDF -> Icons.Rounded.PictureAsPdf
+                        DocumentFormat.TEXT -> Icons.Rounded.Description
+                    },
+                    contentDescription = null,
+                    tint = motifRubric,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = format.name,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp,
+                    color = foilTint
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(23.dp)
+                    .clip(CircleShape)
+                    .background(palette.surface.copy(alpha = plateAlpha))
+                    .border(0.8.dp, foilTint.copy(alpha = if (palette.isDark) 0.62f else 0.72f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = spec.monogram,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = foilTint
+                )
+            }
         }
+
+        // Bottom Collector's Title Cartouche Plate
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(palette.surface.copy(alpha = 0.76f))
-                .border(0.8.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 7.dp, vertical = 6.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(palette.surface.copy(alpha = plateAlpha))
+                .border(0.9.dp, foilTint.copy(alpha = if (palette.isDark) 0.48f else 0.62f), RoundedCornerShape(9.dp))
+                .padding(horizontal = 8.dp, vertical = 6.5.dp)
         ) {
+            Text(
+                text = spec.motif.badgeLabel,
+                fontSize = 7.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.3.sp,
+                color = motifRubric,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(1.5.dp))
             Text(
                 text = title.ifBlank { "Untitled Edition" },
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.5.sp,
-                lineHeight = 15.5.sp,
+                fontSize = 12.sp,
+                lineHeight = 14.8.sp,
                 color = palette.text,
-                maxLines = 4,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
             if (author.isNotBlank() && author != "Unknown Author") {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.5.dp))
                 Text(
                     text = author,
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        Text(
-            text = format.name,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.4.sp,
-            color = accent
-        )
     }
 }
 
@@ -1994,33 +2572,37 @@ internal fun ProceduralHardcoverJacket(
     spineColor: Color
 ) {
     val palette = LocalReaderPalette.current
+    val spec = remember(title, author) {
+        Spatial3DMath.computeGenerativeCoverSpec(title, author)
+    }
+    val editionColors = remember(spec, palette, accent, spineColor) {
+        val tonedPrimary = if (palette.isDark) {
+            lerp(accent, Color(0xFFFFF8EE), 0.20f)
+        } else {
+            lerp(accent, palette.text, 0.22f)
+        }
+        resolveGenerativeEditionColors(spec, palette).copy(
+            primaryTint = tonedPrimary,
+            spineTint = spineColor
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .drawGenerativeCollectorCover(
+                spec = spec,
+                palette = palette,
+                colors = editionColors,
+                compact = false
+            )
             .drawWithCache {
-                val jacketPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f,
-                        0f,
-                        size.width,
-                        size.height,
-                        intArrayOf(
-                            spineColor.toArgb(),
-                            palette.surface.toArgb(),
-                            palette.surfaceAlt.toArgb()
-                        ),
-                        floatArrayOf(0f, 0.55f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
                 val foilFramePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     style = android.graphics.Paint.Style.STROKE
                     strokeWidth = 1.1.dp.toPx()
-                    color = accent.copy(alpha = 0.48f).toArgb()
+                    color = editionColors.foilTint.copy(alpha = 0.56f).toArgb()
                 }
                 onDrawBehind {
                     val native = drawContext.canvas.nativeCanvas
-                    native.drawRect(0f, 0f, size.width, size.height, jacketPaint)
                     val insetLeft = (size.width * 0.13f).coerceAtLeast(18.dp.toPx())
                     val inset = 10.dp.toPx()
                     native.drawRoundRect(
@@ -2039,7 +2621,9 @@ internal fun ProceduralHardcoverJacket(
             title = title,
             author = author,
             format = format,
-            accent = accent
+            accent = editionColors.primaryTint,
+            spec = spec,
+            foilTint = editionColors.foilTint
         )
     }
 }

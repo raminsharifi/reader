@@ -23,6 +23,11 @@ struct WorkspaceSectionHeaderBar: View {
         return "\(unit) \(number)"
     }
 
+    private var sectionProgressFraction: Double {
+        let total = max(1, model.document.sectionCount)
+        return min(max(Double(section.index + 1) / Double(total), 0.0), 1.0)
+    }
+
     var body: some View {
         let palette = style.palette
 
@@ -40,12 +45,21 @@ struct WorkspaceSectionHeaderBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(palette.surface.color)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(
+            LinearGradient(
+                colors: [
+                    palette.surface.color,
+                    palette.highlightBackground.color.opacity(palette.colorScheme == .dark ? 0.16 : 0.12),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(palette.border.color)
-                .frame(height: style.borderWidth)
+            OrnamentalFiligreeDivider()
+                .readerThemeStyle(style)
         }
         .overlay(alignment: .bottomLeading) {
             if !style.accessibility.reduceMotion {
@@ -63,13 +77,20 @@ struct WorkspaceSectionHeaderBar: View {
     private var titleClusterInline: some View {
         let palette = style.palette
 
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+        return HStack(alignment: .center, spacing: 10) {
+            EditorialChapterCrestView(
+                progressFraction: sectionProgressFraction,
+                isRecognizingOCR: ocrPresentation.isRecognizing
+            )
+            .readerThemeStyle(style)
+            .fixedSize(horizontal: true, vertical: false)
+
             Text(resolvedTitle)
                 .font(style.typography.uiSectionTitleFont)
                 .foregroundStyle(palette.text.color)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(minWidth: 120, alignment: .leading)
+                .frame(minWidth: 110, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier(WorkspaceAccessibilityID.sectionTitle)
 
@@ -84,19 +105,28 @@ struct WorkspaceSectionHeaderBar: View {
         let palette = style.palette
 
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 titleClusterInline
                 Spacer(minLength: 8)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(resolvedTitle)
-                    .font(style.typography.uiSectionTitleFont)
-                    .foregroundStyle(palette.text.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier(WorkspaceAccessibilityID.sectionTitle)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 8) {
+                    EditorialChapterCrestView(
+                        progressFraction: sectionProgressFraction,
+                        isRecognizingOCR: ocrPresentation.isRecognizing
+                    )
+                    .readerThemeStyle(style)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Text(resolvedTitle)
+                        .font(style.typography.uiSectionTitleFont)
+                        .foregroundStyle(palette.text.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(WorkspaceAccessibilityID.sectionTitle)
+                }
 
                 if !model.document.sectionProgressText.isEmpty {
                     sectionProgress

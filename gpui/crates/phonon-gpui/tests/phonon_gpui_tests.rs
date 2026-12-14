@@ -1,80 +1,442 @@
+use std::collections::HashSet;
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui::{Bounds, point, px, size};
 use phonon_gpui::backend::{
     BlockKind, ComputeMode, CudaConnectStep, DEFAULT_SPEECH_MODEL_ID, DocumentFormat,
     PlaybackStatus, ReaderBackendHandle, StandaloneDemoBackend,
 };
-use phonon_gpui::cuda_modal::StepVisualState;
-use phonon_gpui::image_util::{decode_render_image, synthesize_cover_png, synthesize_pdf_page_png};
-use phonon_gpui::launch_intro::{LAUNCH_INTRO_DURATION_SECS, LaunchIntroPhase, LaunchOptions};
-use phonon_gpui::state::ReaderController;
+use phonon_gpui::cuda_modal::{StepVisualState, eval_cubic_bezier, topology_packet_positions};
+use phonon_gpui::embedded_backend::EmbeddedPhononBackend;
+use phonon_gpui::graphics::{
+    VectorIcon, build_book_cover_draw_plan, build_vector_icon_paths, is_paintable_canvas_bounds,
+    prosody_energy_at, sample_oscilloscope_ribbons,
+};
+use phonon_gpui::image_util::{
+    CoverArtMotif, CoverArtSpec, cover_seed_hash, decode_render_image, extract_cover_monogram,
+    synthesize_cover_png, synthesize_cover_png_with_spec, synthesize_pdf_page_png,
+    synthesize_seeded_cover_png,
+};
+use phonon_gpui::launch_intro::{
+    LAUNCH_INTRO_DURATION_SECS, LaunchIntroPhase, LaunchIntroState, LaunchOptions,
+    SETTLED_WAVEFORM_BARS, ticker_interval_for_state,
+};
+use phonon_gpui::state::{ActiveModal, EscapeFocusAction, ReaderController};
+use phonon_gpui::text_input::{CancelFocusOutcome, resolve_cancel_focus};
 use phonon_gpui::theme::{
     MAX_FONT_SIZE_PT, MIN_FONT_SIZE_PT, ReaderTheme, ReaderTypography, clamp_font_size,
-    contrast_ratio, step_font_size,
+    contrast_ratio, oklab_color_stop, oklab_linear_gradient, sanitize_alpha, sanitize_f32,
+    step_font_size,
 };
 
 #[test]
-fn theme_tokens_have_expected_palettes_and_wcag_contrast() {
-    let dark = ReaderTheme::Dark.tokens();
-    assert_eq!(dark.canvas_hex, 0x0D0F14);
-    assert_eq!(dark.sidebar_hex, 0x131720);
-    assert_eq!(dark.card_hex, 0x181D29);
-    assert_eq!(dark.border_hex, 0x252C3D);
-    assert_eq!(dark.text_primary_hex, 0xECEFF6);
-    assert_eq!(dark.text_muted_hex, 0x949EB5);
-    assert_eq!(dark.accent_hex, 0x6CA6FF);
-    assert_eq!(dark.active_sentence_bg_hex, 0x1F3052);
-    assert_eq!(dark.active_sentence_bar_hex, 0x6CA6FF);
+fn eight_art_directed_theme_palettes_serde_fallback_and_wcag_contrast() {
+    assert_eq!(ReaderTheme::ALL.len(), 8);
 
-    let light = ReaderTheme::Light.tokens();
-    assert_eq!(light.canvas_hex, 0xF7F8FA);
-    assert_eq!(light.sidebar_hex, 0xEEF1F6);
-    assert_eq!(light.card_hex, 0xFFFFFF);
-    assert_eq!(light.border_hex, 0xDCE1EB);
-    assert_eq!(light.text_primary_hex, 0x161922);
-    assert_eq!(light.text_muted_hex, 0x5D6679);
-    assert_eq!(light.accent_hex, 0x2563EB);
-    assert_eq!(light.active_sentence_bg_hex, 0xDBEAFE);
+    // Verify exact art-directed canvas, accent, secondary, and ink hex tokens
+    let dark = ReaderTheme::Dark.palette();
+    assert_eq!(ReaderTheme::Dark.as_id(), "dark");
+    assert_eq!(ReaderTheme::Dark.full_name(), "Obsidian Emerald");
+    assert_eq!(dark.canvas_hex, 0x0B1214);
+    assert_eq!(dark.accent_hex, 0x6EE7B7);
+    assert_eq!(dark.accent_secondary_hex, 0x2DD4BF);
+    assert_eq!(dark.aurora_a_hex, 0x134E4A);
+    assert_eq!(dark.text_primary_hex, 0xF4FAFA);
 
-    let sepia = ReaderTheme::Sepia.tokens();
-    assert_eq!(sepia.canvas_hex, 0xF4ECD8);
-    assert_eq!(sepia.sidebar_hex, 0xEBE1C9);
-    assert_eq!(sepia.card_hex, 0xFAF4E4);
-    assert_eq!(sepia.border_hex, 0xD8CCB2);
-    assert_eq!(sepia.text_primary_hex, 0x2B2118);
-    assert_eq!(sepia.text_muted_hex, 0x6E5D4B);
-    assert_eq!(sepia.accent_hex, 0x9A4E12);
-    assert_eq!(sepia.active_sentence_bg_hex, 0xEAD9B5);
+    let abyss = ReaderTheme::Abyss.palette();
+    assert_eq!(ReaderTheme::Abyss.as_id(), "abyss");
+    assert_eq!(ReaderTheme::Abyss.full_name(), "Bioluminescent Abyss");
+    assert_eq!(abyss.canvas_hex, 0x060A17);
+    assert_eq!(abyss.accent_hex, 0x00E5FF);
+    assert_eq!(abyss.accent_secondary_hex, 0xA855F7);
+    assert_eq!(abyss.aurora_c_hex, 0x3B82F6);
+    assert_eq!(abyss.text_primary_hex, 0xEFF6FF);
 
+    let solaris = ReaderTheme::Solaris.palette();
+    assert_eq!(ReaderTheme::Solaris.as_id(), "solaris");
+    assert_eq!(ReaderTheme::Solaris.full_name(), "Solaris Sunset");
+    assert_eq!(solaris.canvas_hex, 0x190C14);
+    assert_eq!(solaris.accent_hex, 0xFF6B4A);
+    assert_eq!(solaris.accent_secondary_hex, 0xF472B6);
+    assert_eq!(solaris.aurora_c_hex, 0xFBBF24);
+    assert_eq!(solaris.text_primary_hex, 0xFFF6F0);
+
+    let sakura = ReaderTheme::Sakura.palette();
+    assert_eq!(ReaderTheme::Sakura.as_id(), "sakura");
+    assert_eq!(ReaderTheme::Sakura.full_name(), "Cyber-Sakura Dusk");
+    assert_eq!(sakura.canvas_hex, 0x110E22);
+    assert_eq!(sakura.accent_hex, 0xFF4D8D);
+    assert_eq!(sakura.accent_secondary_hex, 0x38BDF8);
+    assert_eq!(sakura.aurora_c_hex, 0xC084FC);
+    assert_eq!(sakura.text_primary_hex, 0xFDF4FF);
+
+    let matcha = ReaderTheme::Matcha.palette();
+    assert_eq!(ReaderTheme::Matcha.as_id(), "matcha");
+    assert_eq!(ReaderTheme::Matcha.full_name(), "Kyoto Moss & Gold");
+    assert_eq!(matcha.canvas_hex, 0x0C1712);
+    assert_eq!(matcha.accent_hex, 0x52D68A);
+    assert_eq!(matcha.accent_secondary_hex, 0xF4C95D);
+    assert_eq!(matcha.text_primary_hex, 0xF4FAF5);
+
+    let nordic = ReaderTheme::Nordic.palette();
+    assert_eq!(ReaderTheme::Nordic.as_id(), "nordic");
+    assert_eq!(ReaderTheme::Nordic.full_name(), "Nordic Glacier");
+    assert_eq!(nordic.canvas_hex, 0xECF3F9);
+    assert_eq!(nordic.accent_hex, 0x036298);
+    assert_eq!(nordic.accent_hover_hex, 0x024E7B);
+    assert_eq!(nordic.accent_fg_hex, 0xFFFFFF);
+    assert_eq!(nordic.accent_secondary_hex, 0x0D9488);
+    assert_eq!(nordic.text_primary_hex, 0x0F1D2D);
+
+    let sepia = ReaderTheme::Sepia.palette();
+    assert_eq!(ReaderTheme::Sepia.as_id(), "sepia");
+    assert_eq!(ReaderTheme::Sepia.full_name(), "Illuminated Vellum");
+    assert_eq!(sepia.canvas_hex, 0xF4EAD5);
+    assert_eq!(sepia.accent_hex, 0x8C3B07);
+    assert_eq!(sepia.accent_hover_hex, 0x702E05);
+    assert_eq!(sepia.accent_fg_hex, 0xFFF9EE);
+    assert_eq!(sepia.accent_secondary_hex, 0xD97706);
+    assert_eq!(sepia.text_primary_hex, 0x241A10);
+
+    let light = ReaderTheme::Light.palette();
+    assert_eq!(ReaderTheme::Light.as_id(), "light");
+    assert_eq!(ReaderTheme::Light.full_name(), "Atelier Porcelain");
+    assert_eq!(light.canvas_hex, 0xF7F8FC);
+    assert_eq!(light.accent_hex, 0x1D56D8);
+    assert_eq!(light.accent_hover_hex, 0x1844B0);
+    assert_eq!(light.accent_fg_hex, 0xFFFFFF);
+    assert_eq!(light.accent_secondary_hex, 0x7C3AED);
+    assert_eq!(light.text_primary_hex, 0x141724);
+
+    // WCAG contrast & rich graphic token verification across all 8 palettes
     for theme in ReaderTheme::ALL {
         let t = theme.tokens();
+        assert!((0.0..=360.0).contains(&t.gradient_angle));
+        assert_ne!(t.foil_gold_hex, 0);
+        assert_ne!(t.glass_highlight_rgba, 0);
+
+        let body_canvas = contrast_ratio(t.text_primary_hex, t.canvas_hex);
         assert!(
-            contrast_ratio(t.text_primary_hex, t.canvas_hex) >= 11.0,
-            "{theme:?} primary text vs canvas must achieve AAA contrast"
+            body_canvas >= 11.0,
+            "{theme:?} primary text vs canvas got {body_canvas:.2}, expected >= 11.0 (AAA)"
+        );
+        let body_card = contrast_ratio(t.text_primary_hex, t.card_hex);
+        assert!(
+            body_card >= 10.0,
+            "{theme:?} primary text vs card got {body_card:.2}, expected >= 10.0 (AAA)"
+        );
+        let body_active = contrast_ratio(t.text_primary_hex, t.active_sentence_bg_hex);
+        assert!(
+            body_active >= 7.0,
+            "{theme:?} active sentence text vs highlight got {body_active:.2}, expected >= 7.0"
+        );
+        let muted_canvas = contrast_ratio(t.text_muted_hex, t.canvas_hex);
+        assert!(
+            muted_canvas >= 4.5,
+            "{theme:?} muted text vs canvas got {muted_canvas:.2}, expected >= 4.5"
+        );
+        let muted_card = contrast_ratio(t.text_muted_hex, t.card_hex);
+        assert!(
+            muted_card >= 4.5,
+            "{theme:?} muted text vs card got {muted_card:.2}, expected >= 4.5"
+        );
+        let muted_sidebar = contrast_ratio(t.text_muted_hex, t.sidebar_hex);
+        assert!(
+            muted_sidebar >= 4.5,
+            "{theme:?} muted text vs sidebar got {muted_sidebar:.2}, expected >= 4.5"
+        );
+        let accent_btn = contrast_ratio(t.accent_fg_hex, t.accent_hex);
+        assert!(
+            accent_btn >= 4.6,
+            "{theme:?} accent_fg vs accent got {accent_btn:.2}, expected >= 4.6"
+        );
+        let accent_btn_hover = contrast_ratio(t.accent_fg_hex, t.accent_hover_hex);
+        assert!(
+            accent_btn_hover >= 4.6,
+            "{theme:?} accent_fg vs accent_hover got {accent_btn_hover:.2}, expected >= 4.6"
+        );
+
+        // Foreground 12px-14px accent & foil_gold text contrast (>= 4.6:1 WCAG AA) across all surfaces
+        for (surface_name, surface_hex) in [
+            ("canvas", t.canvas_hex),
+            ("sidebar", t.sidebar_hex),
+            ("card", t.card_hex),
+            ("card_elevated", t.card_elevated_hex),
+            ("active_sentence_bg", t.active_sentence_bg_hex),
+        ] {
+            let acc_cr = contrast_ratio(t.accent_hex, surface_hex);
+            assert!(
+                acc_cr >= 4.6,
+                "{theme:?} accent vs {surface_name} got {acc_cr:.2}, expected >= 4.6"
+            );
+            let foil_cr = contrast_ratio(t.foil_gold_hex, surface_hex);
+            assert!(
+                foil_cr >= 4.6,
+                "{theme:?} foil_gold vs {surface_name} got {foil_cr:.2}, expected >= 4.6"
+            );
+        }
+        assert!(
+            contrast_ratio(t.ocr_badge_fg_hex, t.ocr_badge_bg_hex) >= 4.5,
+            "{theme:?} OCR badge contrast must pass WCAG AA"
         );
         assert!(
-            contrast_ratio(t.text_primary_hex, t.card_hex) >= 10.0,
-            "{theme:?} primary text vs card must achieve AAA contrast"
+            contrast_ratio(t.warn_badge_fg_hex, t.warn_badge_bg_hex) >= 4.5,
+            "{theme:?} warn badge contrast must pass WCAG AA"
         );
         assert!(
-            contrast_ratio(t.text_primary_hex, t.active_sentence_bg_hex) >= 7.0,
-            "{theme:?} active sentence text must remain crisp on highlight"
+            contrast_ratio(t.danger_badge_fg_hex, t.danger_badge_bg_hex) >= 4.5,
+            "{theme:?} danger badge contrast must pass WCAG AA"
         );
-        assert!(
-            contrast_ratio(t.text_muted_hex, t.canvas_hex) >= 4.5,
-            "{theme:?} muted text vs canvas must pass WCAG AA"
+
+        // Canonical ID & serde JSON round-tripping
+        assert_eq!(ReaderTheme::from_id(theme.as_id()), theme);
+        assert_eq!(
+            ReaderTheme::from_id(&theme.as_id().to_ascii_uppercase()),
+            theme
         );
+        let json = serde_json::to_string(&theme).expect("serialize ReaderTheme");
+        assert_eq!(json, format!("\"{}\"", theme.as_id()));
+        let decoded: ReaderTheme = serde_json::from_str(&json).expect("deserialize ReaderTheme");
+        assert_eq!(decoded, theme);
+    }
+
+    // Graceful serde fallback to Dark for unknown legacy strings & null
+    for legacy in ["\"legacy-midnight\"", "\"unknown_v0\"", "\"\"", "null"] {
+        let fallback: ReaderTheme =
+            serde_json::from_str(legacy).expect("graceful fallback deserialize");
+        assert_eq!(fallback, ReaderTheme::Dark, "legacy input {legacy}");
+    }
+
+    // Full 8-step cycle_next ring
+    let mut cur = ReaderTheme::Dark;
+    let mut visited = Vec::new();
+    for _ in 0..ReaderTheme::ALL.len() {
+        visited.push(cur);
+        cur = cur.cycle_next();
+    }
+    assert_eq!(visited.as_slice(), &ReaderTheme::ALL);
+    assert_eq!(cur, ReaderTheme::Dark);
+}
+
+#[test]
+fn persisted_theme_and_font_size_preferences_survive_embedded_backend_restarts() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let lib_path = temp.path().join("palette_prefs_library.json");
+    let opts = LaunchOptions {
+        skip_intro_flag: true,
+        ..Default::default()
+    };
+
+    for theme in ReaderTheme::ALL {
+        let expected_font_pt = {
+            let backend: Arc<dyn ReaderBackendHandle> = Arc::new(
+                EmbeddedPhononBackend::with_library_path(&lib_path)
+                    .expect("open embedded backend for write"),
+            );
+            let mut ctrl = ReaderController::new(backend, opts.clone(), false, Instant::now());
+            let next_pt = step_font_size(ctrl.font_size_pt, 2);
+            ctrl.set_theme(theme);
+            ctrl.adjust_font_size(2);
+            assert_eq!(ctrl.font_size_pt, next_pt);
+            next_pt
+        };
+
+        let reloaded: Arc<dyn ReaderBackendHandle> = Arc::new(
+            EmbeddedPhononBackend::with_library_path(&lib_path)
+                .expect("reopen embedded backend for read"),
+        );
+        assert_eq!(reloaded.preferred_theme(), theme);
+        assert_eq!(
+            reloaded.preferred_font_size_pt(),
+            expected_font_pt,
+            "Embedded backend must persist preferred_font_size_pt across restarts"
+        );
+        let ctrl_reloaded = ReaderController::new(reloaded, opts.clone(), false, Instant::now());
+        assert_eq!(
+            ctrl_reloaded.theme, theme,
+            "Restarting app must restore persisted palette {theme:?}"
+        );
+        assert_eq!(
+            ctrl_reloaded.font_size_pt, expected_font_pt,
+            "Restarting app must restore persisted font_size_pt ({expected_font_pt}pt) for {theme:?}"
+        );
+    }
+}
+
+#[test]
+fn five_motif_generative_book_covers_are_deterministic_distinct_and_valid_pngs() {
+    assert_eq!(
+        extract_cover_monogram("The Architecture of Listening"),
+        ['A', 'O']
+    );
+    assert_eq!(
+        extract_cover_monogram("Neural Acoustic Codecs"),
+        ['N', 'A']
+    );
+
+    // Determinism for identical (title, author)
+    let bytes_a = synthesize_seeded_cover_png(
+        144,
+        200,
+        "The Architecture of Listening",
+        "Elena Vance",
+    );
+    let bytes_b = synthesize_seeded_cover_png(
+        144,
+        200,
+        "The Architecture of Listening",
+        "Elena Vance",
+    );
+    assert_eq!(bytes_a, bytes_b, "Seeded cover PNG must be 100% deterministic");
+    let decoded = decode_render_image(&bytes_a).expect("seeded cover PNG decodes cleanly");
+    assert_eq!(decoded.frame_count(), 1);
+
+    // Distinctness across all 5 motifs for the same palette & dimensions
+    let mut rendered_motifs = Vec::new();
+    for motif in CoverArtMotif::ALL {
+        let spec = CoverArtSpec::with_motif("Phonon Edition", "Studio Press", motif);
+        assert_eq!(spec.motif, motif);
+        assert!(!motif.label().is_empty());
+        let png = synthesize_cover_png_with_spec(128, 180, &spec);
+        let img = decode_render_image(&png).expect("motif PNG decodes into RenderImage");
+        assert_eq!(img.frame_count(), 1);
+        rendered_motifs.push(png);
+    }
+    for i in 0..rendered_motifs.len() {
+        for j in (i + 1)..rendered_motifs.len() {
+            assert_ne!(
+                rendered_motifs[i], rendered_motifs[j],
+                "Motifs {:?} and {:?} must render distinct artwork",
+                CoverArtMotif::ALL[i],
+                CoverArtMotif::ALL[j]
+            );
+        }
+    }
+
+    // Verify hash distribution across diverse book titles hits all 5 motifs
+    let mut hit_motifs = HashSet::new();
+    for idx in 0..40 {
+        let seed = cover_seed_hash(&format!("Collector Volume {idx}"), "Meridian Press");
+        hit_motifs.insert(CoverArtMotif::from_seed(seed));
+    }
+    assert_eq!(
+        hit_motifs.len(),
+        5,
+        "Title+author seed hashing must distribute across all 5 cover motifs"
+    );
+}
+
+#[test]
+fn vector_icons_oscilloscope_ribbons_and_cuda_topology_geometry_behave_cleanly() {
+    // 1. Every VectorIcon builds valid, non-empty GPUI vector paths
+    for icon in VectorIcon::ALL {
+        let paths = build_vector_icon_paths(icon, point(px(4.0), px(4.0)), px(24.0));
         assert!(
-            contrast_ratio(t.accent_fg_hex, t.accent_hex) >= 4.5,
-            "{theme:?} accent foreground vs accent fill must pass WCAG AA"
+            !paths.is_empty(),
+            "VectorIcon::{icon:?} must produce at least one PathBuilder contour"
         );
     }
 
-    assert_eq!(ReaderTheme::Dark.cycle_next(), ReaderTheme::Light);
-    assert_eq!(ReaderTheme::Light.cycle_next(), ReaderTheme::Sepia);
-    assert_eq!(ReaderTheme::Sepia.cycle_next(), ReaderTheme::Dark);
+    // 2. Prosody & dual-ribbon harmonic oscilloscope helpers
+    let sample_text = "Reading with both eye and ear transforms dense prose into a living space.";
+    let energy = prosody_energy_at(sample_text, 1.35, 1.25);
+    assert!((0.25..=1.0).contains(&energy));
+
+    let (speak_a, speak_b) = sample_oscilloscope_ribbons(
+        PlaybackStatus::Speaking,
+        1.25,
+        false,
+        0.90,
+        energy,
+        0.85,
+        33,
+    );
+    assert_eq!(speak_a.len(), 33);
+    assert_eq!(speak_b.len(), 33);
+    assert!(
+        speak_a.iter().chain(speak_b.iter()).all(|v| v.is_finite()),
+        "All oscilloscope ribbon samples must be finite"
+    );
+    // Endpoints taper cleanly via raised-sine window
+    assert!(speak_a[0].abs() < 1e-4 && speak_a[32].abs() < 1e-4);
+    assert!(speak_b[0].abs() < 1e-4 && speak_b[32].abs() < 1e-4);
+
+    for st in [
+        PlaybackStatus::Speaking,
+        PlaybackStatus::Buffering,
+        PlaybackStatus::Paused,
+        PlaybackStatus::Stopped,
+    ] {
+        let (ra, rb) = sample_oscilloscope_ribbons(st, 1.0, false, 0.85, energy, 1.7, 33);
+        assert!(ra.iter().chain(rb.iter()).all(|v| v.is_finite() && (-1.0..=1.0).contains(v)));
+    }
+    let speak_peak = speak_a
+        .iter()
+        .chain(speak_b.iter())
+        .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+    assert!(speak_peak > 0.12 && speak_peak <= 1.0);
+
+    let (stop_a, stop_b) = sample_oscilloscope_ribbons(
+        PlaybackStatus::Stopped,
+        1.0,
+        false,
+        0.90,
+        energy,
+        0.85,
+        33,
+    );
+    let stop_peak = stop_a
+        .iter()
+        .chain(stop_b.iter())
+        .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+    assert!(
+        speak_peak > stop_peak * 2.0,
+        "Active speaking oscilloscope amplitude ({speak_peak}) must exceed idle breathing horizon ({stop_peak})"
+    );
+
+    let (muted_a, _) = sample_oscilloscope_ribbons(
+        PlaybackStatus::Speaking,
+        1.25,
+        true,
+        0.90,
+        energy,
+        0.85,
+        33,
+    );
+    let muted_peak = muted_a.iter().fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+    assert!(
+        muted_peak < speak_peak,
+        "Muted state must attenuate harmonic ribbon amplitude"
+    );
+
+    // 3. Hardware topology cubic-Bezier & streaming packet pulse positions
+    assert!((eval_cubic_bezier(10.0, 30.0, 70.0, 90.0, 0.0) - 10.0).abs() < 1e-5);
+    assert!((eval_cubic_bezier(10.0, 30.0, 70.0, 90.0, 1.0) - 90.0).abs() < 1e-5);
+    let mid = eval_cubic_bezier(0.0, 25.0, 75.0, 100.0, 0.5);
+    assert!((mid - 50.0).abs() < 1e-4);
+
+    let step2_mode = ComputeMode::ConnectingRemote {
+        target: "user@gpu".into(),
+        step: CudaConnectStep::VerifyingNvidiaGpu,
+        is_direct_url: false,
+    };
+    let connecting_pkts = topology_packet_positions(&step2_mode, 1.2);
+    assert_eq!(connecting_pkts.len(), 3);
+    for (u, _) in connecting_pkts {
+        assert!((0.0..=0.501).contains(&u));
+    }
+
+    let ssh_mode = ComputeMode::ConnectedCudaSsh {
+        target: "user@gpu".into(),
+        gpu_name: "RTX 4090".into(),
+        tunnel_url: "http://127.0.0.1:18765".into(),
+    };
+    let connected_pkts = topology_packet_positions(&ssh_mode, 2.4);
+    assert_eq!(connected_pkts.len(), 6);
+    assert!(connected_pkts.iter().any(|&(_, ret)| ret));
+    assert!(connected_pkts.iter().any(|&(_, ret)| !ret));
 }
 
 #[test]
@@ -490,7 +852,7 @@ fn speed_voice_pdf_zoom_and_escape_priority_stack_behave_deterministically() {
     assert!((ctrl.pdf_zoom - 1.00).abs() < 1e-5);
 
     // Escape stack: 1) active intro -> skipped (which opens Mac CUDA prompt),
-    // 2) CUDA modal -> closed, 3) Model modal -> closed, 4) active playback -> stopped
+    // 2) CUDA modal -> closed, 3) PaletteStudio / Model modal -> closed, 4) active playback -> stopped
     assert!(ctrl.intro.is_active());
     ctrl.handle_escape().unwrap();
     assert!(!ctrl.intro.is_active());
@@ -499,9 +861,13 @@ fn speed_voice_pdf_zoom_and_escape_priority_stack_behave_deterministically() {
     ctrl.handle_escape().unwrap();
     assert!(!ctrl.cuda_modal.is_open);
 
-    ctrl.active_modal = phonon_gpui::state::ActiveModal::ModelSettings;
+    ctrl.active_modal = ActiveModal::PaletteStudio;
     ctrl.handle_escape().unwrap();
-    assert_eq!(ctrl.active_modal, phonon_gpui::state::ActiveModal::None);
+    assert_eq!(ctrl.active_modal, ActiveModal::None);
+
+    ctrl.active_modal = ActiveModal::ModelSettings;
+    ctrl.handle_escape().unwrap();
+    assert_eq!(ctrl.active_modal, ActiveModal::None);
 
     ctrl.open_demo_document(DocumentFormat::Epub).unwrap();
     ctrl.toggle_play_pause().unwrap();
@@ -549,3 +915,370 @@ fn opening_local_files_splits_sentences_and_caps_recent_library_at_30() {
     let _ = fs::remove_dir_all(&tmp_dir);
 }
 
+#[test]
+fn finite_float_sanitization_guards_oklab_stops_oscilloscope_cuda_topology_and_zero_bounds() {
+    let non_finite = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+
+    // 1. sanitize_f32 & sanitize_alpha handle NaN / +-Inf cleanly
+    assert_eq!(sanitize_f32(3.25, 0.0), 3.25);
+    for &bad in &non_finite {
+        assert_eq!(sanitize_f32(bad, 0.75), 0.75);
+        assert_eq!(sanitize_f32(bad, f32::NAN), 0.0);
+        assert_eq!(sanitize_alpha(bad, 0.4), 0.4);
+    }
+    assert_eq!(sanitize_alpha(4.0, 0.5), 1.0);
+    assert_eq!(sanitize_alpha(-2.0, 0.5), 0.0);
+
+    // 2. Oklab color stops, aurora ribbon stops, and Oklab linear gradients remain strictly finite
+    for theme in ReaderTheme::ALL {
+        let mut pal = theme.palette();
+        for &bad_a in &non_finite {
+            for &bad_b in &non_finite {
+                let stop = oklab_color_stop(pal.aurora_a(), bad_a, bad_b);
+                assert!(stop.percentage.is_finite() && (0.0..=1.0).contains(&stop.percentage));
+                assert!(stop.color.h.is_finite());
+                assert!(stop.color.s.is_finite());
+                assert!(stop.color.l.is_finite());
+                assert!(stop.color.a.is_finite() && (0.0..=1.0).contains(&stop.color.a));
+
+                let [s0, s1] = pal.aurora_ribbon_stops(bad_a, bad_b);
+                for s in [s0, s1] {
+                    assert!(s.percentage.is_finite() && (0.0..=1.0).contains(&s.percentage));
+                    assert!(s.color.h.is_finite());
+                    assert!(s.color.s.is_finite());
+                    assert!(s.color.l.is_finite());
+                    assert!(s.color.a.is_finite() && (0.0..=1.0).contains(&s.color.a));
+                }
+
+                pal.gradient_angle = bad_a;
+                let bg = pal.aurora_ribbon_gradient(bad_a, bad_b);
+                // serde_json rejects any NaN/Inf float inside gpui::Background
+                assert!(
+                    serde_json::to_string(&bg).is_ok(),
+                    "Oklab aurora_ribbon_gradient must contain only finite floats for {theme:?}"
+                );
+                let custom_bg = oklab_linear_gradient(bad_b, s0, s1);
+                assert!(serde_json::to_string(&custom_bg).is_ok());
+            }
+        }
+    }
+
+    // 3. prosody_energy_at & sample_oscilloscope_ribbons remain strictly finite under NaN / +-Inf
+    let text = "Phonon synthesizes expressive local neural speech with crisp editorial rhythm.";
+    for &bad_phase in &[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.5] {
+        for &bad_speed in &[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0] {
+            let energy = prosody_energy_at(text, bad_phase, bad_speed);
+            assert!(
+                energy.is_finite() && (0.25..=1.0).contains(&energy),
+                "prosody_energy_at({bad_phase}, {bad_speed}) produced {energy}"
+            );
+        }
+    }
+
+    for status in [
+        PlaybackStatus::Speaking,
+        PlaybackStatus::Buffering,
+        PlaybackStatus::Paused,
+        PlaybackStatus::Stopped,
+    ] {
+        for &bad in &non_finite {
+            let (rib_a, rib_b) = sample_oscilloscope_ribbons(status, bad, false, bad, bad, bad, 33);
+            assert_eq!(rib_a.len(), 33);
+            assert_eq!(rib_b.len(), 33);
+            assert!(
+                rib_a
+                    .iter()
+                    .chain(rib_b.iter())
+                    .all(|v| v.is_finite() && (-1.0..=1.0).contains(v)),
+                "sample_oscilloscope_ribbons({status:?}, {bad}) must emit strictly finite [-1, 1] samples"
+            );
+        }
+    }
+
+    // 4. CUDA topology Bezier interpolation & packet position helpers remain strictly finite
+    let modes = [
+        ComputeMode::LocalHardware {
+            summary: "Apple Metal".into(),
+        },
+        ComputeMode::ConnectingRemote {
+            target: "user@gpu".into(),
+            step: CudaConnectStep::StartingEphemeralServer,
+            is_direct_url: false,
+        },
+        ComputeMode::ConnectedCudaSsh {
+            target: "user@gpu".into(),
+            gpu_name: "RTX 4090".into(),
+            tunnel_url: "http://127.0.0.1:18765".into(),
+        },
+        ComputeMode::ConnectedRemoteUrl {
+            url: "https://gpu-box:8765".into(),
+            gpu_name: "RTX 4090".into(),
+        },
+        ComputeMode::ConnectionFailed {
+            target: "user@gpu".into(),
+            error: "timeout".into(),
+        },
+    ];
+    for &bad in &non_finite {
+        let bz = eval_cubic_bezier(bad, bad, bad, bad, bad);
+        assert!(bz.is_finite(), "eval_cubic_bezier with {bad} must be finite");
+        let bz_u = eval_cubic_bezier(12.0, 40.0, 80.0, 140.0, bad);
+        assert!(bz_u.is_finite(), "eval_cubic_bezier u={bad} must be finite");
+
+        for mode in &modes {
+            let pkts = topology_packet_positions(mode, bad);
+            assert!(!pkts.is_empty());
+            for (u, _) in pkts {
+                assert!(
+                    u.is_finite() && (0.0..=1.0).contains(&u),
+                    "topology_packet_positions({mode:?}, {bad}) produced non-finite or out-of-range u={u}"
+                );
+            }
+        }
+    }
+
+    // 5. Collapsed zero-pixel / < 2.0px / non-finite canvas bounds & icon builders abort cleanly
+    assert!(!is_paintable_canvas_bounds(Bounds::new(
+        point(px(0.0), px(0.0)),
+        size(px(0.0), px(0.0)),
+    )));
+    assert!(!is_paintable_canvas_bounds(Bounds::new(
+        point(px(0.0), px(0.0)),
+        size(px(1.5), px(92.0)),
+    )));
+    assert!(!is_paintable_canvas_bounds(Bounds::new(
+        point(px(0.0), px(0.0)),
+        size(px(260.0), px(0.5)),
+    )));
+    for &bad in &non_finite {
+        assert!(!is_paintable_canvas_bounds(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(bad), px(92.0)),
+        )));
+        assert!(!is_paintable_canvas_bounds(Bounds::new(
+            point(px(bad), px(0.0)),
+            size(px(260.0), px(92.0)),
+        )));
+        assert!(
+            build_vector_icon_paths(VectorIcon::Waveform, point(px(bad), px(0.0)), px(24.0))
+                .is_empty()
+        );
+        assert!(
+            build_vector_icon_paths(VectorIcon::Waveform, point(px(0.0), px(0.0)), px(bad))
+                .is_empty()
+        );
+    }
+    assert!(
+        build_vector_icon_paths(VectorIcon::Waveform, point(px(0.0), px(0.0)), px(0.0)).is_empty()
+    );
+    assert!(is_paintable_canvas_bounds(Bounds::new(
+        point(px(0.0), px(0.0)),
+        size(px(2.0), px(2.0)),
+    )));
+}
+
+#[test]
+fn launch_intro_honors_reduce_motion_without_60fps_timer_or_wall_clock_motion() {
+    let start = Instant::now();
+
+    // 1. Background ticker never runs the 16ms (~60fps) loop when reduce_motion is active
+    assert_eq!(
+        ticker_interval_for_state(true, false, false),
+        Duration::from_millis(16)
+    );
+    assert_eq!(
+        ticker_interval_for_state(true, false, true),
+        Duration::from_millis(140),
+        "reduce_motion must suppress the 16ms launch-intro redraw loop"
+    );
+    assert_eq!(
+        ticker_interval_for_state(true, true, true),
+        Duration::from_millis(64)
+    );
+
+    // 2. While engine is still warming up (`engine_ready = false`), reduce_motion freezes the intro
+    //    onto a completely static settled frame (`phase = 0.0`, static settled waveform bars)
+    let mut warming_intro = LaunchIntroState::new(&LaunchOptions::default(), start);
+    assert!(warming_intro.is_active());
+    assert!(!warming_intro.set_reduce_motion(true, false));
+    assert!(warming_intro.is_active());
+    assert!(warming_intro.is_reduce_motion());
+
+    for offset_ms in [0_u64, 450, 2_800, 5_600, 9_400] {
+        let t = start + Duration::from_millis(offset_ms);
+        assert_eq!(
+            warming_intro.visual_phase_secs_at(t, true),
+            0.0,
+            "reduce_motion must lock visual phase to 0.0 across wall-clock time"
+        );
+        assert_eq!(
+            warming_intro.waveform_bar_heights_at(t),
+            SETTLED_WAVEFORM_BARS,
+            "reduce_motion must render static settled waveform bars without wall-clock oscillation"
+        );
+        assert_eq!(warming_intro.waveform_opacity_at(t), 1.0);
+        assert_eq!(warming_intro.wordmark_opacity_at(t), 1.0);
+        assert_eq!(warming_intro.cover_fade_opacity_at(t), 1.0);
+    }
+
+    // 3. Once engine is ready, OS/GPUI reduce_motion immediately bypasses the intro into workspace
+    let backend: Arc<dyn ReaderBackendHandle> = Arc::new(StandaloneDemoBackend::new());
+    let mut ctrl = ReaderController::new(backend, LaunchOptions::default(), true, start);
+    assert!(ctrl.intro.is_active());
+    assert!(
+        ctrl.apply_reduce_motion(true),
+        "Active OS reduce_motion on a ready backend must bypass the 10s intro"
+    );
+    assert!(!ctrl.intro.is_active());
+    assert!(ctrl.intro.was_skipped());
+    assert!(
+        ctrl.cuda_modal.is_open,
+        "Bypassing intro under reduce_motion on macOS must still trigger first-run CUDA prompt"
+    );
+}
+
+#[test]
+fn escape_inside_text_input_returns_root_focus_without_blurring_or_losing_shortcuts() {
+    // 1. TextInput cancel focus resolution returns the registered root FocusHandle (never None/blur)
+    assert_eq!(
+        resolve_cancel_focus(Some(&"phonon-root-focus-handle")),
+        CancelFocusOutcome::ReturnTo("phonon-root-focus-handle")
+    );
+    assert_eq!(
+        resolve_cancel_focus::<&str>(None),
+        CancelFocusOutcome::RetainValidFocus
+    );
+
+    // 2. Pressing Escape while a TextInput (Search, CUDA address, or Model URL/ID) is focused
+    //    exits the field back to root focus without killing active playback or closing the modal;
+    //    Space and subsequent Escape work immediately on the restored root focus!
+    let start = Instant::now();
+    let backend: Arc<dyn ReaderBackendHandle> = Arc::new(StandaloneDemoBackend::new());
+    let mut ctrl = ReaderController::new(
+        backend,
+        LaunchOptions {
+            skip_intro_flag: true,
+            ..Default::default()
+        },
+        false,
+        start,
+    );
+    ctrl.open_demo_document(DocumentFormat::Epub).unwrap();
+    ctrl.toggle_play_pause().unwrap();
+    assert_eq!(ctrl.playback.status, PlaybackStatus::Speaking);
+
+    // Case A: Search input focused during active narration -> Escape exits input to root focus,
+    // keeping narration speaking; then Space pauses/resumes and second Escape stops playback!
+    assert_eq!(
+        ctrl.handle_escape_key(true).unwrap(),
+        EscapeFocusAction::ExitTextInputToRootFocus
+    );
+    assert_eq!(
+        ctrl.playback.status,
+        PlaybackStatus::Speaking,
+        "Exiting Search TextInput on first Escape must not stop active narration"
+    );
+    ctrl.toggle_play_pause().unwrap();
+    assert_eq!(ctrl.playback.status, PlaybackStatus::Paused);
+    ctrl.toggle_play_pause().unwrap();
+    assert_eq!(ctrl.playback.status, PlaybackStatus::Speaking);
+    assert_eq!(
+        ctrl.handle_escape_key(false).unwrap(),
+        EscapeFocusAction::HandledOnRootFocus
+    );
+    assert_eq!(ctrl.playback.status, PlaybackStatus::Stopped);
+
+    // Case B: ModelSettings modal open with Model URL/ID input focused -> first Escape exits input
+    // to root focus, second Escape closes ModelSettings modal
+    ctrl.active_modal = ActiveModal::ModelSettings;
+    assert_eq!(
+        ctrl.handle_escape_key(true).unwrap(),
+        EscapeFocusAction::ExitTextInputToRootFocus
+    );
+    assert_eq!(ctrl.active_modal, ActiveModal::ModelSettings);
+    assert_eq!(
+        ctrl.handle_escape_key(false).unwrap(),
+        EscapeFocusAction::HandledOnRootFocus
+    );
+    assert_eq!(ctrl.active_modal, ActiveModal::None);
+
+    // Case C: CUDA modal open with SSH address input focused -> first Escape exits input to root focus,
+    // second Escape dismisses CUDA modal
+    ctrl.cuda_modal.open_modal();
+    assert!(ctrl.cuda_modal.is_open);
+    assert_eq!(
+        ctrl.handle_escape_key(true).unwrap(),
+        EscapeFocusAction::ExitTextInputToRootFocus
+    );
+    assert!(ctrl.cuda_modal.is_open);
+    assert_eq!(
+        ctrl.handle_escape_key(false).unwrap(),
+        EscapeFocusAction::HandledOnRootFocus
+    );
+    assert!(!ctrl.cuda_modal.is_open);
+}
+
+#[test]
+fn narrow_two_pixel_book_cover_draw_plan_never_inverts_clamp_bounds_across_all_motifs() {
+    let base_spec = CoverArtSpec::from_title_author("Phonon Architecture", "Ada Lovelace");
+
+    // 1. Sub-2px and non-finite bounds reject cleanly before building cover quads or paths
+    for invalid_bounds in [
+        Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(0.0))),
+        Bounds::new(point(px(0.0), px(0.0)), size(px(1.99), px(92.0))),
+        Bounds::new(point(px(0.0), px(0.0)), size(px(88.0), px(1.99))),
+        Bounds::new(point(px(f32::NAN), px(0.0)), size(px(88.0), px(124.0))),
+        Bounds::new(point(px(0.0), px(0.0)), size(px(f32::INFINITY), px(124.0))),
+    ] {
+        assert!(build_book_cover_draw_plan(invalid_bounds, &base_spec).is_none());
+    }
+
+    // 2. Narrow 2.0..2.5px widths (where w * 0.4 < 1.0) and standard sizes build without panicking
+    //    across all five generative CoverArtMotif illustrations
+    for motif in CoverArtMotif::ALL {
+        let mut spec = base_spec.clone();
+        spec.motif = motif;
+
+        for (w, h) in [
+            (2.0_f32, 2.0_f32),
+            (2.1, 2.0),
+            (2.25, 92.0),
+            (2.49, 124.0),
+            (2.5, 2.5),
+            (8.0, 12.0),
+            (88.0, 124.0),
+        ] {
+            let bounds = Bounds::new(point(px(4.0), px(6.0)), size(px(w), px(h)));
+            let plan = build_book_cover_draw_plan(bounds, &spec)
+                .unwrap_or_else(|| panic!("expected valid cover plan for {w}x{h} ({motif:?})"));
+            assert!(
+                plan.spine_w.is_finite() && plan.spine_w > 0.0 && plan.spine_w <= w * 0.4 + 1e-5,
+                "invalid spine_w={} for {w}x{h} ({motif:?})",
+                plan.spine_w
+            );
+            assert!(
+                plan.board_w.is_finite() && plan.board_w > 0.0,
+                "invalid board_w={} for {w}x{h} ({motif:?})",
+                plan.board_w
+            );
+            assert!(
+                (plan.spine_w + plan.board_w - w).abs() < 1e-4,
+                "spine_w ({}) + board_w ({}) must partition width {w}",
+                plan.spine_w,
+                plan.board_w
+            );
+            assert!(
+                plan.quads.len() >= 4,
+                "expected board + 3 spine quads for {w}x{h} ({motif:?})"
+            );
+            assert!(
+                !plan.paths.is_empty(),
+                "expected motif vector paths for {w}x{h} ({motif:?})"
+            );
+        }
+
+        // Raster cover PNG fallback also handles tiny dimensions without clamp inversion
+        let tiny_png = synthesize_cover_png_with_spec(1, 1, &spec);
+        assert!(!tiny_png.is_empty());
+    }
+}

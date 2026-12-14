@@ -358,69 +358,28 @@ public struct LibraryBookCoverView: View {
                 .scaledToFill()
                 .frame(width: dimensions.width, height: dimensions.height)
                 .clipped()
+
+            HardcoverBevelOverlayView(
+                spineWidth: size.spineWidth,
+                isHighlighted: false,
+                showSpine: false
+            )
+            .readerThemeStyle(style)
         }
     }
 
     @ViewBuilder
     private func typographicCover(dimensions: CGSize, scale: CGFloat) -> some View {
-        let colors = presentation.coverTone.resolvedColors(in: style.palette)
-        let spineWidth = size.spineWidth
-        let horizontalInset: CGFloat = size == .featured ? 9 : 4
-        let verticalInset: CGFloat = size == .featured ? 10 : 4
-
-        ZStack(alignment: .leading) {
-            colors.background.color
-
-            // Book spine accent
-            Rectangle()
-                .fill(colors.spine.color)
-                .frame(width: spineWidth)
-
-            // Subtle hairline separating spine from cover face
-            Rectangle()
-                .fill(colors.border.color.opacity(0.65))
-                .frame(width: 0.75)
-                .offset(x: spineWidth)
-
-            // Typographic composition on the cover face
-            VStack(spacing: size == .featured ? 6 : 2) {
-                if size != .compact {
-                    Text(presentation.formatDisplayName)
-                        .font(.system(size: (size.formatTagFontSize * scale).rounded(), weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(colors.mutedInk.color)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                Spacer(minLength: 0)
-
-                Text(presentation.monogram)
-                    .font(
-                        style.typography.readerSwiftUIFont(
-                            size: (size.monogramFontSize * scale).rounded(),
-                            bold: true
-                        )
-                    )
-                    .foregroundStyle(colors.ink.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                Spacer(minLength: 0)
-
-                if size == .featured {
-                    Rectangle()
-                        .fill(colors.spine.color.opacity(0.55))
-                        .frame(height: 1.5)
-                        .padding(.horizontal, 8)
-                }
-            }
-            .padding(.leading, spineWidth + horizontalInset)
-            .padding(.trailing, horizontalInset)
-            .padding(.vertical, verticalInset)
-        }
+        GenerativeBookCoverArtView(
+            title: presentation.displayTitle,
+            author: presentation.displayAuthor ?? "",
+            monogram: presentation.monogram,
+            formatLabel: size == .compact ? nil : presentation.formatDisplayName,
+            spineWidth: size.spineWidth,
+            isCompact: size == .compact
+        )
+        .readerThemeStyle(style)
+        .frame(width: dimensions.width, height: dimensions.height)
     }
 
     /// Safely decodes raw image bytes into an `NSImage` only when the payload yields valid non-zero dimensions.

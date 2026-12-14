@@ -15,7 +15,8 @@ struct SoundMarkSweep {
     }
 }
 
-/// Acoustic envelope sound mark matching `Waveform` (`QWidget#SoundMark`) in `desktop/main_window.cpp`.
+/// Animated Open-Book-to-Acoustic-Constellation Vector Sculpture & harmonic envelope sound mark
+/// rendered in the Welcome & Library Hero.
 public struct PhononSoundMarkView: View {
     private let style: ReaderThemeStyle
     private let opacityScale: Double
@@ -33,12 +34,18 @@ public struct PhononSoundMarkView: View {
     }
 
     public var body: some View {
-        SoundMarkDrawing(
-            style: style,
-            opacityScale: opacityScale,
-            reduced: LibraryMotion(style: style, systemReduceMotion: systemReduceMotion).reduced,
-            animatableData: sweepProgress
-        )
+        ZStack {
+            WelcomeAcousticBookSculptureView(opacityScale: opacityScale * 0.92)
+                .readerThemeStyle(style)
+
+            SoundMarkDrawing(
+                style: style,
+                opacityScale: opacityScale * 0.86,
+                reduced: LibraryMotion(style: style, systemReduceMotion: systemReduceMotion).reduced,
+                animatableData: sweepProgress
+            )
+            .offset(y: -12)
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -52,7 +59,7 @@ struct SoundMarkDrawing: View, Animatable {
 
     var body: some View {
         let sweep = SoundMarkSweep(progress: reduced ? 1 : animatableData)
-        let accent = style.palette.accent.color
+        let palette = style.palette
         let minimumOpacity = style.accessibility.contrast == .increased ? 0.42 : 0.28
 
         Canvas(opaque: false, colorMode: .linear, rendersAsynchronously: false) { context, size in
@@ -60,7 +67,7 @@ struct SoundMarkDrawing: View, Animatable {
             let count = max(5, Int(size.width / 8.0))
             let step = size.width / CGFloat(count)
             let midY = size.height * 0.5
-            let lineWidth = max(1.5, step * 0.52)
+            let lineWidth = max(1.5, step * 0.50)
 
             for index in 0..<count {
                 let t = Double(index) / Double(count)
@@ -81,9 +88,13 @@ struct SoundMarkDrawing: View, Animatable {
 
                 let restingAlpha = (minimumOpacity + (1.0 - minimumOpacity) * envelope) * opacityScale
                 let alpha = restingAlpha + (1 - restingAlpha) * crest * 0.75
+                let baseTone = palette.accent.blended(toward: palette.auroraSecondary, fraction: abs(t - 0.5) * 1.1)
+                let strokeTone = crest > 0
+                    ? baseTone.blended(toward: palette.foilAccent, fraction: crest * 0.65)
+                    : baseTone
                 context.stroke(
                     path,
-                    with: .color(accent.opacity(alpha)),
+                    with: .color(strokeTone.color.opacity(alpha)),
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
             }

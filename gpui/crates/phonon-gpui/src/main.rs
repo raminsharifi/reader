@@ -13,7 +13,9 @@ fn main() {
         .filter(|arg| arg != "--demo-backend")
         .collect();
 
-    let skip_env = std::env::var("PHONON_SKIP_INTRO").ok();
+    let skip_env = std::env::var("PHONON_SKIP_INTRO")
+        .ok()
+        .or_else(|| std::env::var("PHONON_REDUCE_MOTION").ok());
     let options = LaunchOptions::from_args_and_env(&filtered_args, skip_env.as_deref());
 
     let backend: Arc<dyn ReaderBackendHandle> = if use_demo_backend {

@@ -108,6 +108,19 @@ public enum ReaderDocumentNavigationAdapter {
         makePresentationAndSnapshot(from: model).snapshot
     }
 
+    /// Returns whether live audio narration is actively playing for the open document.
+    ///
+    /// Kept separate from ``makePresentationAndSnapshot(from:libraryController:)`` so Bookmarks
+    /// and Search sidebar surfaces do not observe playback state transitions when the Contents tab
+    /// is not active.
+    public static func isAudioPlaying(in model: AppModel) -> Bool {
+        model.isWorkerReady
+            && !model.isShutDown
+            && !model.document.isOpening
+            && model.document.hasDocument
+            && model.playback.state == .playing
+    }
+
     /// Creates a SwiftUI `Binding<String>` for the search field that guards writes against
     /// stale document identity or active document-open transitions before forwarding to
     /// ``AppModel/updateSearchQuery(_:)``.

@@ -1,13 +1,30 @@
 package com.phonon.reader.ui
 
+import androidx.compose.ui.graphics.lerp
+import com.phonon.reader.model.BlockKind
+import com.phonon.reader.model.DocumentSection
+import com.phonon.reader.model.LibraryStorePayload
+import com.phonon.reader.model.ParagraphBlock
 import com.phonon.reader.model.ReaderThemeId
+import com.phonon.reader.model.SpeechChunk
+import com.phonon.reader.ui.motion.GenerativeCoverMotif
 import com.phonon.reader.ui.motion.Spatial3DMath
+import com.phonon.reader.ui.motion.resolveGenerativeCoverSurfaceColors
+import com.phonon.reader.ui.motion.resolveGenerativeEditionColors
+import com.phonon.reader.ui.screens.findOpeningDropCapParagraphIndex
+import com.phonon.reader.ui.screens.isDropCapMedallionActive
+import com.phonon.reader.ui.screens.renderDropCapAwareChunkText
+import com.phonon.reader.ui.screens.resolveParagraphDropCapLetter
 import com.phonon.reader.ui.shaders.PhononShaders
+import com.phonon.reader.ui.shaders.ShaderClockMode
 import com.phonon.reader.ui.shaders.ShaderTimeSource
+import com.phonon.reader.ui.shaders.resolveAdaptiveClockMode
 import com.phonon.reader.ui.shaders.resolveReducedMotionScale
 import com.phonon.reader.ui.theme.ReaderPalettes
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -326,33 +343,111 @@ class Spatial3DMotionAndThemeTest {
 
     @Test
     fun themePalettesOpticalMorphingAndAllFourAgslShadersSatisfyInvariants() {
+        assertEquals(9, ReaderPalettes.all.size)
         assertEquals(ReaderThemeId.entries.toSet(), ReaderPalettes.all.map { it.id }.toSet())
-        assertTrue(ReaderPalettes.Dark.isDark && ReaderPalettes.Amoled.isDark)
-        assertTrue(!ReaderPalettes.Light.isDark && !ReaderPalettes.Sepia.isDark)
+        assertTrue(
+            ReaderPalettes.Dark.isDark &&
+                ReaderPalettes.Amoled.isDark &&
+                ReaderPalettes.Abyss.isDark &&
+                ReaderPalettes.Solaris.isDark &&
+                ReaderPalettes.Sakura.isDark &&
+                ReaderPalettes.Matcha.isDark
+        )
+        assertTrue(
+            !ReaderPalettes.Nordic.isDark &&
+                !ReaderPalettes.Sepia.isDark &&
+                !ReaderPalettes.Light.isDark
+        )
         assertEquals(0f, ReaderPalettes.Dark.amoledFactor, 1e-5f)
         assertEquals(1f, ReaderPalettes.Amoled.amoledFactor, 1e-5f)
 
-        for (palette in ReaderPalettes.all) {
-            val bodyContrast = ReaderPalettes.contrastRatio(palette.readerFg, palette.readerBg)
-            val uiContrast = ReaderPalettes.contrastRatio(palette.text, palette.bg)
-            val highlightContrast = ReaderPalettes.contrastRatio(palette.highlightFg, palette.highlightBg)
-            val accentButtonContrast = ReaderPalettes.contrastRatio(palette.accentFg, palette.accent)
+        // Verify nextPaletteId cycles cleanly across all 9 unique palettes
+        val visited = mutableSetOf<ReaderThemeId>()
+        var cursor = ReaderThemeId.DARK
+        repeat(9) {
+            visited.add(cursor)
+            cursor = ReaderPalettes.nextPaletteId(cursor)
+        }
+        assertEquals(9, visited.size)
+        assertEquals(ReaderThemeId.DARK, cursor)
 
-            assertTrue("${palette.label} reader body contrast ($bodyContrast) < 7.0", bodyContrast >= 7.0f)
-            assertTrue("${palette.label} UI text contrast ($uiContrast) < 7.0", uiContrast >= 7.0f)
-            assertTrue("${palette.label} sentence highlight contrast ($highlightContrast) < 4.5", highlightContrast >= 4.5f)
-            assertTrue("${palette.label} accent button contrast ($accentButtonContrast) < 4.5", accentButtonContrast >= 4.5f)
+        for (p in ReaderPalettes.all) {
+            val bodyContrast = ReaderPalettes.contrastRatio(p.readerFg, p.readerBg)
+            val uiContrast = ReaderPalettes.contrastRatio(p.text, p.bg)
+            val highlightContrast = ReaderPalettes.contrastRatio(p.highlightFg, p.highlightBg)
+            val accentButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.accent)
+            val playbackButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.playbackAccent)
+
+            assertTrue("${p.label} reader body contrast ($bodyContrast) < 7.0", bodyContrast >= 7.0f)
+            assertTrue("${p.label} UI text contrast ($uiContrast) < 7.0", uiContrast >= 7.0f)
+            assertTrue("${p.label} sentence highlight contrast ($highlightContrast) < 4.5", highlightContrast >= 4.5f)
+            assertTrue("${p.label} accent button contrast ($accentButtonContrast) < 4.5", accentButtonContrast >= 4.5f)
+            assertTrue("${p.label} playback button contrast ($playbackButtonContrast) < 4.5", playbackButtonContrast >= 4.5f)
+            assertTrue("${p.label} tagline must not be blank", p.tagline.isNotBlank())
+
+            // WCAG AA (>= 4.6:1, strictly exceeding 4.5:1) matrix for foilAccent & accentSecondary across bg, surface, surfaceAlt
+            val foilVsBg = ReaderPalettes.contrastRatio(p.foilAccent, p.bg)
+            val foilVsSurface = ReaderPalettes.contrastRatio(p.foilAccent, p.surface)
+            val foilVsSurfaceAlt = ReaderPalettes.contrastRatio(p.foilAccent, p.surfaceAlt)
+            assertTrue("${p.label} foilAccent vs bg ($foilVsBg) < 4.6", foilVsBg >= 4.6f)
+            assertTrue("${p.label} foilAccent vs surface ($foilVsSurface) < 4.6", foilVsSurface >= 4.6f)
+            assertTrue("${p.label} foilAccent vs surfaceAlt ($foilVsSurfaceAlt) < 4.6", foilVsSurfaceAlt >= 4.6f)
+
+            val secVsBg = ReaderPalettes.contrastRatio(p.accentSecondary, p.bg)
+            val secVsSurface = ReaderPalettes.contrastRatio(p.accentSecondary, p.surface)
+            val secVsSurfaceAlt = ReaderPalettes.contrastRatio(p.accentSecondary, p.surfaceAlt)
+            assertTrue("${p.label} accentSecondary vs bg ($secVsBg) < 4.6", secVsBg >= 4.6f)
+            assertTrue("${p.label} accentSecondary vs surface ($secVsSurface) < 4.6", secVsSurface >= 4.6f)
+            assertTrue("${p.label} accentSecondary vs surfaceAlt ($secVsSurfaceAlt) < 4.6", secVsSurfaceAlt >= 4.6f)
+
+            // Also verify primary accent, playbackAccent, and badgeWarnFg across bg, surface, surfaceAlt
+            for ((slotName, fg) in listOf(
+                "accent" to p.accent,
+                "playbackAccent" to p.playbackAccent,
+                "badgeWarnFg" to p.badgeWarnFg
+            )) {
+                assertTrue("${p.label} $slotName vs bg < 4.6", ReaderPalettes.contrastRatio(fg, p.bg) >= 4.6f)
+                assertTrue("${p.label} $slotName vs surface < 4.6", ReaderPalettes.contrastRatio(fg, p.surface) >= 4.6f)
+                assertTrue("${p.label} $slotName vs surfaceAlt < 4.6", ReaderPalettes.contrastRatio(fg, p.surfaceAlt) >= 4.6f)
+            }
+
+            // WAV export orb frosted glass pill readout (>= 10:1 AAA over both unfilled <50% and wave-filled >=50%)
+            val pillOverUnfilledOrb = lerp(p.surfaceAlt, p.surface, 0.86f)
+            val pillOverLiquidWave = lerp(p.playbackAccent, p.surface, 0.86f)
+            val orbEmptyContrast = ReaderPalettes.contrastRatio(p.text, pillOverUnfilledOrb)
+            val orbWaveContrast = ReaderPalettes.contrastRatio(p.text, pillOverLiquidWave)
+            assertTrue("${p.label} WAV orb pill <50% contrast ($orbEmptyContrast) < 10.0", orbEmptyContrast >= 10.0f)
+            assertTrue("${p.label} WAV orb pill >=50% contrast ($orbWaveContrast) < 10.0", orbWaveContrast >= 10.0f)
         }
 
-        // Optical palette morphing interpolation invariants
+        // Optical palette morphing interpolation invariants (including accentSecondary, auroraTertiary, foilAccent)
         val midAmoled = ReaderPalettes.lerpPalette(ReaderPalettes.Dark, ReaderPalettes.Amoled, 0.5f)
         assertEquals(0.5f, midAmoled.amoledFactor, 1e-4f)
         val fullAmoled = ReaderPalettes.lerpPalette(ReaderPalettes.Dark, ReaderPalettes.Amoled, 1.0f)
         assertEquals(1.0f, fullAmoled.amoledFactor, 1e-4f)
         assertEquals(0f, ReaderPalettes.relativeLuminance(fullAmoled.bg), 1e-6f)
 
+        val midSakuraSolaris = ReaderPalettes.lerpPalette(ReaderPalettes.Sakura, ReaderPalettes.Solaris, 0.5f)
+        assertNotEquals(ReaderPalettes.Sakura.accentSecondary, midSakuraSolaris.accentSecondary)
+        assertNotEquals(ReaderPalettes.Sakura.auroraTertiary, midSakuraSolaris.auroraTertiary)
+        assertNotEquals(ReaderPalettes.Sakura.foilAccent, midSakuraSolaris.foilAccent)
+
         val midSepia = ReaderPalettes.lerpPalette(ReaderPalettes.Light, ReaderPalettes.Sepia, 0.4f)
         assertTrue(midSepia.readerBg.red in 0f..1f && midSepia.accent.alpha in 0f..1f)
+
+        // Resilient JSON decoding fallback for unknown theme names -> DARK without losing payload data
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val decodedSakura = json.decodeFromString<LibraryStorePayload>(
+            """{"preferences":{"theme":"SAKURA","speed":1.35}}"""
+        )
+        assertEquals(ReaderThemeId.SAKURA, decodedSakura.preferences.theme)
+        assertEquals(1.35f, decodedSakura.preferences.speed, 1e-4f)
+
+        val decodedUnknown = json.decodeFromString<LibraryStorePayload>(
+            """{"preferences":{"theme":"UNKNOWN_FUTURE_PALETTE","speed":1.45}}"""
+        )
+        assertEquals(ReaderThemeId.DARK, decodedUnknown.preferences.theme)
+        assertEquals(1.45f, decodedUnknown.preferences.speed, 1e-4f)
 
         // Verify all 4 AGSL shaders declare required entry points and live uniforms
         for (agsl in listOf(
@@ -367,9 +462,126 @@ class Spatial3DMotionAndThemeTest {
         }
         assertTrue(PhononShaders.NEBULA_AGSL.contains("uniform float u_speakingEnergy;"))
         assertTrue(PhononShaders.NEBULA_AGSL.contains("uniform float u_amoledFactor;"))
+        assertTrue(PhononShaders.NEBULA_AGSL.contains("uniform float3 u_auroraC;"))
         assertTrue(PhononShaders.OPTICAL_GLASS_AGSL.contains("uniform float u_cornerRadius;"))
         assertTrue(PhononShaders.OPTICAL_GLASS_AGSL.contains("uniform float u_tiltX;"))
         assertTrue(PhononShaders.OPTICAL_GLASS_AGSL.contains("uniform float u_tiltY;"))
+    }
+
+    @Test
+    fun generativeCoverArtEngineMapsDeterministicallyAcrossAllFiveCollectorMotifs() {
+        val specA1 = Spatial3DMath.computeGenerativeCoverSpec("The Left Hand of Darkness", "Ursula K. Le Guin")
+        val specA2 = Spatial3DMath.computeGenerativeCoverSpec("  the left hand of darkness ", "URSULA K. LE GUIN ")
+        assertEquals("Normalized title+author must produce identical deterministic spec", specA1, specA2)
+        assertEquals("LH", specA1.monogram)
+        assertTrue(specA1.ringCount in 3..6)
+        assertTrue(specA1.symmetryOrder in 5..8)
+        assertTrue(specA1.colorMixA in 0f..1f && specA1.colorMixB in 0f..1f && specA1.geometryPhase in 0f..1f)
+
+        // Verify monogram extraction edge cases
+        assertEquals("DU", Spatial3DMath.computeGenerativeCoverSpec("Dune", "Frank Herbert").monogram)
+        assertEquals("UE", Spatial3DMath.computeGenerativeCoverSpec("   ", "").monogram)
+
+        // Verify deterministic spread covers all 5 collector motifs
+        val discoveredMotifs = mutableSetOf<GenerativeCoverMotif>()
+        for (idx in 1..80) {
+            val spec = Spatial3DMath.computeGenerativeCoverSpec(
+                title = "Collector Folio Volume $idx",
+                author = "Author Persona ${idx * 7}"
+            )
+            discoveredMotifs.add(spec.motif)
+            for (palette in ReaderPalettes.all) {
+                val colors = resolveGenerativeEditionColors(spec, palette)
+                val surfaces = resolveGenerativeCoverSurfaceColors(colors, palette)
+                assertTrue(colors.primaryTint.alpha == 1f)
+                assertTrue(colors.secondaryTint.alpha == 1f)
+                assertTrue(colors.foilTint.alpha == 1f)
+
+                // Luminance-aware foil & primary rubric contrast (>= 4.8:1) across cloth, seal, medallion & cartouche
+                for ((surfName, surfColor) in listOf(
+                    "clothTop" to surfaces.clothTop,
+                    "clothMid" to surfaces.clothMid,
+                    "clothBottom" to surfaces.clothBottom,
+                    "sealSurface" to surfaces.sealSurface,
+                    "medallionSurface" to surfaces.medallionSurface,
+                    "cartoucheSurface" to surfaces.cartoucheSurface
+                )) {
+                    val foilContrast = ReaderPalettes.contrastRatio(colors.foilTint, surfColor)
+                    val rubricContrast = ReaderPalettes.contrastRatio(colors.primaryTint, surfColor)
+                    assertTrue(
+                        "${palette.label} edition#$idx foilTint vs $surfName ($foilContrast) < 4.8",
+                        foilContrast >= 4.8f
+                    )
+                    assertTrue(
+                        "${palette.label} edition#$idx primaryTint vs $surfName ($rubricContrast) < 4.8",
+                        rubricContrast >= 4.8f
+                    )
+                }
+                val titleContrast = ReaderPalettes.contrastRatio(palette.text, surfaces.cartoucheSurface)
+                val authorContrast = ReaderPalettes.contrastRatio(palette.textMuted, surfaces.cartoucheSurface)
+                assertTrue("${palette.label} cartouche title contrast ($titleContrast) < 7.0", titleContrast >= 7.0f)
+                assertTrue("${palette.label} cartouche author contrast ($authorContrast) < 4.8", authorContrast >= 4.8f)
+            }
+        }
+        assertEquals(
+            "All 5 collector motifs must be reachable deterministically",
+            GenerativeCoverMotif.entries.toSet(),
+            discoveredMotifs
+        )
+    }
+
+    @Test
+    fun twoTierAdaptiveFrameClockTransitionsBetweenFullRateAmbient30FpsAndSuspended() {
+        // 1. Active transition, scroll, drag-orbit, speech, ring-down, OCR, or WAV export -> FULL_RATE (0L)
+        val fullRate = resolveAdaptiveClockMode(
+            isResumed = true,
+            motionScale = 1.0f,
+            isFullRateRequested = true,
+            isAmbientArtVisible = true
+        )
+        assertEquals(ShaderClockMode.FULL_RATE, fullRate)
+        assertEquals(0L, fullRate.frameIntervalNanos)
+
+        // 2. Sitting visibly on LibraryScreen after 2.5s entrance settle -> AMBIENT_30FPS (33_333_333L), never frozen!
+        val libraryAmbient = resolveAdaptiveClockMode(
+            isResumed = true,
+            motionScale = 1.0f,
+            isFullRateRequested = false,
+            isAmbientArtVisible = true
+        )
+        assertEquals(ShaderClockMode.AMBIENT_30FPS, libraryAmbient)
+        assertEquals(33_333_333L, libraryAmbient.frameIntervalNanos)
+
+        // 3. Calm static text reading in ReaderScreen with speech stopped -> SUSPENDED (0 fps)
+        val calmReading = resolveAdaptiveClockMode(
+            isResumed = true,
+            motionScale = 1.0f,
+            isFullRateRequested = false,
+            isAmbientArtVisible = false
+        )
+        assertEquals(ShaderClockMode.SUSPENDED, calmReading)
+
+        // 4. App backgrounded (!RESUMED) -> SUSPENDED even if fullRate or ambient is requested
+        assertEquals(
+            ShaderClockMode.SUSPENDED,
+            resolveAdaptiveClockMode(
+                isResumed = false,
+                motionScale = 1.0f,
+                isFullRateRequested = true,
+                isAmbientArtVisible = true
+            )
+        )
+
+        // 5. System Reduce Motion (motionScale == 0f) -> SUSPENDED in all states
+        assertEquals(
+            ShaderClockMode.SUSPENDED,
+            resolveAdaptiveClockMode(
+                isResumed = true,
+                motionScale = 0f,
+                isFullRateRequested = true,
+                isAmbientArtVisible = true
+            )
+        )
     }
 
     @Test
@@ -480,6 +692,77 @@ class Spatial3DMotionAndThemeTest {
         val back090 = Spatial3DMath.computePageTurnTransform(0.09f, reducedMotion = false)
         assertEquals(1.0f, back090.returningLeafAlpha, 1e-4f)
         assertTrue(back002.foreEdgeStackReveal < 0.05f)
+    }
+
+    @Test
+    fun chapterOpeningDropCapElidesInitialLetterAndScopesGlowStrictlyToFirstSentence() {
+        val heading = ParagraphBlock(
+            index = 0,
+            text = "Chapter I · Loomings",
+            kind = BlockKind.HEADING,
+            headingLevel = 1,
+            chunkIndices = listOf(0)
+        )
+        val openingPara = ParagraphBlock(
+            index = 1,
+            text = "Call me Ishmael. Some years ago—never mind how long precisely—having little money in my purse, I thought I would sail.",
+            kind = BlockKind.PARAGRAPH,
+            chunkIndices = listOf(1, 2)
+        )
+        val chunks = listOf(
+            SpeechChunk(0, "Chapter I · Loomings", paragraphIndex = 0, isHeading = true),
+            SpeechChunk(1, "Call me Ishmael.", paragraphIndex = 1),
+            SpeechChunk(
+                2,
+                "Some years ago—never mind how long precisely—having little money in my purse, I thought I would sail.",
+                paragraphIndex = 1
+            )
+        )
+        val section = DocumentSection(
+            index = 0,
+            title = "Chapter I",
+            paragraphs = listOf(heading, openingPara),
+            chunks = chunks
+        )
+
+        assertEquals(1, findOpeningDropCapParagraphIndex(section))
+        val dropCap = resolveParagraphDropCapLetter(openingPara, section)
+        assertEquals('C', dropCap)
+
+        // Chunk 0 elides consumed 'C' -> "all me Ishmael." (15 chars, span [0..14]), chunk 1 renders intact
+        val rendered0 = renderDropCapAwareChunkText(chunks[1].text, chunkPositionInParagraph = 0, dropCapLetter = dropCap)
+        val rendered1 = renderDropCapAwareChunkText(chunks[2].text, chunkPositionInParagraph = 1, dropCapLetter = dropCap)
+        assertEquals("all me Ishmael.", rendered0)
+        assertEquals(chunks[2].text, rendered1)
+
+        // Drop-cap medallion glows ONLY during sentence 0 (chunkIndex == 1) and settles on sentence 1+ (chunkIndex == 2)
+        assertTrue(isDropCapMedallionActive(isParagraphActive = true, paragraph = openingPara, activeChunkIndex = 1))
+        assertFalse(isDropCapMedallionActive(isParagraphActive = true, paragraph = openingPara, activeChunkIndex = 2))
+        assertFalse(isDropCapMedallionActive(isParagraphActive = false, paragraph = openingPara, activeChunkIndex = 1))
+
+        // Opening dialogue starting with a smart quote disables drop-cap cleanly rather than shifting to paragraph 2
+        val quotedOpening = ParagraphBlock(
+            index = 0,
+            text = "“Call me Ishmael,” he said quietly across the harbor tavern table.",
+            kind = BlockKind.PARAGRAPH,
+            chunkIndices = listOf(0)
+        )
+        val followUpPara = ParagraphBlock(
+            index = 1,
+            text = "Outside, the cold Atlantic surf rolled against the stone pier.",
+            kind = BlockKind.PARAGRAPH,
+            chunkIndices = listOf(1)
+        )
+        val dialogueSection = DocumentSection(
+            index = 1,
+            title = "Chapter II",
+            paragraphs = listOf(quotedOpening, followUpPara),
+            chunks = listOf(
+                SpeechChunk(0, quotedOpening.text, paragraphIndex = 0),
+                SpeechChunk(1, followUpPara.text, paragraphIndex = 1)
+            )
+        )
+        assertEquals(-1, findOpeningDropCapParagraphIndex(dialogueSection))
     }
 
     private fun extractFunctionCalls(source: String, functionName: String): List<List<String>> {

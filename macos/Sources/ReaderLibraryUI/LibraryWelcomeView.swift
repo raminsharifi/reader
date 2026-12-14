@@ -106,7 +106,13 @@ public struct LibraryWelcomeView: View {
                 .frame(minHeight: proxy.size.height, alignment: .center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.background.color)
+            .background {
+                ZStack {
+                    palette.background.color
+                    AmbientAuroraBackdropView(variant: .studio)
+                        .readerThemeStyle(style)
+                }
+            }
         }
         .readerThemeStyle(style)
         .accessibilityElement(children: .contain)
@@ -119,23 +125,45 @@ public struct LibraryWelcomeView: View {
 
         if isCompactWidth {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Library")
-                    .font(style.typography.welcomeTitleFont)
-                    .foregroundStyle(palette.text.color)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier(LibraryAccessibilityID.welcomeTitle)
+                HStack(spacing: 10) {
+                    EditorialChapterCrestView(
+                        progressFraction: state.featuredEntry.flatMap {
+                            LibraryEntryPresentation.resolvedProgress(for: $0).fraction
+                        } ?? 0.65
+                    )
+                    .readerThemeStyle(style)
+
+                    Text("Library")
+                        .font(style.typography.welcomeTitleFont)
+                        .foregroundStyle(palette.text.color)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(LibraryAccessibilityID.welcomeTitle)
+                }
 
                 if let openingStatus = state.openingStatusDescription {
                     openingStatusPill(text: openingStatus, style: style)
                 }
             }
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                EditorialChapterCrestView(
+                    progressFraction: state.featuredEntry.flatMap {
+                        LibraryEntryPresentation.resolvedProgress(for: $0).fraction
+                    } ?? 0.65
+                )
+                .readerThemeStyle(style)
+
                 Text("Library")
                     .font(style.typography.welcomeTitleFont)
                     .foregroundStyle(palette.text.color)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier(LibraryAccessibilityID.welcomeTitle)
+
+                Text("·  \(style.theme.displayName)")
+                    .font(style.typography.uiBadgeFont)
+                    .foregroundStyle(palette.textMuted.color)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
 
                 Spacer(minLength: 0)
 
@@ -183,9 +211,13 @@ public struct LibraryWelcomeView: View {
         let heroCornerRadius: CGFloat = 22
         let shape = RoundedRectangle(cornerRadius: heroCornerRadius, style: .continuous)
         let gradient = LinearGradient(
-            colors: [palette.surface.color, palette.highlightBackground.color],
+            colors: [
+                palette.surface.color,
+                palette.highlightBackground.color.opacity(0.88),
+                palette.auroraSecondary.color.opacity(palette.colorScheme == .dark ? 0.16 : 0.10),
+            ],
             startPoint: .topLeading,
-            endPoint: UnitPoint(x: 1.0, y: 0.35)
+            endPoint: UnitPoint(x: 1.0, y: 0.45)
         )
 
         Group {
@@ -328,9 +360,19 @@ public struct LibraryWelcomeView: View {
             if let featured = hero.featuredEntry,
                let fraction = featured.progressFraction,
                !featured.isUnavailable {
-                LibraryProgressTrackView(fraction: fraction, style: style, height: 4)
-                    .frame(maxWidth: 260)
-                    .padding(.top, 2)
+                HStack(spacing: 10) {
+                    RadialProgressRingGauge(
+                        fraction: fraction,
+                        diameter: 18,
+                        lineWidth: 2.2,
+                        showsCenterDiamond: true
+                    )
+                    .readerThemeStyle(style)
+
+                    LibraryProgressTrackView(fraction: fraction, style: style, height: 4)
+                        .frame(maxWidth: 240)
+                }
+                .padding(.top, 2)
             }
 
             heroActionRow(hero: hero, style: style, isCompactWidth: isCompactWidth)
@@ -538,6 +580,10 @@ public struct LibraryWelcomeView: View {
         let shape = RoundedRectangle(cornerRadius: listCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 10) {
+            OrnamentalFiligreeDivider()
+                .readerThemeStyle(style)
+                .padding(.bottom, 2)
+
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Recently opened")
                     .font(style.typography.uiTitleFont)

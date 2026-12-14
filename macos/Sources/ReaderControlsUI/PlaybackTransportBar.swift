@@ -41,8 +41,12 @@ public struct PlaybackTransportBar: View {
                 .fill(palette.border.color)
                 .frame(height: style.borderWidth)
 
-            VStack(spacing: tier == .narrow ? 8 : 10) {
+            VStack(spacing: tier == .narrow ? 7 : 9) {
                 progressIndicator
+
+                if tier != .regular {
+                    compactOscilloscopeRibbon
+                }
 
                 switch tier {
                 case .regular:
@@ -57,7 +61,16 @@ public struct PlaybackTransportBar: View {
             .padding(.top, 9)
             .padding(.bottom, 11)
         }
-        .background(palette.surface.color)
+        .background(
+            LinearGradient(
+                colors: [
+                    palette.surface.color,
+                    palette.highlightBackground.color.opacity(palette.colorScheme == .dark ? 0.14 : 0.08),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .observeContainerWidth($measuredWidth)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Playback controls")
@@ -90,6 +103,46 @@ public struct PlaybackTransportBar: View {
         .resetProgressMotion(for: state)
     }
 
+    private var regularOscilloscopeDeck: some View {
+        let palette = style.palette
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+        return LiveHarmonicOscilloscopeView(
+            playbackState: state.availability.isReady ? state.playbackState : .idle,
+            speed: state.speed,
+            isMuted: state.isEffectivelyMuted
+        )
+        .readerThemeStyle(style)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .frame(minWidth: 76, idealWidth: 146, maxWidth: 210)
+        .frame(height: 28)
+        .background(shape.fill(palette.surfaceAlt.color.opacity(0.72)))
+        .overlay(
+            shape.strokeBorder(
+                state.playbackState == .playing && !state.isEffectivelyMuted
+                    ? palette.accent.color.opacity(0.55)
+                    : palette.border.color.opacity(0.75),
+                lineWidth: style.borderWidth
+            )
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var compactOscilloscopeRibbon: some View {
+        LiveHarmonicOscilloscopeView(
+            playbackState: state.availability.isReady ? state.playbackState : .idle,
+            speed: state.speed,
+            isMuted: state.isEffectivelyMuted
+        )
+        .readerThemeStyle(style)
+        .frame(maxWidth: .infinity)
+        .frame(height: 15)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     // MARK: - Responsive Layouts
 
     private var regularLayout: some View {
@@ -98,7 +151,12 @@ public struct PlaybackTransportBar: View {
                 transportButtons(isCompact: false)
 
                 statusAndProgressCluster(alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+
+                ViewThatFits(in: .horizontal) {
+                    regularOscilloscopeDeck
+                    Color.clear.frame(width: 0, height: 1)
+                }
 
                 HStack(spacing: 8) {
                     VoiceSettingsEntryButton(

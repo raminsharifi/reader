@@ -33,18 +33,34 @@ struct LibraryCoverHighlight: ViewModifier {
         let lift = motion.lift(for: size, highlighted: highlighted)
         content
             .overlay {
-                RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [style.palette.accentHover.color, .clear, style.palette.accent.color],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: style.metrics.emphasizedBorderWidth
-                    )
-                    .opacity(highlighted ? 0.9 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                ZStack {
+                    if highlighted {
+                        HardcoverBevelOverlayView(
+                            spineWidth: size.spineWidth,
+                            isHighlighted: true,
+                            showSpine: false
+                        )
+                        .readerThemeStyle(style)
+                        .clipShape(RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous))
+                    }
+
+                    RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    style.palette.foilAccent.color,
+                                    style.palette.auroraSecondary.color.opacity(0.45),
+                                    style.palette.accent.color,
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: style.metrics.emphasizedBorderWidth
+                        )
+                        .opacity(highlighted ? 0.95 : 0)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             .rotationEffect(.degrees(-0.65 * lift), anchor: .bottomLeading)
             .offset(y: -lift)

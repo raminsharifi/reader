@@ -1269,4 +1269,46 @@ struct SidebarNavigationHostedTests {
         }
         #expect(docSwitchScrolledIntoView)
     }
+
+    @Test("DocumentTOCView and DocumentNavigationPresentation default isPlaying to false and toggle live TOC playback state cleanly")
+    func tocPlaybackWaveAnimationStateDefaultsToIdle() throws {
+        let doc = Self.sampleDocument()
+        let idlePresentation = DocumentNavigationPresentation(
+            document: doc,
+            position: ReadingPosition(sectionIndex: 0, chunkIndex: 0)
+        )
+        #expect(!idlePresentation.isPlaying)
+        #expect(!DocumentNavigationPresentation.empty.isPlaying)
+
+        let playingPresentation = DocumentNavigationPresentation(
+            document: doc,
+            position: ReadingPosition(sectionIndex: 0, chunkIndex: 0),
+            isPlaying: true
+        )
+        #expect(playingPresentation.isPlaying)
+
+        let openingPresentation = DocumentNavigationPresentation(
+            document: doc,
+            position: ReadingPosition(sectionIndex: 0, chunkIndex: 0),
+            isOpening: true,
+            isPlaying: true
+        )
+        #expect(!openingPresentation.isPlaying)
+
+        let model = SidebarHostModel(presentation: idlePresentation, selectedTab: .contents)
+        let (window, hosting) = HostedTestHelpers.makeHostedWindow(
+            rootView: SidebarHostView(model: model, actions: .none),
+            size: NSSize(width: 280, height: 420)
+        )
+        defer { HostedTestHelpers.closeWindow(window) }
+
+        let activeRowID = ReaderNavigationAccessibilityID.tocRow(TOCNodeID(path: [0]))
+        let idleRow = try #require(HostedTestHelpers.findElement(in: hosting, identifier: activeRowID))
+        #expect(HostedTestHelpers.accessibilityLabel(of: idleRow)?.contains("Current") == true)
+
+        model.presentation = playingPresentation
+        HostedTestHelpers.spinMainRunLoop()
+        let playingRow = try #require(HostedTestHelpers.findElement(in: hosting, identifier: activeRowID))
+        #expect(HostedTestHelpers.accessibilityLabel(of: playingRow)?.contains("Current") == true)
+    }
 }

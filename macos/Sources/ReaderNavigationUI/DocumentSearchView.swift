@@ -178,6 +178,7 @@ public struct DocumentSearchView: View {
         case .idle:
             NavigationEmptyStateView(
                 symbolName: "magnifyingglass",
+                illustratedScene: .search,
                 title: isEnabled ? "Search this document" : "No document open",
                 message: isEnabled
                     ? "Enter a word or phrase to jump directly to matching passages across all \(format.sectionUnitPlural)."
@@ -230,6 +231,7 @@ public struct DocumentSearchView: View {
             if hitItems.isEmpty {
                 NavigationEmptyStateView(
                     symbolName: "text.magnifyingglass",
+                    illustratedScene: .search,
                     title: "No matches found",
                     message: loadedQuery.isEmpty
                         ? "No matching passages were found."

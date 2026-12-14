@@ -380,6 +380,7 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
     public let isMutatingBookmarks: Bool
     public let bookmarkErrorMessage: String?
     public let isSearchEnabled: Bool
+    public let isPlaying: Bool
 
     public static let empty = DocumentNavigationPresentation(
         documentID: nil,
@@ -393,7 +394,8 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
         canAddBookmark: false,
         isMutatingBookmarks: false,
         bookmarkErrorMessage: nil,
-        isSearchEnabled: false
+        isSearchEnabled: false,
+        isPlaying: false
     )
 
     public init(
@@ -408,7 +410,8 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
         canAddBookmark: Bool = false,
         isMutatingBookmarks: Bool = false,
         bookmarkErrorMessage: String? = nil,
-        isSearchEnabled: Bool = false
+        isSearchEnabled: Bool = false,
+        isPlaying: Bool = false
     ) {
         self.documentID = documentID
         self.metadata = metadata
@@ -422,6 +425,7 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
         self.isMutatingBookmarks = isMutatingBookmarks
         self.bookmarkErrorMessage = bookmarkErrorMessage
         self.isSearchEnabled = isSearchEnabled
+        self.isPlaying = isPlaying
     }
 
     /// Convenience initializer projecting an ``OpenedDocument`` and reading position into sidebar presentation state.
@@ -432,7 +436,8 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
         search: SearchPresentationState = .idle,
         isOpening: Bool = false,
         isMutatingBookmarks: Bool = false,
-        bookmarkErrorMessage: String? = nil
+        bookmarkErrorMessage: String? = nil,
+        isPlaying: Bool = false
     ) {
         let clamped = document.clampedPosition(position)
         let hasSections = !document.sections.isEmpty
@@ -451,7 +456,8 @@ public struct DocumentNavigationPresentation: Hashable, Sendable {
             canAddBookmark: !isOpening && hasSections,
             isMutatingBookmarks: isMutatingBookmarks,
             bookmarkErrorMessage: bookmarkErrorMessage,
-            isSearchEnabled: !isOpening && hasSections
+            isSearchEnabled: !isOpening && hasSections,
+            isPlaying: !isOpening && isPlaying
         )
     }
 

@@ -10,6 +10,7 @@ public struct DocumentNavigationSidebarView: View {
     @Binding private var searchQuery: String
     private let actions: DocumentNavigationActions
     private let showsMetadataCard: Bool
+    private let isPlayingOverride: Bool?
 
     @ResolvedNavigationThemeStyle private var style
 
@@ -18,13 +19,15 @@ public struct DocumentNavigationSidebarView: View {
         selectedTab: Binding<ReaderSidebarTab>,
         searchQuery: Binding<String>,
         actions: DocumentNavigationActions = .none,
-        showsMetadataCard: Bool = true
+        showsMetadataCard: Bool = true,
+        isPlaying: Bool? = nil
     ) {
         self.presentation = presentation
         self._selectedTab = selectedTab
         self._searchQuery = searchQuery
         self.actions = actions
         self.showsMetadataCard = showsMetadataCard
+        self.isPlayingOverride = isPlaying
     }
 
     public var body: some View {
@@ -45,6 +48,7 @@ public struct DocumentNavigationSidebarView: View {
                         entries: presentation.toc,
                         activeSectionIndex: presentation.currentPosition?.sectionIndex,
                         format: presentation.format,
+                        isPlaying: isPlayingOverride ?? presentation.isPlaying,
                         canNavigatePrevious: presentation.canNavigatePreviousSection,
                         canNavigateNext: presentation.canNavigateNextSection,
                         onSelectSection: actions.onSelectSection,
@@ -82,7 +86,13 @@ public struct DocumentNavigationSidebarView: View {
         }
         .padding(10)
         .frame(minWidth: 254, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.background.color)
+        .background {
+            ZStack {
+                palette.background.color
+                AmbientAuroraBackdropView(variant: .sidebar)
+                    .readerThemeStyle(style)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ReaderNavigationAccessibilityID.sidebar)
     }

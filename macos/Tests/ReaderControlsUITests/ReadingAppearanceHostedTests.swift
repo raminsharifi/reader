@@ -9,7 +9,7 @@ extension ReaderControlsUITestSuites {
 @Suite("ReadingAppearanceControlsView Theme & Typography Hosted Tests", .serialized)
 @MainActor
 struct ReadingAppearanceHostedTests {
-    @Test("Theme selector switches across Obsidian Dark, Light, and Sepia with accessible selection traits")
+    @Test("Theme selector switches across all 8 creative palettes with accessible selection traits")
     func themeSelectorCallbacksAndAccessibility() throws {
         var selectedThemes: [ReaderTheme] = []
         let actions = ReadingAppearanceActions(
@@ -31,16 +31,19 @@ struct ReadingAppearanceHostedTests {
         let lightButton = try #require(fixture.accessibilityElement(identifier: ControlsAccessibilityID.themeOption(.light)))
         let sepiaButton = try #require(fixture.accessibilityElement(identifier: ControlsAccessibilityID.themeOption(.sepia)))
 
-        #expect(HostedControlsFixture.accessibilityLabel(of: darkButton) == "Obsidian Dark")
+        #expect(HostedControlsFixture.accessibilityLabel(of: darkButton) == "Obsidian Emerald")
         #expect(HostedControlsFixture.accessibilityValueString(of: darkButton) == "Selected")
-        #expect(HostedControlsFixture.accessibilityLabel(of: lightButton) == "Light")
+        #expect(HostedControlsFixture.accessibilityLabel(of: lightButton) == "Atelier Porcelain")
         #expect(HostedControlsFixture.accessibilityValueString(of: lightButton) == "Not selected")
-        #expect(HostedControlsFixture.accessibilityLabel(of: sepiaButton) == "Sepia")
+        #expect(HostedControlsFixture.accessibilityLabel(of: sepiaButton) == "Illuminated Vellum")
         #expect(HostedControlsFixture.accessibilityValueString(of: sepiaButton) == "Not selected")
 
-        #expect(fixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.themeOption(.light)))
-        #expect(fixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.themeOption(.sepia)))
-        #expect(selectedThemes == [.light, .sepia])
+        for theme in ReaderTheme.allCases where theme != .dark {
+            let option = try #require(fixture.accessibilityElement(identifier: ControlsAccessibilityID.themeOption(theme)))
+            #expect(HostedControlsFixture.accessibilityLabel(of: option) == theme.displayName)
+            #expect(fixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.themeOption(theme)))
+        }
+        #expect(selectedThemes == ReaderTheme.allCases.filter { $0 != .dark })
     }
 
     @Test("Typography stepper steps in 2-point increments and enforces legacy 11–32 pt bounds")
@@ -389,7 +392,7 @@ struct ReadingAppearanceHostedTests {
         let narrowBounds = narrowFixture.hostBoundsInWindow
         let menuFrame = narrowFixture.windowFrame(of: menuButton)
         let stepperFrame = narrowFixture.windowFrame(of: stepper)
-        #expect(HostedControlsFixture.accessibilityValueString(of: menuButton) == "Sepia")
+        #expect(HostedControlsFixture.accessibilityValueString(of: menuButton) == "Illuminated Vellum")
         #expect(menuFrame.minX >= narrowBounds.minX - 1.5 && menuFrame.maxX <= narrowBounds.maxX + 1.5)
         #expect(stepperFrame.minX >= narrowBounds.minX - 1.5 && stepperFrame.maxX <= narrowBounds.maxX + 1.5)
     }
@@ -417,6 +420,159 @@ struct ReadingAppearanceHostedTests {
         #expect(fixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.increaseFontSizeButton))
         #expect(box.theme == .sepia)
         #expect(box.fontSize == 18)
+    }
+
+    @Test("Palette Studio trigger button and gallery preview cards expose full VoiceOver labels, hints, selection values, and press actions")
+    func paletteStudioTriggerAndGalleryCardsVoiceOverAccessibility() throws {
+        var chosenThemes: [ReaderTheme] = []
+        let actions = ReadingAppearanceActions(
+            onSelectTheme: { chosenThemes.append($0) }
+        )
+
+        // 1. Verify Palette Studio trigger button in regular segmented strip
+        let stripFixture = HostedControlsFixture(
+            rootView: ReadingAppearanceControlsView(
+                state: ReadingAppearanceViewState(theme: .nordic, fontSize: 16),
+                actions: actions,
+                layoutMode: .fixed(.regular),
+                themeSelectorStyle: .segmented
+            ),
+            size: NSSize(width: 480, height: 70),
+            style: ReaderThemeStyle(theme: .nordic, fontSize: 16)
+        )
+        defer { stripFixture.close() }
+
+        let studioButton = try #require(
+            stripFixture.accessibilityElement(identifier: ControlsAccessibilityID.paletteStudioButton),
+            "Palette Studio toolbar trigger button must be exposed to VoiceOver"
+        )
+        #expect(HostedControlsFixture.accessibilityLabel(of: studioButton) == "Palette Studio")
+        #expect(HostedControlsFixture.accessibilityValueString(of: studioButton) == "Nordic Glacier")
+        #expect(HostedControlsFixture.accessibilityHelp(of: studioButton) == "Opens the creative color palette gallery")
+        #expect(HostedControlsFixture.accessibilityEnabled(of: studioButton))
+        #expect(stripFixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.paletteStudioButton))
+
+        // Disabled state reflects cleanly on Palette Studio trigger button
+        stripFixture.update(
+            rootView: ReadingAppearanceControlsView(
+                state: ReadingAppearanceViewState(theme: .sepia, fontSize: 16, isThemeEnabled: false),
+                actions: actions,
+                layoutMode: .fixed(.regular),
+                themeSelectorStyle: .segmented
+            ),
+            style: ReaderThemeStyle(theme: .sepia, fontSize: 16)
+        )
+        let disabledStudioButton = try #require(
+            stripFixture.accessibilityElement(identifier: ControlsAccessibilityID.paletteStudioButton)
+        )
+        #expect(HostedControlsFixture.accessibilityValueString(of: disabledStudioButton) == "Illuminated Vellum")
+        #expect(!HostedControlsFixture.accessibilityEnabled(of: disabledStudioButton))
+
+        // 2. Host PaletteStudioGalleryPopoverView directly to inspect all 8 gallery cards deterministically
+        var gallerySelections: [ReaderTheme] = []
+        let galleryFixture = HostedControlsFixture(
+            rootView: PaletteStudioGalleryPopoverView(
+                selectedTheme: .sakura,
+                contrast: .standard,
+                onSelectTheme: { gallerySelections.append($0) }
+            ),
+            size: NSSize(width: 400, height: 540),
+            style: ReaderThemeStyle(theme: .sakura, fontSize: 16)
+        )
+        defer { galleryFixture.close() }
+
+        #expect(galleryFixture.accessibilityElement(identifier: ControlsAccessibilityID.paletteStudioPopover) != nil)
+
+        for theme in ReaderTheme.allCases {
+            let card = try #require(
+                galleryFixture.accessibilityElement(identifier: ControlsAccessibilityID.paletteStudioCard(theme)),
+                "Expected accessible Palette Studio gallery card for \(theme)"
+            )
+            let label = HostedControlsFixture.accessibilityLabel(of: card) ?? ""
+            #expect(label.contains(theme.displayName))
+            #expect(label.contains(theme.moodSubtitle))
+
+            let expectedValue = (theme == .sakura) ? "Selected" : "Not selected"
+            #expect(HostedControlsFixture.accessibilityValueString(of: card) == expectedValue)
+            #expect(galleryFixture.pressAccessibilityElement(identifier: ControlsAccessibilityID.paletteStudioCard(theme)))
+        }
+        #expect(gallerySelections == ReaderTheme.allCases)
+    }
+
+    @Test("Compact-to-regular width thresholds strictly exceed maximum 8-palette gem strip intrinsic width across all themes and accessibility options")
+    func compactToRegularThresholdsCoverEightPaletteGemStripIntrinsicWidth() throws {
+        let worstCaseAccessibility = ReaderAccessibilityPreferences(
+            contrast: .increased,
+            reduceMotion: true,
+            differentiateWithoutColor: true,
+            dynamicTypeSize: .large,
+            legibilityWeight: .bold
+        )
+
+        for showsTypography in [false, true] {
+            let threshold = ReadingAppearanceControlsView.compactWidthThreshold(
+                showsTypographyControls: showsTypography
+            )
+            var maxIntrinsicWidth: CGFloat = 0
+
+            for theme in ReaderTheme.allCases {
+                let style = ReaderThemeStyle(
+                    theme: theme,
+                    fontSize: 16,
+                    accessibility: worstCaseAccessibility
+                )
+                let content = ReadingAppearanceControlsView(
+                    state: ReadingAppearanceViewState(
+                        theme: theme,
+                        fontSize: 24,
+                        showsTypographyControls: showsTypography
+                    ),
+                    layoutMode: .fixed(.regular),
+                    themeSelectorStyle: .segmented
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .readerThemeStyle(style)
+
+                let probe = NSHostingView(rootView: content)
+                probe.layoutSubtreeIfNeeded()
+                maxIntrinsicWidth = max(maxIntrinsicWidth, probe.fittingSize.width)
+            }
+
+            #expect(
+                maxIntrinsicWidth > (showsTypography ? 400 : 260),
+                "8-palette regular strip (\(maxIntrinsicWidth) pt) exceeds legacy 3-theme threshold"
+            )
+            #expect(
+                maxIntrinsicWidth <= threshold,
+                "compactWidthThreshold (\(threshold) pt) must cover max 8-palette regular width (\(maxIntrinsicWidth) pt) for showsTypography=\(showsTypography)"
+            )
+
+            // Below threshold (e.g. threshold - 12 pt), adaptive layout must collapse to compact menu without clipping
+            let subThresholdWidth = threshold - 12
+            let adaptiveFixture = HostedControlsFixture(
+                rootView: ReadingAppearanceControlsView(
+                    state: ReadingAppearanceViewState(
+                        theme: .light,
+                        fontSize: 18,
+                        showsTypographyControls: showsTypography
+                    ),
+                    layoutMode: .adaptive,
+                    themeSelectorStyle: .adaptive
+                ),
+                size: NSSize(width: subThresholdWidth, height: 90),
+                style: ReaderThemeStyle(theme: .light, fontSize: 18, accessibility: worstCaseAccessibility)
+            )
+            defer { adaptiveFixture.close() }
+
+            #expect(
+                adaptiveFixture.accessibilityElement(identifier: ControlsAccessibilityID.themeMenuButton) != nil,
+                "Expected compact menu below compactWidthThreshold (\(subThresholdWidth) pt < \(threshold) pt)"
+            )
+            #expect(
+                adaptiveFixture.accessibilityElement(identifier: ControlsAccessibilityID.themeOption(.light)) == nil,
+                "Segmented 8-palette strip must not force regular layout at \(subThresholdWidth) pt"
+            )
+        }
     }
 }
 }

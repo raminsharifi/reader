@@ -2,6 +2,9 @@ package com.phonon.reader.ui.components
 
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,12 +80,14 @@ import com.phonon.reader.ui.motion.spatialStaggeredEntrance
 import com.phonon.reader.ui.motion.tactile3DPress
 import com.phonon.reader.ui.shaders.AcousticOrbMode
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderClockMode
 import com.phonon.reader.ui.shaders.ShaderTimeSource
 import com.phonon.reader.ui.shaders.harmonicAcousticOrb
 import com.phonon.reader.ui.shaders.opticalGlassBevel
 import com.phonon.reader.ui.shaders.rememberPhononShaderClock
 import com.phonon.reader.ui.theme.LocalReaderPalette
 import kotlinx.coroutines.delay
+import kotlin.math.cos
 import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,13 +114,18 @@ fun ServerSettingsSheet(
             isSheetEntranceAwake = false
         }
     }
+    val sheetFullRate = !reducedMotion && (
+        isSheetEntranceAwake ||
+            serverState.isTesting ||
+            serverState.isConfiguringModel ||
+            serverState.installProgress != null
+        )
     val clock = rememberPhononShaderClock(
-        active = !reducedMotion && (
-            isSheetEntranceAwake ||
-                serverState.isTesting ||
-                serverState.isConfiguringModel ||
-                serverState.installProgress != null
-            )
+        mode = when {
+            reducedMotion -> ShaderClockMode.SUSPENDED
+            sheetFullRate -> ShaderClockMode.FULL_RATE
+            else -> ShaderClockMode.AMBIENT_30FPS
+        }
     )
 
     var urlInput by remember(preferences.speechBackendUrl) {
@@ -222,6 +233,19 @@ fun ServerSettingsSheet(
                         )
                     }
                 }
+            }
+
+            // Animated Homelab Neural GPU Topology Canvas (Phone 3D Node <-> Tailscale Bezier <-> Multi-Core CUDA GPU Prism)
+            item(key = "gpu-topology-canvas", contentType = "gpu_topology") {
+                HomelabNeuralGpuTopologyCanvas(
+                    vpnActive = serverState.vpnActive,
+                    serverConfigured = preferences.speechBackendUrl.isNotBlank(),
+                    isBusy = serverState.isTesting || serverState.isConfiguringModel,
+                    activeDeviceLabel = preferences.speechModel.device.uppercase().ifBlank { "CUDA · GGUF" },
+                    activeModelLabel = preferences.speechModel.repo.substringAfterLast('/').ifBlank { "audio.cpp" },
+                    shaderClock = clock,
+                    reducedMotion = reducedMotion
+                )
             }
 
             // URL Input Well
@@ -508,6 +532,395 @@ fun ServerSettingsSheet(
             }
         }
     }
+}
+
+/**
+ * Animated Homelab Neural GPU Topology Canvas:
+ * - Left: 3D tilted Android Studio handset node with live miniature acoustic EQ bars
+ * - Center: Dual encrypted Tailscale WireGuard cubic-Bezier arcs with analytically streamed
+ *   luminous packet pearls (`B(u)`) + central WireGuard shield prism
+ * - Right: 3D isometric multi-core CUDA / GGUF GPU accelerator prism with pulsing 3x3 tensor core die
+ *
+ * Pre-allocates all `Path`, `RectF`, `LinearGradient`, `RadialGradient`, and `Paint` objects
+ * inside `drawWithCache` so `onDrawBehind` performs ZERO object allocations per frame!
+ */
+@Composable
+private fun HomelabNeuralGpuTopologyCanvas(
+    vpnActive: Boolean,
+    serverConfigured: Boolean,
+    isBusy: Boolean,
+    activeDeviceLabel: String,
+    activeModelLabel: String,
+    shaderClock: ShaderTimeSource,
+    reducedMotion: Boolean
+) {
+    val palette = LocalReaderPalette.current
+    val linked = vpnActive && serverConfigured
+    val cardShape = RoundedCornerShape(20.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(palette.surfaceAlt.copy(alpha = if (palette.isDark) 0.82f else 0.90f))
+            .border(1.dp, palette.glassBorder, cardShape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 20.dp,
+                timeProvider = shaderClock::timeSeconds
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(114.dp)
+                .drawWithCache {
+                    val w = size.width.coerceAtLeast(16f)
+                    val h = size.height.coerceAtLeast(16f)
+
+                    val phoneCx = w * 0.14f
+                    val phoneCy = h * 0.54f
+                    val gpuCx = w * 0.85f
+                    val gpuCy = h * 0.54f
+                    val midCx = w * 0.50f
+                    val midCy = h * 0.50f
+
+                    // Perspective studio floor grid
+                    val gridPath = Path().apply {
+                        val floorTop = h * 0.68f
+                        val floorBot = h * 0.96f
+                        for (row in 0..3) {
+                            val y = floorTop + (floorBot - floorTop) * (row / 3f)
+                            moveTo(w * 0.04f, y)
+                            lineTo(w * 0.96f, y)
+                        }
+                        for (col in -3..3) {
+                            val topX = midCx + col * (w * 0.10f)
+                            val botX = midCx + col * (w * 0.155f)
+                            moveTo(topX, floorTop)
+                            lineTo(botX, floorBot)
+                        }
+                    }
+
+                    // Left 3D isometric phone slab
+                    val pw = 20.dp.toPx()
+                    val ph = 32.dp.toPx()
+                    val skewX = 4.dp.toPx()
+                    val depthTh = 3.5.dp.toPx()
+                    val phoneSidePath = Path().apply {
+                        moveTo(phoneCx - pw + skewX, phoneCy + ph)
+                        lineTo(phoneCx + pw - skewX, phoneCy + ph)
+                        lineTo(phoneCx + pw - skewX + depthTh, phoneCy + ph + depthTh)
+                        lineTo(phoneCx - pw + skewX + depthTh, phoneCy + ph + depthTh)
+                        close()
+                    }
+                    val phoneFacePath = Path().apply {
+                        moveTo(phoneCx - pw + skewX, phoneCy - ph)
+                        lineTo(phoneCx + pw + skewX, phoneCy - ph + 2.dp.toPx())
+                        lineTo(phoneCx + pw - skewX, phoneCy + ph)
+                        lineTo(phoneCx - pw - skewX, phoneCy + ph - 2.dp.toPx())
+                        close()
+                    }
+
+                    // Dual cubic-Bezier encrypted Tailscale arcs (upper request arc + lower neural PCM stream arc)
+                    val p0x = phoneCx + pw + 6.dp.toPx()
+                    val p3x = gpuCx - 30.dp.toPx()
+                    val upperP0y = phoneCy - 7.dp.toPx()
+                    val upperC1x = w * 0.34f
+                    val upperC1y = h * 0.08f
+                    val upperC2x = w * 0.66f
+                    val upperC2y = h * 0.08f
+                    val upperP3y = gpuCy - 9.dp.toPx()
+
+                    val lowerP0x = p3x
+                    val lowerP0y = gpuCy + 10.dp.toPx()
+                    val lowerC1x = w * 0.66f
+                    val lowerC1y = h * 0.90f
+                    val lowerC2x = w * 0.34f
+                    val lowerC2y = h * 0.90f
+                    val lowerP3x = p0x
+                    val lowerP3y = phoneCy + 9.dp.toPx()
+
+                    val upperArcPath = Path().apply {
+                        moveTo(p0x, upperP0y)
+                        cubicTo(upperC1x, upperC1y, upperC2x, upperC2y, p3x, upperP3y)
+                    }
+                    val lowerArcPath = Path().apply {
+                        moveTo(lowerP0x, lowerP0y)
+                        cubicTo(lowerC1x, lowerC1y, lowerC2x, lowerC2y, lowerP3x, lowerP3y)
+                    }
+
+                    // Center WireGuard / Tailscale mesh diamond shield
+                    val shR = 12.dp.toPx()
+                    val shieldPath = Path().apply {
+                        moveTo(midCx, midCy - shR * 1.15f)
+                        lineTo(midCx + shR, midCy - shR * 0.35f)
+                        lineTo(midCx + shR * 0.72f, midCy + shR * 0.85f)
+                        lineTo(midCx, midCy + shR * 1.20f)
+                        lineTo(midCx - shR * 0.72f, midCy + shR * 0.85f)
+                        lineTo(midCx - shR, midCy - shR * 0.35f)
+                        close()
+                    }
+
+                    // Right 3D Isometric Multi-Core CUDA GPU Prism
+                    val gx = 24.dp.toPx()
+                    val gy = 13.dp.toPx()
+                    val gz = 21.dp.toPx()
+                    val gpuTopY = gpuCy - 6.dp.toPx()
+                    val gpuTopFace = Path().apply {
+                        moveTo(gpuCx, gpuTopY - gy)
+                        lineTo(gpuCx + gx, gpuTopY)
+                        lineTo(gpuCx, gpuTopY + gy)
+                        lineTo(gpuCx - gx, gpuTopY)
+                        close()
+                    }
+                    val gpuLeftFace = Path().apply {
+                        moveTo(gpuCx - gx, gpuTopY)
+                        lineTo(gpuCx, gpuTopY + gy)
+                        lineTo(gpuCx, gpuTopY + gy + gz)
+                        lineTo(gpuCx - gx, gpuTopY + gz)
+                        close()
+                    }
+                    val gpuRightFace = Path().apply {
+                        moveTo(gpuCx, gpuTopY + gy)
+                        lineTo(gpuCx + gx, gpuTopY)
+                        lineTo(gpuCx + gx, gpuTopY + gz)
+                        lineTo(gpuCx, gpuTopY + gy + gz)
+                        close()
+                    }
+
+                    val phoneHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            phoneCx,
+                            phoneCy,
+                            38.dp.toPx(),
+                            intArrayOf(
+                                palette.accent.copy(alpha = if (palette.isDark) 0.28f else 0.18f).toArgb(),
+                                Color.Transparent.toArgb()
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val gpuHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            gpuCx,
+                            gpuCy,
+                            46.dp.toPx(),
+                            intArrayOf(
+                                palette.accentSecondary.copy(alpha = if (palette.isDark) 0.32f else 0.20f).toArgb(),
+                                Color.Transparent.toArgb()
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val gridPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 0.75.dp.toPx()
+                        color = palette.border.copy(alpha = if (palette.isDark) 0.38f else 0.50f).toArgb()
+                    }
+                    val phoneFacePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.surface.toArgb()
+                    }
+                    val phoneSidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.highlightBg.toArgb()
+                    }
+                    val rimStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.2.dp.toPx()
+                        color = palette.playbackAccent.copy(alpha = 0.82f).toArgb()
+                    }
+                    val secStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.2.dp.toPx()
+                        color = palette.accentSecondary.copy(alpha = 0.80f).toArgb()
+                    }
+                    val arcUpperPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.4.dp.toPx()
+                        color = (if (vpnActive) palette.accent else palette.textMuted).copy(alpha = 0.45f).toArgb()
+                    }
+                    val arcLowerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.5.dp.toPx()
+                        color = (if (linked) palette.accentSecondary else palette.textMuted).copy(alpha = 0.50f).toArgb()
+                    }
+                    val shieldFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = (if (vpnActive) palette.highlightBg else palette.surface).toArgb()
+                    }
+                    val shieldRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.2.dp.toPx()
+                        color = (if (vpnActive) palette.foilAccent else palette.badgeWarnFg).toArgb()
+                    }
+                    val gpuTopPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.surface.toArgb()
+                    }
+                    val gpuLeftPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.highlightBg.copy(alpha = 0.88f).toArgb()
+                    }
+                    val gpuRightPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.bg.copy(alpha = 0.85f).toArgb()
+                    }
+                    val tensorCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                    }
+                    val packetHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                    }
+                    val packetCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                        color = (if (palette.isDark) Color.White else palette.text).toArgb()
+                    }
+                    val eqBarPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeWidth = 2.dp.toPx()
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                        color = palette.foilAccent.toArgb()
+                    }
+
+                    val accentInt = palette.playbackAccent.toArgb()
+                    val secondaryInt = palette.accentSecondary.toArgb()
+                    val foilInt = palette.foilAccent.toArgb()
+
+                    onDrawBehind {
+                        val native = drawContext.canvas.nativeCanvas
+                        val t = if (reducedMotion) 0.4f else shaderClock.timeSeconds()
+                        val speed = if (isBusy) 1.35f else if (linked) 0.72f else 0.28f
+
+                        // 1. Perspective floor grid & node ambient halos
+                        native.drawPath(gridPath, gridPaint)
+                        native.drawCircle(phoneCx, phoneCy, 36.dp.toPx(), phoneHaloPaint)
+                        native.drawCircle(gpuCx, gpuCy, 44.dp.toPx(), gpuHaloPaint)
+
+                        // 2. Dual Encrypted Tailscale Bezier Arcs
+                        native.drawPath(upperArcPath, arcUpperPaint)
+                        native.drawPath(lowerArcPath, arcLowerPaint)
+
+                        // 3. Analytical Cubic-Bezier Streaming Data Pulses (ZERO allocations!)
+                        if (vpnActive || isBusy) {
+                            for (pkt in 0..1) {
+                                val uReq = ((t * speed + pkt * 0.5f) % 1f).let { if (it < 0f) it + 1f else it }
+                                val rx = evalCubicBezierPoint(uReq, p0x, upperC1x, upperC2x, p3x)
+                                val ry = evalCubicBezierPoint(uReq, upperP0y, upperC1y, upperC2y, upperP3y)
+                                packetHaloPaint.color = accentInt
+                                packetHaloPaint.alpha = 95
+                                native.drawCircle(rx, ry, 5.5.dp.toPx(), packetHaloPaint)
+                                native.drawCircle(rx, ry, 2.2.dp.toPx(), packetCorePaint)
+
+                                // Neural audio stream return pulses (GPU -> Phone)
+                                val uStream = ((t * (speed * 1.15f) + pkt * 0.5f + 0.25f) % 1f).let {
+                                    if (it < 0f) it + 1f else it
+                                }
+                                val sx = evalCubicBezierPoint(uStream, lowerP0x, lowerC1x, lowerC2x, lowerP3x)
+                                val sy = evalCubicBezierPoint(uStream, lowerP0y, lowerC1y, lowerC2y, lowerP3y)
+                                packetHaloPaint.color = secondaryInt
+                                packetHaloPaint.alpha = 110
+                                native.drawCircle(sx, sy, 6.dp.toPx(), packetHaloPaint)
+                                native.drawCircle(sx, sy, 2.4.dp.toPx(), packetCorePaint)
+                            }
+                        }
+
+                        // 4. Center WireGuard Shield Node
+                        native.drawPath(shieldPath, shieldFillPaint)
+                        native.drawPath(shieldPath, shieldRimPaint)
+                        packetHaloPaint.color = foilInt
+                        packetHaloPaint.alpha = if (vpnActive) 210 else 110
+                        native.drawCircle(midCx, midCy, 3.dp.toPx(), packetHaloPaint)
+
+                        // 5. Left 3D Android Phone Node + miniature live EQ bars
+                        native.drawPath(phoneSidePath, phoneSidePaint)
+                        native.drawPath(phoneFacePath, phoneFacePaint)
+                        native.drawPath(phoneFacePath, rimStrokePaint)
+                        for (b in -2..2) {
+                            val bx = phoneCx + b * 4.2.dp.toPx()
+                            val barAmp = (3.5f + 6.5f * (0.5f + 0.5f * sin(t * 4.2f + b * 1.1f))).dp.toPx()
+                            native.drawLine(bx, phoneCy - barAmp, bx, phoneCy + barAmp, eqBarPaint)
+                        }
+
+                        // 6. Right 3D Isometric Multi-Core CUDA GPU Prism + 3x3 Tensor Core Matrix
+                        native.drawPath(gpuLeftFace, gpuLeftPaint)
+                        native.drawPath(gpuRightFace, gpuRightPaint)
+                        native.drawPath(gpuTopFace, gpuTopPaint)
+                        native.drawPath(gpuLeftFace, secStrokePaint)
+                        native.drawPath(gpuRightFace, secStrokePaint)
+                        native.drawPath(gpuTopFace, rimStrokePaint)
+
+                        // Isometric 3x3 tensor core die projected onto top diamond face
+                        for (ix in -1..1) {
+                            for (iy in -1..1) {
+                                val coreIdx = (ix + 1) * 3 + (iy + 1)
+                                val isoX = gpuCx + (ix - iy) * (gx * 0.24f)
+                                val isoY = gpuTopY + (ix + iy) * (gy * 0.24f)
+                                val pulse = if (reducedMotion) {
+                                    0.78f
+                                } else {
+                                    0.42f + 0.58f * (0.5f + 0.5f * cos(t * 3.6f - coreIdx * 0.65f))
+                                }
+                                tensorCorePaint.color = when (coreIdx % 3) {
+                                    0 -> accentInt
+                                    1 -> foilInt
+                                    else -> secondaryInt
+                                }
+                                tensorCorePaint.alpha = (pulse * 245f).toInt().coerceIn(70, 250)
+                                native.drawCircle(isoX, isoY, 2.3.dp.toPx(), tensorCorePaint)
+                            }
+                        }
+                    }
+                }
+        )
+
+        // Topology Node Legend Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "ANDROID STUDIO",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.0.sp,
+                color = palette.accent,
+                maxLines = 1
+            )
+            Text(
+                text = when {
+                    isBusy -> "TAILSCALE · STREAMING…"
+                    linked -> "WIREGUARD · ENCRYPTED"
+                    vpnActive -> "TAILNET READY"
+                    else -> "VPN STANDBY"
+                },
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                color = if (vpnActive) palette.foilAccent else palette.badgeWarnFg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$activeDeviceLabel · ${activeModelLabel.take(12)}",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = palette.accentSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun evalCubicBezierPoint(u: Float, p0: Float, c1: Float, c2: Float, p3: Float): Float {
+    val inv = 1f - u
+    return inv * inv * inv * p0 +
+        3f * inv * inv * u * c1 +
+        3f * inv * u * u * c2 +
+        u * u * u * p3
 }
 
 /**

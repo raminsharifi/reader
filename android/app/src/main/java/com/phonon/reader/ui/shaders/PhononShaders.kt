@@ -28,6 +28,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -60,6 +62,39 @@ fun resolveReducedMotionScale(systemAnimatorDurationScale: Float): Float {
         return 0f
     }
     return systemAnimatorDurationScale.coerceIn(0.25f, 4.0f)
+}
+
+/**
+ * Two-Tier Adaptive Frame Clock cadence modes:
+ * - [SUSPENDED]: 0 fps (backgrounded, Reduce Motion, or calm static reading with speech stopped).
+ * - [AMBIENT_30FPS]: Ultra-efficient ~30fps (`frameIntervalNanos = 33_333_333L` / `delay(33L)`)
+ *   keeping the studio nebula, constellation motes, hero levitation, and ambient sheets visibly alive.
+ * - [FULL_RATE]: Native 60/120fps (`frameIntervalNanos = 0L`) during active transitions, gestures,
+ *   active/buffering speech, 620ms post-pause ring-down, OCR, model test/install, or WAV export.
+ */
+enum class ShaderClockMode(val frameIntervalNanos: Long) {
+    SUSPENDED(Long.MAX_VALUE),
+    AMBIENT_30FPS(33_333_333L),
+    FULL_RATE(0L)
+}
+
+/**
+ * Pure, JVM-unit-testable Two-Tier Adaptive Clock Mode solver.
+ */
+fun resolveAdaptiveClockMode(
+    isResumed: Boolean,
+    motionScale: Float,
+    isFullRateRequested: Boolean,
+    isAmbientArtVisible: Boolean
+): ShaderClockMode {
+    if (!isResumed || resolveReducedMotionScale(motionScale) == 0f) {
+        return ShaderClockMode.SUSPENDED
+    }
+    return when {
+        isFullRateRequested -> ShaderClockMode.FULL_RATE
+        isAmbientArtVisible -> ShaderClockMode.AMBIENT_30FPS
+        else -> ShaderClockMode.SUSPENDED
+    }
 }
 
 /**
@@ -118,16 +153,18 @@ class ShaderTimeSource internal constructor(initialSeconds: Float = 0f) {
 }
 
 /**
- * Lifecycle- and reduced-motion-gated frame clock.
- * Runs `withFrameNanos` ONLY while `Lifecycle.State.RESUMED`, `active == true`,
- * and system `ANIMATOR_DURATION_SCALE > 0f`.
+ * Lifecycle- and reduced-motion-gated Two-Tier Adaptive Frame Clock.
+ * - Escalates immediately to 60/120fps ([ShaderClockMode.FULL_RATE]) for interactions, transitions & speech.
+ * - Paces gently at ~30fps ([ShaderClockMode.AMBIENT_30FPS]) via `delay(33L)` + `withFrameNanos` for ambient art.
+ * - Suspends completely to 0 fps ([ShaderClockMode.SUSPENDED]) when backgrounded, Reduce Motion, or idle reading.
  */
 @Composable
 fun rememberPhononShaderClock(
-    active: Boolean = true,
+    mode: ShaderClockMode,
     speedMultiplier: Float = 1f
 ): ShaderTimeSource {
     val source = remember { ShaderTimeSource() }
+    val lastNanosHolder = remember { LongArray(1) { -1L } }
     val motionScale = LocalSystemMotionScale.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember {
@@ -136,25 +173,47 @@ fun rememberPhononShaderClock(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, _ ->
-            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            val resumedNow = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!resumedNow) {
+                lastNanosHolder[0] = -1L
+            }
+            isResumed = resumedNow
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val shouldTick = active && isResumed && motionScale > 0f
-    if (shouldTick) {
-        LaunchedEffect(lifecycleOwner, shouldTick, speedMultiplier, motionScale) {
+    val effectiveMode = resolveAdaptiveClockMode(
+        isResumed = isResumed,
+        motionScale = motionScale,
+        isFullRateRequested = mode == ShaderClockMode.FULL_RATE,
+        isAmbientArtVisible = mode == ShaderClockMode.AMBIENT_30FPS
+    )
+
+    if (effectiveMode == ShaderClockMode.SUSPENDED) {
+        SideEffect {
+            lastNanosHolder[0] = -1L
+        }
+    } else {
+        LaunchedEffect(lifecycleOwner, effectiveMode, speedMultiplier) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                var lastNanos = -1L
+                val intervalMs = if (effectiveMode.frameIntervalNanos > 0L) {
+                    (effectiveMode.frameIntervalNanos / 1_000_000L).coerceAtLeast(16L)
+                } else {
+                    0L
+                }
                 while (true) {
                     withFrameNanos { frameNanos ->
-                        if (lastNanos >= 0L) {
-                            // Clamp dt to 50ms so resume pauses never jump shader phase abruptly.
-                            val rawDt = ((frameNanos - lastNanos) * 1e-9f).coerceIn(0f, 0.05f)
+                        val prev = lastNanosHolder[0]
+                        if (prev >= 0L) {
+                            // Clamp dt to 65ms so 30fps ambient pacing and resume pauses stay silky smooth.
+                            val rawDt = ((frameNanos - prev) * 1e-9f).coerceIn(0f, 0.065f)
                             source.advance(rawDt * speedMultiplier)
                         }
-                        lastNanos = frameNanos
+                        lastNanosHolder[0] = frameNanos
+                    }
+                    if (intervalMs > 0L) {
+                        delay(intervalMs)
                     }
                 }
             }
@@ -163,6 +222,19 @@ fun rememberPhononShaderClock(
 
     return source
 }
+
+/**
+ * Convenience boolean overload mapping `active = true` to [ShaderClockMode.FULL_RATE]
+ * and `active = false` to [ShaderClockMode.SUSPENDED].
+ */
+@Composable
+fun rememberPhononShaderClock(
+    active: Boolean = true,
+    speedMultiplier: Float = 1f
+): ShaderTimeSource = rememberPhononShaderClock(
+    mode = if (active) ShaderClockMode.FULL_RATE else ShaderClockMode.SUSPENDED,
+    speedMultiplier = speedMultiplier
+)
 
 /**
  * Zero-recomposition draw-phase speech prosody envelope combining asymmetrical
@@ -283,9 +355,10 @@ enum class AcousticOrbMode(val shaderCode: Float) {
 object PhononShaders {
 
     /**
-     * AGSL Shader 1: Ambient Acoustic Nebula / Liquid Silk Backdrop (API 33+).
-     * Reactive to theme palette, `u_amoledFactor` (pitch-black `#000000` abyssal troughs
-     * with concentrated jewel aurora filaments on AMOLED), tilt, time, and prosody energy.
+     * AGSL Shader 1: Tri-Aurora Ambient Acoustic Nebula / Liquid Silk Backdrop (API 33+).
+     * Reactive to all 9 creative palettes (`u_auroraA`, `u_auroraB`, `u_auroraC`, `u_accent`),
+     * `u_amoledFactor` (pitch-black `#000000` abyssal troughs with concentrated jewel filaments),
+     * tilt parallax, time, and prosody energy.
      */
     const val NEBULA_AGSL = """
         uniform float2 u_resolution;
@@ -296,6 +369,7 @@ object PhononShaders {
         uniform float3 u_bg;
         uniform float3 u_auroraA;
         uniform float3 u_auroraB;
+        uniform float3 u_auroraC;
         uniform float3 u_accent;
         uniform float u_isDark;
         uniform float u_amoledFactor;
@@ -307,9 +381,9 @@ object PhononShaders {
             float2 p = (uv - 0.5) * float2(aspect, 1.0);
 
             float2 tilt = float2(u_tiltX, u_tiltY);
-            p += tilt * 0.085;
+            p += tilt * 0.088;
 
-            float t = u_time * (0.20 + u_speakingEnergy * 0.34);
+            float t = u_time * (0.22 + u_speakingEnergy * 0.34);
 
             float2 q = p;
             q.x += 0.28 * sin(p.y * 2.4 + t * 1.15) + 0.14 * cos(p.x * 3.1 - t * 0.75);
@@ -317,28 +391,33 @@ object PhononShaders {
 
             float silk1 = 0.5 + 0.5 * sin(q.x * 3.3 + q.y * 2.4 + t);
             float silk2 = 0.5 + 0.5 * cos(q.x * 2.6 - q.y * 3.8 - t * 1.25);
-            float rawCurtain = smoothstep(0.16, 0.94, silk1 * 0.62 + silk2 * 0.38);
+            float silk3 = 0.5 + 0.5 * sin((q.x - q.y) * 2.9 + t * 0.82);
+            float rawCurtain = smoothstep(0.14, 0.94, silk1 * 0.52 + silk2 * 0.30 + silk3 * 0.18);
             float amoled = clamp(u_amoledFactor, 0.0, 1.0);
             float curtain = pow(max(rawCurtain, 0.0), mix(1.0, 2.85, amoled));
 
-            float2 focalA = float2(-0.18 + u_tiltX * 0.14, -0.22 + u_tiltY * 0.12);
-            float2 focalB = float2(0.22 - u_tiltX * 0.12, 0.28 - u_tiltY * 0.10);
-            float glowA = exp(-dot(p - focalA, p - focalA) * mix(2.4, 5.6, amoled));
+            float2 focalA = float2(-0.20 + u_tiltX * 0.14, -0.24 + u_tiltY * 0.12);
+            float2 focalB = float2(0.24 - u_tiltX * 0.12, 0.26 - u_tiltY * 0.10);
+            float2 focalC = float2(0.16 * sin(t * 0.65) + u_tiltX * 0.09, -0.06 + 0.14 * cos(t * 0.52));
+            float glowA = exp(-dot(p - focalA, p - focalA) * mix(2.3, 5.5, amoled));
             float glowB = exp(-dot(p - focalB, p - focalB) * mix(2.1, 5.1, amoled));
+            float glowC = exp(-dot(p - focalC, p - focalC) * mix(2.7, 5.8, amoled));
 
             float distBottom = length(p - float2(0.0, 0.36));
             float acousticWave = (0.5 + 0.5 * sin(distBottom * 18.0 - u_time * 4.4))
                 * exp(-distBottom * mix(2.8, 4.2, amoled)) * u_speakingEnergy;
 
             float3 nebula = mix(u_auroraA, u_auroraB, curtain);
+            nebula = mix(nebula, u_auroraC, clamp(silk3 * 0.55 + glowC * 0.42, 0.0, 0.82));
             nebula = mix(nebula, u_accent, clamp(acousticWave * 0.72 + glowB * 0.32 * u_speakingEnergy + amoled * curtain * 0.28, 0.0, 1.0));
 
-            float focalField = glowA * 0.68 + glowB * 0.58 + curtain * mix(0.36, 0.24 * (glowA + glowB + 0.15), amoled);
+            float focalField = glowA * 0.64 + glowB * 0.54 + glowC * 0.42
+                + curtain * mix(0.38, 0.24 * (glowA + glowB + glowC + 0.15), amoled);
             float abyssGate = mix(1.0, smoothstep(0.11, 0.36, focalField + acousticWave * 0.85), amoled);
 
-            float strength = (mix(0.16, 0.38, u_isDark) * focalField
+            float strength = (mix(0.18, 0.42, u_isDark) * focalField
                 + acousticWave * mix(0.14, 0.32, u_isDark)) * abyssGate;
-            float3 col = mix(u_bg, nebula, clamp(strength, 0.0, 0.78));
+            float3 col = mix(u_bg, nebula, clamp(strength, 0.0, 0.80));
 
             float vig = 1.0 - smoothstep(0.24, 1.28, length(p * float2(0.85, 0.95)));
             col = mix(col * mix(0.96, 0.84, u_isDark * (1.0 - amoled)), col, vig);
@@ -351,8 +430,6 @@ object PhononShaders {
     /**
      * AGSL Shader 2: French-Joint Spine Break & Museum Metallic Foil Dispersion
      * across 3D hardcover book jackets (API 33+).
-     * Modulates across the left 11% curved spine cylinder, French-joint hinge trough,
-     * and raised hardcover board ridge with champagne / pearlescent / cyan-silver dispersion.
      */
     const val HOLOGRAPHIC_FOIL_AGSL = """
         uniform float2 u_resolution;
@@ -366,8 +443,6 @@ object PhononShaders {
             float2 res = max(u_resolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
 
-            // Left 11% hardcover binding geometry: curved spine cylinder (0..0.080),
-            // French-joint hinge trough (0.080..0.102), and raised front-board ridge (~0.108).
             float spineRegion = 1.0 - smoothstep(0.076, 0.088, uv.x);
             float spineNormX = clamp(uv.x / 0.082, 0.0, 1.0);
             float spineDelta = (spineNormX - (0.42 - u_tiltX * 0.24)) * 3.4;
@@ -381,7 +456,6 @@ object PhononShaders {
             float ridgeDelta = (uv.x - 0.109) * 170.0;
             float boardRidge = exp(-(ridgeDelta * ridgeDelta)) * ridgeFacing;
 
-            // Flat front-board anisotropic sweep (independent from curved spine cylinder)
             float boardMask = smoothstep(0.096, 0.118, uv.x);
             float2 rawLight = float2(0.72 + u_tiltX * 0.58, 0.66 + u_tiltY * 0.56);
             float lightLen = length(rawLight);
@@ -394,7 +468,6 @@ object PhononShaders {
             float microGroove = 0.5 + 0.5 * sin((uv.x * 42.0 - uv.y * 26.0) + u_tiltX * 9.5);
             float foilAniso = exp(-bandDist * bandDist * 9.5) * (0.64 + 0.36 * microGroove) * boardMask;
 
-            // Museum hot-stamped champagne / pearlescent / cyan-silver metallic dispersion
             float dispPhase = clamp((proj - sweepCenter) * 3.4 + 0.5 + u_tiltX * 0.25, 0.0, 1.0);
             float3 champagne = float3(1.0, 0.905, 0.735);
             float3 pearlescent = float3(0.992, 0.965, 0.952);
@@ -491,9 +564,6 @@ object PhononShaders {
 
     /**
      * AGSL Shader 4: Optical Glass Dual-Edge Fresnel Rim Refraction & Inner Caustic Sheen (API 33+).
-     * Renders an angle-reactive directional specular catch-light along the rounded rim facing
-     * the tilt vector, an opposite-edge chromatic refractive counter-glow, and a subtle internal
-     * glass caustic sheen.
      */
     const val OPTICAL_GLASS_AGSL = """
         uniform float2 u_resolution;
@@ -627,6 +697,7 @@ private object AgslShadersApi33 {
         bg: Color,
         auroraA: Color,
         auroraB: Color,
+        auroraC: Color,
         accent: Color,
         isDark: Boolean,
         amoledFactor: Float
@@ -640,6 +711,7 @@ private object AgslShadersApi33 {
         rs.setFloatUniform("u_bg", bg.red, bg.green, bg.blue)
         rs.setFloatUniform("u_auroraA", auroraA.red, auroraA.green, auroraA.blue)
         rs.setFloatUniform("u_auroraB", auroraB.red, auroraB.green, auroraB.blue)
+        rs.setFloatUniform("u_auroraC", auroraC.red, auroraC.green, auroraC.blue)
         rs.setFloatUniform("u_accent", accent.red, accent.green, accent.blue)
         rs.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
         rs.setFloatUniform("u_amoledFactor", amoledFactor.coerceIn(0f, 1f))
@@ -743,7 +815,7 @@ private object AgslShadersApi33 {
 }
 
 /**
- * Applies the Ambient Acoustic Nebula / Liquid Silk Backdrop shader (API 33+ AGSL,
+ * Applies the Tri-Aurora Ambient Acoustic Nebula / Liquid Silk Backdrop shader (API 33+ AGSL,
  * API 29-32 zero-allocation Matrix-transformed RadialGradient GPU layers).
  *
  * Preserves deep `#000000` pitch-black abyssal troughs when `amoledFactor` approaches 1f.
@@ -758,8 +830,9 @@ fun Modifier.acousticNebulaBackdrop(
 ): Modifier = this.drawWithCache {
     val w = size.width.coerceAtLeast(1f)
     val h = size.height.coerceAtLeast(1f)
-    val auroraA = palette.highlightBg
-    val auroraB = palette.surfaceAlt
+    val auroraA = lerp(palette.highlightBg, palette.accentSecondary, if (palette.isDark) 0.36f else 0.24f)
+    val auroraB = palette.auroraSecondary
+    val auroraC = palette.auroraTertiary
     val accent = palette.playbackAccent
     val clampedAmoled = amoledFactor.coerceIn(0f, 1f)
 
@@ -772,14 +845,16 @@ fun Modifier.acousticNebulaBackdrop(
     // Pre-allocated API 29-32 multi-stop GPU shaders & matrices (zero allocations in onDrawBehind)
     val radiusA = maxOf(w, h) * (0.65f - 0.24f * clampedAmoled)
     val radiusB = maxOf(w, h) * (0.58f - 0.22f * clampedAmoled)
+    val radiusC = maxOf(w, h) * (0.50f - 0.18f * clampedAmoled)
     val matrixA = Matrix()
     val matrixB = Matrix()
+    val matrixC = Matrix()
     val gradA = RadialGradient(
         0f,
         0f,
         radiusA,
         intArrayOf(
-            auroraA.copy(alpha = if (palette.isDark) (0.54f - 0.08f * clampedAmoled) else 0.34f).toArgb(),
+            auroraA.copy(alpha = if (palette.isDark) (0.54f - 0.08f * clampedAmoled) else 0.32f).toArgb(),
             accent.copy(alpha = if (palette.isDark) (0.22f - 0.08f * clampedAmoled) else 0.12f).toArgb(),
             Color.Transparent.toArgb()
         ),
@@ -791,15 +866,27 @@ fun Modifier.acousticNebulaBackdrop(
         0f,
         radiusB,
         intArrayOf(
-            accent.copy(alpha = if (palette.isDark) (0.34f + 0.06f * clampedAmoled) else 0.18f).toArgb(),
-            auroraB.copy(alpha = if (palette.isDark) (0.28f - 0.14f * clampedAmoled) else 0.22f).toArgb(),
+            auroraB.copy(alpha = if (palette.isDark) (0.36f + 0.04f * clampedAmoled) else 0.20f).toArgb(),
+            accent.copy(alpha = if (palette.isDark) (0.22f - 0.10f * clampedAmoled) else 0.14f).toArgb(),
             Color.Transparent.toArgb()
         ),
         floatArrayOf(0f, 0.48f - 0.16f * clampedAmoled, 1f),
         Shader.TileMode.CLAMP
     )
+    val gradC = RadialGradient(
+        0f,
+        0f,
+        radiusC,
+        intArrayOf(
+            auroraC.copy(alpha = if (palette.isDark) (0.28f - 0.08f * clampedAmoled) else 0.16f).toArgb(),
+            Color.Transparent.toArgb()
+        ),
+        null,
+        Shader.TileMode.CLAMP
+    )
     val paintA = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = gradA }
     val paintB = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = gradB }
+    val paintC = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = gradC }
 
     onDrawBehind {
         val t = timeProvider()
@@ -820,6 +907,7 @@ fun Modifier.acousticNebulaBackdrop(
                 bg = palette.bg,
                 auroraA = auroraA,
                 auroraB = auroraB,
+                auroraC = auroraC,
                 accent = accent,
                 isDark = palette.isDark,
                 amoledFactor = clampedAmoled
@@ -828,7 +916,7 @@ fun Modifier.acousticNebulaBackdrop(
             drawRect(palette.bg)
             val driftA = 0.12f * sin(t * 0.35f)
             val driftB = 0.12f * cos(t * 0.28f)
-            val cxA = w * (0.28f + driftA - tx * 0.10f)
+            val cxA = w * (0.26f + driftA - tx * 0.10f)
             val cyA = h * (0.22f + driftB - ty * 0.08f)
             val pulse = (1f + energy * 0.16f * (0.5f + 0.5f * sin(t * 3.4f))) * (1f - 0.15f * clampedAmoled)
 
@@ -837,16 +925,234 @@ fun Modifier.acousticNebulaBackdrop(
             matrixA.postTranslate(cxA, cyA)
             gradA.setLocalMatrix(matrixA)
 
-            val cxB = w * (0.74f - driftB + tx * 0.10f)
-            val cyB = h * (0.74f - driftA + ty * 0.08f)
+            val cxB = w * (0.76f - driftB + tx * 0.10f)
+            val cyB = h * (0.72f - driftA + ty * 0.08f)
             matrixB.reset()
             matrixB.setScale(pulse, pulse)
             matrixB.postTranslate(cxB, cyB)
             gradB.setLocalMatrix(matrixB)
 
+            val cxC = w * (0.52f + 0.16f * sin(t * 0.44f) + tx * 0.07f)
+            val cyC = h * (0.44f + 0.12f * cos(t * 0.36f) - ty * 0.07f)
+            matrixC.reset()
+            matrixC.setScale(pulse * 0.92f, pulse * 0.92f)
+            matrixC.postTranslate(cxC, cyC)
+            gradC.setLocalMatrix(matrixC)
+
             val native = drawContext.canvas.nativeCanvas
             native.drawRect(0f, 0f, w, h, paintA)
             native.drawRect(0f, 0f, w, h, paintB)
+            native.drawRect(0f, 0f, w, h, paintC)
+        }
+    }
+}
+
+/**
+ * Floating 3D Parallax Constellation & Luminous Dust-Mote Particle Layer.
+ *
+ * Pre-allocates deterministic `FloatArray` star/bokeh coordinates, pre-linked constellation
+ * filament index pairs, and reusable `Path`/`Paint` handles inside `drawWithCache` so `onDrawBehind`
+ * performs ZERO object allocations per frame!
+ */
+fun Modifier.floatingConstellationParticles(
+    palette: ReaderPalette,
+    timeProvider: () -> Float,
+    speakingEnergyProvider: () -> Float = { 0f },
+    tiltXProvider: () -> Float = { 0f },
+    tiltYProvider: () -> Float = { 0f },
+    reducedMotion: Boolean = false
+): Modifier = this.drawWithCache {
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val particleCount = 34
+    val stride = 6
+    // Layout per particle: [normX, normY, depthZ (0.18..1.0), phaseRad, radiusPx, colorKind (0..3)]
+    val particleData = FloatArray(particleCount * stride)
+    var seed = 0x51F2A93Du.toInt()
+    fun nextUnit(): Float {
+        seed = seed xor (seed shl 13)
+        seed = seed xor (seed ushr 17)
+        seed = seed xor (seed shl 5)
+        return ((seed ushr 1) and 0x7FFFFF).toFloat() / 0x7FFFFF.toFloat()
+    }
+
+    for (i in 0 until particleCount) {
+        val base = i * stride
+        // Stratified golden-grid distribution so motes cover the studio evenly without clumping
+        val col = i % 6
+        val row = i / 6
+        val jitterX = 0.04f + 0.92f * ((col + 0.18f + 0.64f * nextUnit()) / 6f)
+        val jitterY = 0.04f + 0.92f * ((row + 0.16f + 0.68f * nextUnit()) / 6f)
+        val depthZ = when {
+            i < 8 -> 0.76f + 0.24f * nextUnit()    // Foreground luminous bokeh motes & 4-point focal stars
+            i < 24 -> 0.38f + 0.34f * nextUnit()   // Mid-plane constellation stars
+            else -> 0.16f + 0.20f * nextUnit()     // Deep-space fine stardust
+        }
+        particleData[base] = jitterX.coerceIn(0.03f, 0.97f)
+        particleData[base + 1] = jitterY.coerceIn(0.03f, 0.97f)
+        particleData[base + 2] = depthZ
+        particleData[base + 3] = nextUnit() * (2f * PI.toFloat())
+        particleData[base + 4] = when {
+            i < 5 -> (2.5f + 1.4f * nextUnit()).dp.toPx()   // Focal 4-point stars
+            i < 8 -> (5.5f + 4.0f * nextUnit()).dp.toPx()   // Soft foreground bokeh orbs
+            i < 24 -> (1.4f + 1.1f * nextUnit()).dp.toPx()  // Constellation nodes
+            else -> (0.9f + 0.7f * nextUnit()).dp.toPx()    // Fine stardust
+        }
+        particleData[base + 5] = (i % 4).toFloat()
+    }
+
+    // Pre-link mid-plane constellation star pairs (indices 0..23) within normalized proximity
+    val tempPairs = IntArray(48)
+    var pairLen = 0
+    val maxLinkDist = 0.25f
+    for (a in 0 until 22) {
+        val ax = particleData[a * stride]
+        val ay = particleData[a * stride + 1]
+        var linksForA = 0
+        for (b in (a + 1) until 24) {
+            if (pairLen >= tempPairs.size - 2 || linksForA >= 2) break
+            val bx = particleData[b * stride]
+            val by = particleData[b * stride + 1]
+            val dist = hypot(ax - bx, ay - by)
+            if (dist in 0.07f..maxLinkDist) {
+                tempPairs[pairLen++] = a
+                tempPairs[pairLen++] = b
+                linksForA++
+            }
+        }
+    }
+    val constellationPairs = tempPairs.copyOf(pairLen)
+
+    val liveX = FloatArray(particleCount)
+    val liveY = FloatArray(particleCount)
+    val liveTwinkle = FloatArray(particleCount)
+    val starFlarePath = android.graphics.Path()
+
+    val paletteColors = intArrayOf(
+        palette.foilAccent.toArgb(),
+        palette.accent.toArgb(),
+        palette.accentSecondary.toArgb(),
+        palette.auroraTertiary.toArgb()
+    )
+    val baseVisibility = if (palette.isDark) 1.0f else 0.62f
+
+    val filamentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.foilAccent.toArgb()
+        strokeWidth = 0.85.dp.toPx()
+        style = android.graphics.Paint.Style.STROKE
+    }
+    val bokehPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    val corePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    val flarePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 1.05.dp.toPx()
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+
+    val maxParallaxX = 24.dp.toPx()
+    val maxParallaxY = 18.dp.toPx()
+    val driftAmpX = 11.dp.toPx()
+    val driftAmpY = 9.dp.toPx()
+
+    onDrawBehind {
+        val t = if (reducedMotion) 0f else timeProvider()
+        val energy = speakingEnergyProvider().coerceIn(0f, 1f)
+        val tx = if (reducedMotion) 0f else tiltXProvider().coerceIn(-1f, 1f)
+        val ty = if (reducedMotion) 0f else tiltYProvider().coerceIn(-1f, 1f)
+        val native = drawContext.canvas.nativeCanvas
+
+        for (i in 0 until particleCount) {
+            val base = i * stride
+            val nx = particleData[base]
+            val ny = particleData[base + 1]
+            val depth = particleData[base + 2]
+            val phase = particleData[base + 3]
+
+            val driftX = if (reducedMotion) 0f else sin(t * (0.22f + depth * 0.24f) + phase) * driftAmpX * depth
+            val driftY = if (reducedMotion) 0f else cos(t * (0.18f + depth * 0.20f) + phase * 1.3f) * driftAmpY * depth
+            val parX = -tx * maxParallaxX * depth
+            val parY = -ty * maxParallaxY * depth
+
+            liveX[i] = (nx * w + driftX + parX).coerceIn(-20f, w + 20f)
+            liveY[i] = (ny * h + driftY + parY).coerceIn(-20f, h + 20f)
+            liveTwinkle[i] = if (reducedMotion) {
+                0.72f
+            } else {
+                (0.54f + 0.46f * (0.5f + 0.5f * sin(t * (1.25f + (i % 5) * 0.32f) + phase)) + energy * 0.20f)
+                    .coerceIn(0.25f, 1.0f)
+            }
+        }
+
+        // 1. Gossamer constellation threads connecting mid-depth stars
+        var pIdx = 0
+        val maxSpanPx = minOf(w, h) * 0.34f
+        while (pIdx < constellationPairs.size - 1) {
+            val a = constellationPairs[pIdx]
+            val b = constellationPairs[pIdx + 1]
+            pIdx += 2
+            val ax = liveX[a]
+            val ay = liveY[a]
+            val bx = liveX[b]
+            val by = liveY[b]
+            val d = hypot(ax - bx, ay - by)
+            if (d < maxSpanPx) {
+                val prox = (1f - d / maxSpanPx).coerceIn(0f, 1f)
+                val shimmer = (liveTwinkle[a] + liveTwinkle[b]) * 0.5f
+                val alpha = (prox * shimmer * baseVisibility * (0.20f + 0.16f * energy) * 255f)
+                    .toInt()
+                    .coerceIn(0, 115)
+                if (alpha > 3) {
+                    filamentPaint.alpha = alpha
+                    native.drawLine(ax, ay, bx, by, filamentPaint)
+                }
+            }
+        }
+
+        // 2. Bokeh dust motes, star cores & 4-point celestial cross-flares
+        for (i in 0 until particleCount) {
+            val base = i * stride
+            val radius = particleData[base + 4]
+            val colorSlot = particleData[base + 5].toInt().coerceIn(0, 3)
+            val rgb = paletteColors[colorSlot]
+            val tw = liveTwinkle[i]
+            val x = liveX[i]
+            val y = liveY[i]
+
+            if (i in 5..7) {
+                // Soft foreground luminous bokeh orb
+                bokehPaint.color = rgb
+                bokehPaint.alpha = (tw * baseVisibility * 0.16f * 255f).toInt().coerceIn(0, 68)
+                native.drawCircle(x, y, radius * 1.65f, bokehPaint)
+                bokehPaint.alpha = (tw * baseVisibility * 0.28f * 255f).toInt().coerceIn(0, 96)
+                native.drawCircle(x, y, radius * 0.78f, bokehPaint)
+            } else {
+                // Outer soft halo
+                bokehPaint.color = rgb
+                bokehPaint.alpha = (tw * baseVisibility * 0.24f * 255f).toInt().coerceIn(0, 110)
+                native.drawCircle(x, y, radius * 2.3f, bokehPaint)
+
+                // Crisp luminous star core
+                corePaint.color = if (i < 5 && palette.isDark) Color.White.toArgb() else rgb
+                corePaint.alpha = (tw * baseVisibility * 0.86f * 255f).toInt().coerceIn(0, 240)
+                native.drawCircle(x, y, radius, corePaint)
+
+                // 4-point celestial diamond flare on the 5 brightest focal stars
+                if (i < 5) {
+                    val arm = radius * (2.6f + 1.1f * tw)
+                    starFlarePath.rewind()
+                    starFlarePath.moveTo(x - arm, y)
+                    starFlarePath.lineTo(x + arm, y)
+                    starFlarePath.moveTo(x, y - arm)
+                    starFlarePath.lineTo(x, y + arm)
+                    flarePaint.color = rgb
+                    flarePaint.alpha = (tw * baseVisibility * 0.62f * 255f).toInt().coerceIn(0, 195)
+                    native.drawPath(starFlarePath, flarePaint)
+                }
+            }
         }
     }
 }
@@ -954,17 +1260,14 @@ fun Modifier.holographicFoilSheen(
             foilPaint.alpha = ((0.38f + 0.62f * tiltMag) * intensity * 255f)
                 .toInt()
                 .coerceIn(0, 220)
-            // Draw flat front-board foil independently from the French-joint spine trough
             native.drawRect(boardStartX, 0f, w, h, foilPaint)
 
-            // Draw curved spine cylinder specular sweep
             spineMatrix.reset()
             spineMatrix.setTranslate(-tx * spineEndX * 0.25f, 0f)
             spineCylGrad.setLocalMatrix(spineMatrix)
             spineCylPaint.alpha = ((0.35f + 0.45f * tiltMag) * intensity * 255f).toInt().coerceIn(0, 190)
             native.drawRect(0f, 0f, spineEndX, h, spineCylPaint)
 
-            // Independent raised hardcover board ridge catch-light at 10.9% width
             val ridgeX = w * 0.109f
             val ridgeAlpha = ((0.30f + 0.50f * (0.5f - tx * 0.5f)) * intensity * 255f).toInt().coerceIn(0, 200)
             ridgePaint.alpha = ridgeAlpha
@@ -1093,10 +1396,6 @@ fun Modifier.harmonicAcousticOrb(
 
 /**
  * Optical Glass Dual-Edge Fresnel Rim Refraction & Inner Caustic Sheen (`Modifier.opticalGlassBevel`).
- *
- * Renders an angle-reactive directional specular catch-light along the rim facing the tilt vector,
- * an opposite-edge chromatic refractive counter-glow, and a subtle internal glass caustic sheen.
- * Hardware AGSL on API 33+; zero-allocation pre-allocated Matrix-steered LinearGradients on API 29-32.
  */
 fun Modifier.opticalGlassBevel(
     palette: ReaderPalette,

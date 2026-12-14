@@ -55,6 +55,9 @@ struct DocumentNavigationAndStaleRejectionTests {
         #expect(presentation.canNavigateNextSection)
         #expect(presentation.canAddBookmark)
         #expect(presentation.isSearchEnabled)
+        #expect(!presentation.isPlaying)
+        #expect(!ReaderDocumentNavigationAdapter.isAudioPlaying(in: model))
+        #expect(!ReaderSidebarShellCapabilities(appModel: model).isPlaying)
 
         let actions = ReaderDocumentNavigationAdapter.makeActions(for: model, snapshot: snapshot)
         let queryBinding = ReaderDocumentNavigationAdapter.makeSearchQueryBinding(for: model, snapshot: snapshot)
@@ -70,6 +73,8 @@ struct DocumentNavigationAndStaleRejectionTests {
         // Step section -1 while playing -> shifts to section 0 and resumes playback (matching MainWindow::shiftSection)
         await model.readFrom(chunkIndex: 0)
         #expect(model.playback.isActive)
+        #expect(ReaderDocumentNavigationAdapter.isAudioPlaying(in: model))
+        #expect(ReaderSidebarShellCapabilities(appModel: model).isPlaying)
         let snapshotAtSec1 = ReaderDocumentNavigationAdapter.makeSnapshot(from: model)
         let actionsAtSec1 = ReaderDocumentNavigationAdapter.makeActions(for: model, snapshot: snapshotAtSec1)
         actionsAtSec1.onStepSection(-1)

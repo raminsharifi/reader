@@ -1,14 +1,51 @@
 package com.phonon.reader.model
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
-@Serializable
+/**
+ * Resilient JSON serializer for [ReaderThemeId] that preserves backward/forward compatibility
+ * across saved `library.json` files by falling back to [ReaderThemeId.DARK] on unknown names.
+ */
+object SafeReaderThemeIdSerializer : KSerializer<ReaderThemeId> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("com.phonon.reader.model.ReaderThemeId", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ReaderThemeId) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): ReaderThemeId {
+        val raw = runCatching { decoder.decodeString() }.getOrDefault("")
+        return ReaderThemeId.fromWireName(raw)
+    }
+}
+
+@Serializable(with = SafeReaderThemeIdSerializer::class)
 enum class ReaderThemeId {
     DARK,
     AMOLED,
-    LIGHT,
-    SEPIA
+    ABYSS,
+    SOLARIS,
+    SAKURA,
+    MATCHA,
+    NORDIC,
+    SEPIA,
+    LIGHT;
+
+    companion object {
+        fun fromWireName(raw: String?): ReaderThemeId {
+            if (raw.isNullOrBlank()) return DARK
+            val normalized = raw.trim().uppercase()
+            return runCatching { valueOf(normalized) }.getOrDefault(DARK)
+        }
+    }
 }
 
 @Serializable

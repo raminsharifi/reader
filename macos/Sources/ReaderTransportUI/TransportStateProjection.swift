@@ -354,8 +354,12 @@ public enum ReaderTransportProjection {
             return .regular
         }
         let scale = max(ReaderTypography.dynamicTypeMultiplier(for: dynamicTypeSize), 1.0)
-        let narrowThreshold: CGFloat = (showsTypographyControls ? 300 : 220) * scale
-        let compactThreshold: CGFloat = (showsTypographyControls ? 400 : 260) * scale
+        let narrowThreshold = ReadingAppearanceControlsView.narrowWidthThreshold(
+            showsTypographyControls: showsTypographyControls
+        ) * scale
+        let compactThreshold = ReadingAppearanceControlsView.compactWidthThreshold(
+            showsTypographyControls: showsTypographyControls
+        ) * scale
         if availableWidth < narrowThreshold {
             return .narrow
         }

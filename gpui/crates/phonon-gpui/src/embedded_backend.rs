@@ -26,7 +26,8 @@ use crate::backend::{
     ModelCatalogEntry, ModelSettings, PlaybackSnapshot, PlaybackStatus, ReaderBackendHandle,
     SearchHit, SectionBlock, SpeechChunk, TocItem, VoiceOption, WavExportProgress,
 };
-use crate::image_util::{synthesize_cover_png, synthesize_pdf_page_png};
+use crate::image_util::{synthesize_pdf_page_png, synthesize_seeded_cover_png};
+use crate::theme::{ReaderTheme, clamp_font_size};
 use crate::worker_runtime::strip_shorthand_ssh_prefix;
 
 #[derive(Clone)]
@@ -436,10 +437,12 @@ impl EmbeddedPhononBackend {
             .clone()
             .filter(|b| !b.is_empty())
             .or_else(|| {
-                Some(match format {
-                    DocumentFormat::Epub => synthesize_cover_png(168, 232, 0x142138, 0x6CA6FF),
-                    DocumentFormat::Pdf => synthesize_cover_png(168, 232, 0x231B16, 0xD97706),
-                })
+                Some(synthesize_seeded_cover_png(
+                    168,
+                    232,
+                    &parsed.metadata.title,
+                    &parsed.metadata.author,
+                ))
             });
 
         let sections: Vec<DocumentSection> = parsed
@@ -577,14 +580,12 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                         (tracked.cover_png.clone(), chunks)
                     })
                     .unwrap_or_else(|| {
-                        let fallback_cover = match format {
-                            DocumentFormat::Epub => {
-                                synthesize_cover_png(160, 224, 0x162033, 0x6CA6FF)
-                            }
-                            DocumentFormat::Pdf => {
-                                synthesize_cover_png(160, 224, 0x241B15, 0xF59E0B)
-                            }
-                        };
+                        let fallback_cover = synthesize_seeded_cover_png(
+                            160,
+                            224,
+                            &entry.title,
+                            &entry.author,
+                        );
                         (Some(fallback_cover), (entry.last_chunk_index + 1).max(1))
                     });
 
@@ -1521,6 +1522,31 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
     fn set_cuda_prompt_dismissed(&self, dismissed: bool) -> Result<()> {
         let mut patch = serde_json::Map::new();
         patch.insert("cuda_prompt_dismissed".into(), Value::Bool(dismissed));
+        self.service.update_preferences(&patch)?;
+        Ok(())
+    }
+
+    fn preferred_theme(&self) -> ReaderTheme {
+        let prefs = self.service.library().get_preferences();
+        ReaderTheme::from_id(&prefs.theme)
+    }
+
+    fn set_preferred_theme(&self, theme: ReaderTheme) -> Result<()> {
+        let mut patch = serde_json::Map::new();
+        patch.insert("theme".into(), Value::String(theme.as_id().to_string()));
+        self.service.update_preferences(&patch)?;
+        Ok(())
+    }
+
+    fn preferred_font_size_pt(&self) -> u8 {
+        let prefs = self.service.library().get_preferences();
+        clamp_font_size(prefs.font_size as i32)
+    }
+
+    fn set_preferred_font_size_pt(&self, size_pt: u8) -> Result<()> {
+        let clamped = clamp_font_size(i32::from(size_pt));
+        let mut patch = serde_json::Map::new();
+        patch.insert("font_size".into(), json!(u32::from(clamped)));
         self.service.update_preferences(&patch)?;
         Ok(())
     }

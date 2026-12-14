@@ -39,9 +39,15 @@ public enum ControlsAccessibilityID {
     public static let appearanceRoot = "reader.controls.appearance"
     public static let themeSelector = "reader.controls.appearance.theme"
     public static let themeMenuButton = "reader.controls.appearance.theme.menu"
+    public static let paletteStudioButton = "reader.controls.appearance.theme.studio"
+    public static let paletteStudioPopover = "reader.controls.appearance.theme.studio.popover"
 
     public static func themeOption(_ theme: ReaderTheme) -> String {
         "reader.controls.appearance.theme.\(theme.rawValue)"
+    }
+
+    public static func paletteStudioCard(_ theme: ReaderTheme) -> String {
+        "reader.controls.appearance.theme.studio.\(theme.rawValue)"
     }
 
     public static let typographyStepper = "reader.controls.appearance.typography"

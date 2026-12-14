@@ -80,8 +80,27 @@ type ChangeCallback = Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>
 type SubmitCallback = Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>;
 type CancelCallback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelFocusOutcome<F> {
+    /// Returns focus cleanly to the parent/root view's `FocusHandle` (never leaving window focus as `None`).
+    ReturnTo(F),
+    /// No explicit `return_focus` registered; retain valid focus rather than calling `window.blur()`.
+    RetainValidFocus,
+}
+
+/// Resolves the target focus handle when pressing `Escape` (`InputCancel`) inside a [`TextInput`],
+/// guaranteeing `window.blur()` is never invoked to drop window focus to `None`.
+#[inline]
+pub fn resolve_cancel_focus<F: Clone>(return_focus: Option<&F>) -> CancelFocusOutcome<F> {
+    match return_focus {
+        Some(target) => CancelFocusOutcome::ReturnTo(target.clone()),
+        None => CancelFocusOutcome::RetainValidFocus,
+    }
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
+    return_focus: Option<FocusHandle>,
     content: SharedString,
     placeholder: SharedString,
     selected_range: Range<usize>,
@@ -102,11 +121,30 @@ impl TextInput {
         placeholder: impl Into<SharedString>,
         initial_value: impl Into<SharedString>,
     ) -> Entity<Self> {
+        Self::build(cx, placeholder, initial_value, None)
+    }
+
+    pub fn new_with_return_focus(
+        cx: &mut App,
+        placeholder: impl Into<SharedString>,
+        initial_value: impl Into<SharedString>,
+        return_focus: FocusHandle,
+    ) -> Entity<Self> {
+        Self::build(cx, placeholder, initial_value, Some(return_focus))
+    }
+
+    fn build(
+        cx: &mut App,
+        placeholder: impl Into<SharedString>,
+        initial_value: impl Into<SharedString>,
+        return_focus: Option<FocusHandle>,
+    ) -> Entity<Self> {
         let initial: SharedString = initial_value.into();
         let len = initial.len();
         let placeholder = placeholder.into();
         cx.new(|cx| Self {
             focus_handle: cx.focus_handle(),
+            return_focus,
             content: initial,
             placeholder,
             selected_range: len..len,
@@ -120,6 +158,14 @@ impl TextInput {
             on_submit: None,
             on_cancel: None,
         })
+    }
+
+    pub fn set_return_focus(&mut self, focus_handle: FocusHandle) {
+        self.return_focus = Some(focus_handle);
+    }
+
+    pub fn return_focus(&self) -> Option<&FocusHandle> {
+        self.return_focus.as_ref()
     }
 
     pub fn text(&self) -> &str {
@@ -248,7 +294,16 @@ impl TextInput {
     }
 
     fn cancel(&mut self, _: &InputCancel, window: &mut Window, cx: &mut Context<Self>) {
-        window.blur(cx);
+        match resolve_cancel_focus(self.return_focus.as_ref()) {
+            CancelFocusOutcome::ReturnTo(target) => {
+                target.focus(window, cx);
+            }
+            CancelFocusOutcome::RetainValidFocus => {
+                if let Some(ancestor) = window.focus_lost_restore_target(cx) {
+                    ancestor.focus(window, cx);
+                }
+            }
+        }
         if let Some(cb) = self.on_cancel.as_ref() {
             cb(window, cx);
         }

@@ -3,6 +3,7 @@ package com.phonon.reader.ui.screens
 import android.graphics.Bitmap
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -112,6 +113,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -127,6 +129,7 @@ import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.SpeechChunk
 import com.phonon.reader.playback.PlaybackState
 import com.phonon.reader.ui.ExportUiState
+import com.phonon.reader.ui.components.IridescentPaletteGemButton
 import com.phonon.reader.ui.motion.PageTurnTransform
 import com.phonon.reader.ui.motion.Spatial3DMath
 import com.phonon.reader.ui.motion.SpatialParallaxState
@@ -185,6 +188,7 @@ fun ReaderScreen(
     onScrubChunk: (Int) -> Unit = onSentenceClick,
     onOpenBookmarks: () -> Unit = onOpenToc,
     onRequestExportWav: () -> Unit = onOpenAppearance,
+    onOpenPaletteStudio: () -> Unit = onOpenAppearance,
     shaderClock: ShaderTimeSource? = null,
     parallaxState: SpatialParallaxState? = null,
     prosodyEnvelope: SpeechProsodyEnvelope? = null
@@ -316,7 +320,7 @@ fun ReaderScreen(
     val topOverlayClearance = 82.dp +
         (if (isPdf) 48.dp else 0.dp) +
         (if (!errorOrBanner.isNullOrBlank()) 52.dp else 0.dp)
-    val bottomOverlayClearance = 192.dp + (if (showInlineRotaryDial) 128.dp else 0.dp)
+    val bottomOverlayClearance = 230.dp + (if (showInlineRotaryDial) 128.dp else 0.dp)
 
     val latestCanPrev by rememberUpdatedState(canGoPrevSection)
     val latestCanNext by rememberUpdatedState(canGoNextSection)
@@ -486,6 +490,7 @@ fun ReaderScreen(
                         LaunchedEffect(Unit) { isPdfZoomed = false }
                         ReaderTextContent(
                             section = section,
+                            totalSections = document.totalSections,
                             activeChunkIndex = playbackState.chunkIndex,
                             isPlaying = playbackState.isPlaying,
                             preferences = preferences,
@@ -537,6 +542,7 @@ fun ReaderScreen(
                             HorizontalDivider(color = palette.border)
                             ReaderTextContent(
                                 section = section,
+                                totalSections = document.totalSections,
                                 activeChunkIndex = playbackState.chunkIndex,
                                 isPlaying = playbackState.isPlaying,
                                 preferences = preferences,
@@ -764,6 +770,14 @@ fun ReaderScreen(
                         tint = palette.text,
                         tiltYDeg = 6f,
                         onClick = onOpenToc
+                    )
+                    IridescentPaletteGemButton(
+                        palette = palette,
+                        onClick = onOpenPaletteStudio,
+                        showLabel = false,
+                        gemSize = 30.dp,
+                        shaderClock = clock,
+                        parallaxState = parallax
                     )
                     Spatial3DHeaderIconButton(
                         icon = Icons.Rounded.Tune,
@@ -1388,6 +1402,7 @@ private fun findVisibleParagraphByKey(items: List<LazyListItemInfo>, targetKey: 
 @Composable
 private fun ReaderTextContent(
     section: DocumentSection,
+    totalSections: Int = 1,
     activeChunkIndex: Int,
     isPlaying: Boolean,
     preferences: ReaderPreferences,
@@ -1432,7 +1447,8 @@ private fun ReaderTextContent(
     LaunchedEffect(section.index, activeParagraphIndex) {
         if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
             val hasOcrHeader = isPdf && (section.needsOcr || section.chunks.isEmpty())
-            val targetItem = activeParagraphIndex + (if (hasOcrHeader) 1 else 0)
+            val headerItemCount = 1 + (if (hasOcrHeader) 1 else 0)
+            val targetItem = activeParagraphIndex + headerItemCount
             if (reducedMotion) {
                 listState.scrollToItem(index = targetItem, scrollOffset = -scrollAnchorOffsetPx)
             } else {
@@ -1587,6 +1603,10 @@ private fun ReaderTextContent(
                 }
             }
     ) {
+        val firstBodyParagraphIndex = remember(section) {
+            findOpeningDropCapParagraphIndex(section)
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -1598,6 +1618,18 @@ private fun ReaderTextContent(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 1. Editorial Chapter Astrolabe Crest & Ornamental Filigree Rule
+            item(key = "chapter-crest-${section.index}", contentType = "chapter_crest") {
+                EditorialChapterAstrolabeCrest(
+                    section = section,
+                    totalSections = totalSections,
+                    isPdf = isPdf,
+                    shaderClock = shaderClock,
+                    prosodyEnvelope = prosodyEnvelope,
+                    reducedMotion = reducedMotion
+                )
+            }
+
             if (isPdf && (section.needsOcr || section.chunks.isEmpty())) {
                 item(key = "ocr-banner-${section.index}", contentType = "ocr_banner") {
                     OcrActionBanner(
@@ -1616,27 +1648,451 @@ private fun ReaderTextContent(
                 contentType = { it.kind }
             ) { paragraph ->
                 val isParagraphActive = paragraph.index == activeParagraphIndex && paragraph.chunkIndices.isNotEmpty()
-                ParagraphSpotlightItem(
-                    paragraph = paragraph,
-                    section = section,
-                    activeChunkIndex = if (isParagraphActive) activeChunkIndex else -1,
-                    isParagraphActive = isParagraphActive,
-                    fontSizeSp = preferences.fontSizeSp,
-                    lineHeightMultiplier = preferences.lineHeightMultiplier,
-                    fontFamily = fontFamily,
-                    shaderClock = shaderClock,
-                    prosodyEnvelope = prosodyEnvelope,
-                    reducedMotion = reducedMotion,
-                    onActiveSentenceBounds = { localCenterY, spanH ->
-                        if (isParagraphActive) {
-                            activeSentenceLocalY.floatValue = localCenterY
-                            activeSentenceLocalSpan.floatValue = spanH
-                        }
-                    },
-                    onSentenceClick = onSentenceClick
-                )
+                val dropCapChar = if (paragraph.index == firstBodyParagraphIndex) {
+                    resolveParagraphDropCapLetter(paragraph, section)
+                } else {
+                    null
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ParagraphSpotlightItem(
+                        paragraph = paragraph,
+                        section = section,
+                        activeChunkIndex = if (isParagraphActive) activeChunkIndex else -1,
+                        isParagraphActive = isParagraphActive,
+                        fontSizeSp = preferences.fontSizeSp,
+                        lineHeightMultiplier = preferences.lineHeightMultiplier,
+                        fontFamily = fontFamily,
+                        dropCapLetter = dropCapChar,
+                        shaderClock = shaderClock,
+                        prosodyEnvelope = prosodyEnvelope,
+                        reducedMotion = reducedMotion,
+                        onActiveSentenceBounds = { localCenterY, spanH ->
+                            if (isParagraphActive) {
+                                activeSentenceLocalY.floatValue = localCenterY
+                                activeSentenceLocalSpan.floatValue = spanH
+                            }
+                        },
+                        onSentenceClick = onSentenceClick
+                    )
+                    if (paragraph.kind == BlockKind.HEADING && paragraph.headingLevel in 1..2) {
+                        OrnamentalFiligreeDivider(
+                            palette = palette,
+                            compact = true
+                        )
+                    }
+                }
+            }
+
+            // 3. End-of-Chapter Ornamental Filigree Colophon Tailpiece
+            if (section.paragraphs.isNotEmpty()) {
+                item(key = "chapter-tailpiece-${section.index}", contentType = "chapter_tailpiece") {
+                    OrnamentalFiligreeDivider(
+                        palette = palette,
+                        compact = false,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * Editorial Chapter Astrolabe Crest & Rubric Header.
+ * Renders a bespoke vector armillary astrolabe medallion flanked by symmetrical cubic-Bezier
+ * filigree scrollwork wings, chapter/page rubric, serif display title, and ornamental divider.
+ * Pre-allocates all `Path` and `Paint` handles inside `drawWithCache` (ZERO `onDraw` allocations!).
+ */
+@Composable
+private fun EditorialChapterAstrolabeCrest(
+    section: DocumentSection,
+    totalSections: Int,
+    isPdf: Boolean,
+    shaderClock: ShaderTimeSource,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean
+) {
+    val palette = LocalReaderPalette.current
+    val unitLabel = if (isPdf) {
+        "PAGE ${section.pageNumber ?: (section.index + 1)} OF ${totalSections.coerceAtLeast(1)}"
+    } else {
+        "CHAPTER ${section.index + 1} OF ${totalSections.coerceAtLeast(1)}"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Bespoke Celestial Astrolabe & Filigree Wings Vector Canvas (ZERO onDraw allocations!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .drawWithCache {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val rOuter = (size.height * 0.42f).coerceAtLeast(12f)
+                    val rInner = rOuter * 0.58f
+
+                    val wingPath = Path().apply {
+                        val wingSpan = (size.width * 0.34f).coerceAtMost(132.dp.toPx())
+                        val gap = rOuter + 8.dp.toPx()
+                        // Left S-curve filigree wing + curl volute
+                        moveTo(cx - gap, cy)
+                        cubicTo(
+                            cx - gap - wingSpan * 0.30f,
+                            cy - rOuter * 0.72f,
+                            cx - gap - wingSpan * 0.65f,
+                            cy + rOuter * 0.55f,
+                            cx - gap - wingSpan,
+                            cy
+                        )
+                        moveTo(cx - gap - 4.dp.toPx(), cy + 3.dp.toPx())
+                        quadTo(
+                            cx - gap - wingSpan * 0.42f,
+                            cy + rOuter * 0.45f,
+                            cx - gap - wingSpan * 0.72f,
+                            cy + 1.dp.toPx()
+                        )
+
+                        // Right S-curve filigree wing + curl volute
+                        moveTo(cx + gap, cy)
+                        cubicTo(
+                            cx + gap + wingSpan * 0.30f,
+                            cy - rOuter * 0.72f,
+                            cx + gap + wingSpan * 0.65f,
+                            cy + rOuter * 0.55f,
+                            cx + gap + wingSpan,
+                            cy
+                        )
+                        moveTo(cx + gap + 4.dp.toPx(), cy + 3.dp.toPx())
+                        quadTo(
+                            cx + gap + wingSpan * 0.42f,
+                            cy + rOuter * 0.45f,
+                            cx + gap + wingSpan * 0.72f,
+                            cy + 1.dp.toPx()
+                        )
+                    }
+
+                    val ringPath = Path().apply {
+                        addCircle(cx, cy, rOuter, Path.Direction.CW)
+                        addCircle(cx, cy, rInner, Path.Direction.CW)
+                        addOval(
+                            RectF(cx - rOuter * 1.28f, cy - rInner * 0.65f, cx + rOuter * 1.28f, cy + rInner * 0.65f),
+                            Path.Direction.CW
+                        )
+                    }
+
+                    val starRosePath = Path()
+                    val diamondNodesPath = Path().apply {
+                        val d = 2.4.dp.toPx()
+                        val lx = cx - rOuter - 12.dp.toPx()
+                        val rx = cx + rOuter + 12.dp.toPx()
+                        moveTo(lx, cy - d); lineTo(lx + d, cy); lineTo(lx, cy + d); lineTo(lx - d, cy); close()
+                        moveTo(rx, cy - d); lineTo(rx + d, cy); lineTo(rx, cy + d); lineTo(rx - d, cy); close()
+                    }
+
+                    val haloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            cx,
+                            cy,
+                            rOuter * 1.8f,
+                            intArrayOf(
+                                palette.foilAccent.copy(alpha = if (palette.isDark) 0.24f else 0.16f).toArgb(),
+                                Color.Transparent.toArgb()
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    val wingPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.05.dp.toPx()
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                        color = palette.accentSecondary.copy(alpha = if (palette.isDark) 0.58f else 0.48f).toArgb()
+                    }
+                    val foilStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.15.dp.toPx()
+                        color = palette.foilAccent.copy(alpha = if (palette.isDark) 0.85f else 0.78f).toArgb()
+                    }
+                    val foilFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                        color = palette.accent.copy(alpha = 0.85f).toArgb()
+                    }
+
+                    onDrawBehind {
+                        val native = drawContext.canvas.nativeCanvas
+                        val t = if (reducedMotion) 0f else shaderClock.timeSeconds()
+                        val energy = if (reducedMotion) 0.1f else prosodyEnvelope.sampleEnergy(t)
+                        val spin = if (reducedMotion) 0f else t * 0.28f
+
+                        native.drawCircle(cx, cy, rOuter * (1.5f + 0.35f * energy), haloPaint)
+                        native.drawPath(wingPath, wingPaint)
+                        native.drawPath(ringPath, foilStrokePaint)
+                        native.drawPath(diamondNodesPath, foilFillPaint)
+
+                        // 8-point compass star rose
+                        starRosePath.rewind()
+                        val points = 8
+                        for (i in 0 until points * 2) {
+                            val a = spin + i * (PI.toFloat() / points)
+                            val rad = if (i % 2 == 0) rOuter * 0.90f else rInner * 0.36f
+                            val px = cx + cos(a) * rad
+                            val py = cy + sin(a) * rad
+                            if (i == 0) starRosePath.moveTo(px, py) else starRosePath.lineTo(px, py)
+                        }
+                        starRosePath.close()
+                        native.drawPath(starRosePath, foilStrokePaint)
+                        native.drawCircle(cx, cy, 2.2.dp.toPx(), foilFillPaint)
+                    }
+                }
+        )
+
+        Text(
+            text = "$unitLabel · ${section.totalChunks} SENTENCES",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.8.sp,
+            color = palette.accent,
+            textAlign = TextAlign.Center
+        )
+
+        if (section.title.isNotBlank()) {
+            Text(
+                text = section.title,
+                fontFamily = FontFamily.Serif,
+                fontSize = 21.sp,
+                lineHeight = 27.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.readerFg,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+        }
+
+        OrnamentalFiligreeDivider(
+            palette = palette,
+            compact = false
+        )
+    }
+}
+
+/**
+ * Symmetrical Ornamental Filigree Rule & Colophon Tailpiece.
+ * Pre-allocates Bezier scroll paths and diamond finials inside `drawWithCache` (ZERO `onDraw` allocations!).
+ */
+@Composable
+private fun OrnamentalFiligreeDivider(
+    palette: ReaderPalette,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (compact) 14.dp else 20.dp)
+            .drawWithCache {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val halfSpan = (size.width * (if (compact) 0.28f else 0.38f)).coerceAtLeast(36f)
+                val diamondR = if (compact) 2.8.dp.toPx() else 4.0.dp.toPx()
+
+                val rulePath = Path().apply {
+                    // Left & right tapered filigree rules + S-scroll curls
+                    moveTo(cx - diamondR * 2.4f, cy)
+                    lineTo(cx - halfSpan, cy)
+                    moveTo(cx + diamondR * 2.4f, cy)
+                    lineTo(cx + halfSpan, cy)
+
+                    if (!compact) {
+                        val curlW = 16.dp.toPx()
+                        val curlH = 4.2.dp.toPx()
+                        moveTo(cx - diamondR * 2.2f, cy)
+                        cubicTo(cx - diamondR * 2.2f - curlW * 0.4f, cy - curlH, cx - diamondR * 2.2f - curlW * 0.7f, cy + curlH, cx - diamondR * 2.2f - curlW, cy)
+                        moveTo(cx + diamondR * 2.2f, cy)
+                        cubicTo(cx + diamondR * 2.2f + curlW * 0.4f, cy - curlH, cx + diamondR * 2.2f + curlW * 0.7f, cy + curlH, cx + diamondR * 2.2f + curlW, cy)
+                    }
+                }
+                val gemPath = Path().apply {
+                    moveTo(cx, cy - diamondR)
+                    lineTo(cx + diamondR * 1.25f, cy)
+                    lineTo(cx, cy + diamondR)
+                    lineTo(cx - diamondR * 1.25f, cy)
+                    close()
+
+                    val pip = diamondR * 0.52f
+                    val pxL = cx - diamondR * 2.1f
+                    val pxR = cx + diamondR * 2.1f
+                    addCircle(pxL, cy, pip, Path.Direction.CW)
+                    addCircle(pxR, cy, pip, Path.Direction.CW)
+                }
+
+                val rulePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 0.95.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    color = palette.foilAccent.copy(alpha = if (palette.isDark) 0.52f else 0.62f).toArgb()
+                }
+                val gemPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.FILL
+                    color = palette.accentSecondary.copy(alpha = if (palette.isDark) 0.78f else 0.72f).toArgb()
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    native.drawPath(rulePath, rulePaint)
+                    native.drawPath(gemPath, gemPaint)
+                }
+            }
+    )
+}
+
+internal fun findOpeningDropCapParagraphIndex(section: DocumentSection): Int {
+    val openingBody = section.paragraphs.firstOrNull { para ->
+        para.kind == BlockKind.PARAGRAPH && para.text.trim().length >= 24
+    } ?: return -1
+    return if (resolveParagraphDropCapLetter(openingBody, section) != null) {
+        openingBody.index
+    } else {
+        -1
+    }
+}
+
+internal fun resolveParagraphDropCapLetter(
+    paragraph: ParagraphBlock,
+    section: DocumentSection
+): Char? {
+    if (paragraph.kind != BlockKind.PARAGRAPH || paragraph.text.trim().length < 24) return null
+    val firstChunkIdx = paragraph.chunkIndices.firstOrNull() ?: return null
+    val firstChunkText = section.chunks.getOrNull(firstChunkIdx)?.text ?: return null
+    if (firstChunkText.length < 2) return null
+    val leading = firstChunkText[0]
+    return if (leading.isLetter()) leading.uppercaseChar() else null
+}
+
+internal fun renderDropCapAwareChunkText(
+    chunkText: String,
+    chunkPositionInParagraph: Int,
+    dropCapLetter: Char?
+): String {
+    return if (
+        chunkPositionInParagraph == 0 &&
+        dropCapLetter != null &&
+        chunkText.length >= 2 &&
+        chunkText[0].isLetter()
+    ) {
+        chunkText.drop(1)
+    } else {
+        chunkText
+    }
+}
+
+internal fun isDropCapMedallionActive(
+    isParagraphActive: Boolean,
+    paragraph: ParagraphBlock,
+    activeChunkIndex: Int
+): Boolean {
+    val openingChunkIndex = paragraph.chunkIndices.firstOrNull() ?: return false
+    return isParagraphActive && openingChunkIndex == activeChunkIndex
+}
+
+/**
+ * Illuminated Manuscript Drop-Cap Medallion Tile framing the opening narrative paragraph of a chapter.
+ * Pre-allocates gilded double-border cartouche, corner diamond fleurons, and radial filigree rosette
+ * inside `drawWithCache` (ZERO `onDraw` allocations!).
+ */
+@Composable
+private fun IlluminatedDropCapFrame(
+    letter: Char,
+    isHighlighted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalReaderPalette.current
+    Box(
+        modifier = modifier
+            .padding(end = 10.dp, top = 2.dp)
+            .size(width = 44.dp, height = 48.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val r = 9.dp.toPx()
+                val inset = 3.2.dp.toPx()
+
+                val rosettePath = Path().apply {
+                    val rad = minOf(w, h) * 0.36f
+                    addCircle(cx, cy, rad, Path.Direction.CW)
+                    for (i in 0 until 8) {
+                        val a = i * (PI.toFloat() * 0.25f)
+                        moveTo(cx + cos(a) * rad * 0.45f, cy + sin(a) * rad * 0.45f)
+                        lineTo(cx + cos(a) * rad, cy + sin(a) * rad)
+                    }
+                    // Corner diamond fleurons
+                    val d = 2.2.dp.toPx()
+                    val corners = floatArrayOf(inset, inset, w - inset, inset, inset, h - inset, w - inset, h - inset)
+                    var c = 0
+                    while (c < corners.size) {
+                        val x = corners[c]
+                        val y = corners[c + 1]
+                        addCircle(x, y, d * 0.6f, Path.Direction.CW)
+                        c += 2
+                    }
+                }
+
+                val topHighlightAlpha = if (isHighlighted) {
+                    if (palette.isDark) 0.88f else 0.72f
+                } else {
+                    if (palette.isDark) 0.56f else 0.40f
+                }
+                val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        w,
+                        h,
+                        intArrayOf(
+                            palette.highlightBg.copy(alpha = topHighlightAlpha).toArgb(),
+                            palette.surfaceAlt.copy(alpha = 0.90f).toArgb()
+                        ),
+                        null,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val outerBorderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = (if (isHighlighted) 1.6.dp else 1.2.dp).toPx()
+                    color = (if (isHighlighted) palette.playbackAccent else palette.foilAccent.copy(alpha = 0.80f)).toArgb()
+                }
+                val filigreePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 0.75.dp.toPx()
+                    color = (if (isHighlighted) palette.playbackAccent.copy(alpha = 0.58f) else palette.accentSecondary.copy(alpha = 0.44f)).toArgb()
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    native.drawRoundRect(0.6f, 0.6f, w - 0.6f, h - 0.6f, r, r, fillPaint)
+                    native.drawRoundRect(0.6f, 0.6f, w - 0.6f, h - 0.6f, r, r, outerBorderPaint)
+                    native.drawRoundRect(inset, inset, w - inset, h - inset, r * 0.65f, r * 0.65f, filigreePaint)
+                    native.drawPath(rosettePath, filigreePaint)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = letter.toString(),
+            fontFamily = FontFamily.Serif,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isHighlighted) palette.playbackAccent else palette.accent
+        )
     }
 }
 
@@ -1838,6 +2294,7 @@ private fun ParagraphSpotlightItem(
     fontSizeSp: Float,
     lineHeightMultiplier: Float,
     fontFamily: FontFamily,
+    dropCapLetter: Char? = null,
     shaderClock: ShaderTimeSource,
     prosodyEnvelope: SpeechProsodyEnvelope,
     reducedMotion: Boolean,
@@ -1883,12 +2340,26 @@ private fun ParagraphSpotlightItem(
     val latestSentenceClick by rememberUpdatedState(onSentenceClick)
     val latestReportBounds by rememberUpdatedState(onActiveSentenceBounds)
 
-    val (annotated, chunkCharRanges) = remember(section, paragraph, activeChunkIndex, palette, baseWeight, baseStyle) {
+    val (annotated, chunkCharRanges) = remember(
+        section,
+        paragraph,
+        activeChunkIndex,
+        palette,
+        baseWeight,
+        baseStyle,
+        dropCapLetter
+    ) {
         val ranges = HashMap<Int, IntRange>(paragraph.chunkIndices.size)
         val built = buildAnnotatedString {
             paragraph.chunkIndices.forEachIndexed { idx, chunkIdx ->
                 val chunk = section.chunks.getOrNull(chunkIdx) ?: return@forEachIndexed
-                if (idx > 0) append(" ")
+                val renderedChunkText = renderDropCapAwareChunkText(
+                    chunkText = chunk.text,
+                    chunkPositionInParagraph = idx,
+                    dropCapLetter = dropCapLetter
+                )
+                if (renderedChunkText.isEmpty()) return@forEachIndexed
+                if (this.length > 0) append(" ")
                 val startOffset = this.length
                 val isActive = chunkIdx == activeChunkIndex
                 val spanStyle = if (isActive) {
@@ -1928,7 +2399,7 @@ private fun ParagraphSpotlightItem(
                         }
                     )
                 )
-                append(chunk.text)
+                append(renderedChunkText)
                 pop()
                 val endOffset = (this.length - 1).coerceAtLeast(startOffset)
                 ranges[chunkIdx] = startOffset..endOffset
@@ -2048,6 +2519,17 @@ private fun ParagraphSpotlightItem(
                 bottom = 9.dp
             )
     ) {
+        if (dropCapLetter != null) {
+            val isDropCapActive = isDropCapMedallionActive(
+                isParagraphActive = isParagraphActive,
+                paragraph = paragraph,
+                activeChunkIndex = activeChunkIndex
+            )
+            IlluminatedDropCapFrame(
+                letter = dropCapLetter,
+                isHighlighted = isDropCapActive
+            )
+        }
         if (paragraph.kind == BlockKind.LIST_ITEM) {
             Text(
                 text = "•  ",
@@ -2660,6 +3142,17 @@ private fun SpatialGlassTransportDock(
             }
         }
 
+        // Wide-Band Live Dual-Ribbon Cubic-Bezier Harmonic Oscilloscope embedded across the dock
+        WideBandHarmonicOscilloscope(
+            palette = palette,
+            speed = preferences.speed,
+            isPlaying = playbackState.isPlaying,
+            isBuffering = playbackState.isBuffering,
+            shaderClock = shaderClock,
+            prosodyEnvelope = prosodyEnvelope,
+            reducedMotion = reducedMotion
+        )
+
         // Refractive Glass Lens Chapter Scrubber with Sentence Micro-Markers & Floating 3D Callout Badge
         SpatialChapterScrubber(
             chunks = section.chunks,
@@ -2825,6 +3318,219 @@ private fun SpatialGlassTransportDock(
         }
         }
     }
+}
+
+/**
+ * Wide-Band Live Dual-Ribbon Cubic-Bezier Harmonic Oscilloscope Canvas embedded across
+ * the floating 3D glass transport dock.
+ *
+ * Synthesizes two counter-phased cubic-Bezier harmonic ribbons dancing smoothly with
+ * [SpeechProsodyEnvelope] and narration speed (`Path.rewind()` + pre-allocated `Paint`s —
+ * ZERO per-frame object allocations!).
+ */
+@Composable
+private fun WideBandHarmonicOscilloscope(
+    palette: ReaderPalette,
+    speed: Float,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    shaderClock: ShaderTimeSource,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean
+) {
+    val wellShape = RoundedCornerShape(13.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(wellShape)
+            .background(palette.bg.copy(alpha = if (palette.isDark) 0.48f else 0.62f))
+            .border(0.85.dp, palette.glassBorder, wellShape)
+            .drawWithCache {
+                val w = size.width.coerceAtLeast(2f)
+                val h = size.height.coerceAtLeast(2f)
+                val midY = h * 0.5f
+                val padX = 8.dp.toPx()
+                val usableW = (w - padX * 2f).coerceAtLeast(4f)
+
+                val ribbonPathA = Path()
+                val ribbonFillPathA = Path()
+                val ribbonPathB = Path()
+
+                val baselinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.border.copy(alpha = 0.65f).toArgb()
+                    strokeWidth = 0.85.dp.toPx()
+                }
+                val tickPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palette.textMuted.copy(alpha = 0.30f).toArgb()
+                    strokeWidth = 0.85.dp.toPx()
+                }
+                val fillPaintA = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.FILL
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        w,
+                        0f,
+                        intArrayOf(
+                            palette.playbackAccent.copy(alpha = 0.04f).toArgb(),
+                            palette.playbackAccent.copy(alpha = if (palette.isDark) 0.24f else 0.18f).toArgb(),
+                            palette.accentSecondary.copy(alpha = if (palette.isDark) 0.22f else 0.16f).toArgb(),
+                            palette.playbackAccent.copy(alpha = 0.04f).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.35f, 0.68f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val strokePaintA = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.8.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    shader = LinearGradient(
+                        padX,
+                        0f,
+                        w - padX,
+                        0f,
+                        intArrayOf(
+                            palette.accent.toArgb(),
+                            palette.foilAccent.toArgb(),
+                            palette.playbackAccent.toArgb()
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val strokePaintB = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.25.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    shader = LinearGradient(
+                        padX,
+                        0f,
+                        w - padX,
+                        0f,
+                        intArrayOf(
+                            palette.accentSecondary.copy(alpha = 0.72f).toArgb(),
+                            palette.auroraTertiary.copy(alpha = 0.85f).toArgb(),
+                            palette.accentSecondary.copy(alpha = 0.72f).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val pearlPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.FILL
+                    color = palette.foilAccent.toArgb()
+                }
+
+                onDrawBehind {
+                    val native = drawContext.canvas.nativeCanvas
+                    val t = if (reducedMotion) 0.35f else shaderClock.timeSeconds()
+                    val energy = prosodyEnvelope.sampleEnergy(t).coerceIn(0f, 1f)
+                    val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+
+                    // Studio horizon baseline & precision dB micro-ticks
+                    native.drawLine(padX, midY, w - padX, midY, baselinePaint)
+                    val tickCount = 16
+                    val tickHalf = 2.2.dp.toPx()
+                    for (i in 0..tickCount) {
+                        val tx = padX + usableW * (i.toFloat() / tickCount)
+                        native.drawLine(tx, midY - tickHalf, tx, midY + tickHalf, tickPaint)
+                    }
+
+                    val activeMotion = isPlaying || isBuffering || prosodyEnvelope.isRingingDown
+                    val maxAmp = (h * 0.40f) * (if (activeMotion) (0.18f + 0.82f * energy) else 0.11f)
+                    val freqA = 2.6f + 0.85f * safeSpeed
+                    val freqB = 3.9f + 1.10f * safeSpeed
+                    val phaseA = t * (3.6f + 1.8f * safeSpeed)
+                    val phaseB = -t * (2.9f + 1.5f * safeSpeed)
+
+                    val segments = 16
+                    val stepU = 1f / segments
+
+                    ribbonPathA.rewind()
+                    ribbonFillPathA.rewind()
+                    ribbonPathB.rewind()
+
+                    val startX = padX
+                    val startYA = sampleOscilloscopeWaveA(0f, midY, maxAmp, freqA, phaseA)
+                    val startYB = sampleOscilloscopeWaveB(0f, midY, maxAmp, freqB, phaseB)
+                    ribbonPathA.moveTo(startX, startYA)
+                    ribbonFillPathA.moveTo(startX, midY)
+                    ribbonFillPathA.lineTo(startX, startYA)
+                    ribbonPathB.moveTo(startX, startYB)
+
+                    for (s in 0 until segments) {
+                        val u0 = s * stepU
+                        val u1 = (s + 1) * stepU
+                        val uMidA = u0 + stepU * 0.34f
+                        val uMidB = u0 + stepU * 0.66f
+
+                        val x1 = padX + usableW * u1
+                        val cx1 = padX + usableW * uMidA
+                        val cx2 = padX + usableW * uMidB
+
+                        val yA1 = sampleOscilloscopeWaveA(u1, midY, maxAmp, freqA, phaseA)
+                        val cyA1 = sampleOscilloscopeWaveA(uMidA, midY, maxAmp, freqA, phaseA)
+                        val cyA2 = sampleOscilloscopeWaveA(uMidB, midY, maxAmp, freqA, phaseA)
+                        ribbonPathA.cubicTo(cx1, cyA1, cx2, cyA2, x1, yA1)
+                        ribbonFillPathA.cubicTo(cx1, cyA1, cx2, cyA2, x1, yA1)
+
+                        val yB1 = sampleOscilloscopeWaveB(u1, midY, maxAmp, freqB, phaseB)
+                        val cyB1 = sampleOscilloscopeWaveB(uMidA, midY, maxAmp, freqB, phaseB)
+                        val cyB2 = sampleOscilloscopeWaveB(uMidB, midY, maxAmp, freqB, phaseB)
+                        ribbonPathB.cubicTo(cx1, cyB1, cx2, cyB2, x1, yB1)
+                    }
+
+                    ribbonFillPathA.lineTo(padX + usableW, midY)
+                    ribbonFillPathA.close()
+
+                    native.drawPath(ribbonFillPathA, fillPaintA)
+                    native.drawPath(ribbonPathB, strokePaintB)
+                    native.drawPath(ribbonPathA, strokePaintA)
+
+                    // Luminous harmonic crest pearls at quarter, center & three-quarter nodes
+                    if (energy > 0.14f) {
+                        pearlPaint.alpha = ((0.40f + 0.60f * energy) * 255f).toInt().coerceIn(0, 235)
+                        val r = (1.5.dp.toPx() + 0.9.dp.toPx() * energy)
+                        for (n in 1..3) {
+                            val nu = n * 0.25f
+                            native.drawCircle(
+                                padX + usableW * nu,
+                                sampleOscilloscopeWaveA(nu, midY, maxAmp, freqA, phaseA),
+                                r,
+                                pearlPaint
+                            )
+                        }
+                    }
+                }
+            }
+    )
+}
+
+private fun sampleOscilloscopeWaveA(
+    u: Float,
+    midY: Float,
+    maxAmp: Float,
+    freqA: Float,
+    phaseA: Float
+): Float {
+    val env = sin(u * PI.toFloat())
+    val carrier = sin(u * freqA * 2f * PI.toFloat() - phaseA)
+    val mod = 0.68f + 0.32f * cos(u * 5.2f + phaseA * 0.45f)
+    return midY - env * maxAmp * carrier * mod
+}
+
+private fun sampleOscilloscopeWaveB(
+    u: Float,
+    midY: Float,
+    maxAmp: Float,
+    freqB: Float,
+    phaseB: Float
+): Float {
+    val env = sin(u * PI.toFloat())
+    val carrier = cos(u * freqB * 2f * PI.toFloat() + phaseB)
+    return midY + env * (maxAmp * 0.72f) * carrier
 }
 
 @Composable

@@ -37,9 +37,6 @@ public struct PlaybackProgressIndicator: View {
 
     public var body: some View {
         let barHeight: CGFloat = style.accessibility.prefersEmphasizedBorders ? 5 : 4
-        let fillColor = isSelectionProgress
-            ? style.palette.playbackAccent.color
-            : style.palette.accent.color
 
         GeometryReader { proxy in
             let width = max(proxy.size.width, 0)
@@ -49,10 +46,18 @@ public struct PlaybackProgressIndicator: View {
 
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(style.palette.border.color)
+                    .fill(style.palette.border.color.opacity(0.65))
 
                 Capsule(style: .continuous)
-                    .fill(fillColor)
+                    .fill(
+                        LinearGradient(
+                            colors: isSelectionProgress
+                                ? [style.palette.playbackAccent.color, style.palette.foilAccent.color]
+                                : [style.palette.accent.color, style.palette.auroraSecondary.color, style.palette.foilAccent.color],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
                     .frame(width: max(fillWidth, fraction > 0 || isIndeterminate ? barHeight : 0))
                     .opacity(isIndeterminate ? 0.72 : 1.0)
                     .animation(

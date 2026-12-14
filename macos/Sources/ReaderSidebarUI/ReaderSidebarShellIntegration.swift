@@ -126,6 +126,14 @@ public struct ReaderSidebarShellCapabilities {
             && appModel.document.hasSections
     }
 
+    /// Whether speech playback is actively narrating audio (driving live wave indicators).
+    public var isPlaying: Bool {
+        appModel.isWorkerReady
+            && !appModel.isShutDown
+            && !appModel.document.isOpening
+            && appModel.playback.state == .playing
+    }
+
     /// Whether the Speech Queue panel toggle should be enabled (active document open).
     public var canToggleQueuePanel: Bool {
         appModel.document.hasDocument

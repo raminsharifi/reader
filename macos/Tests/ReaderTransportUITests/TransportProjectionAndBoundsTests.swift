@@ -390,8 +390,37 @@ struct TransportProjectionAndBoundsTests {
     func appearanceLayoutTierResolution() {
         #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: nil) == .regular)
         #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: 460) == .regular)
+        #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: 448) == .regular)
+        #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: 440) == .compact)
         #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: 340) == .compact)
         #expect(ReaderTransportProjection.resolveAppearanceLayoutTier(availableWidth: 260) == .narrow)
+
+        // Without typography controls (8-palette gem strip + Palette Studio button alone ~305 pt)
+        #expect(
+            ReaderTransportProjection.resolveAppearanceLayoutTier(
+                availableWidth: 320,
+                showsTypographyControls: false
+            ) == .regular
+        )
+        #expect(
+            ReaderTransportProjection.resolveAppearanceLayoutTier(
+                availableWidth: 312,
+                showsTypographyControls: false
+            ) == .regular
+        )
+        #expect(
+            ReaderTransportProjection.resolveAppearanceLayoutTier(
+                availableWidth: 305,
+                showsTypographyControls: false
+            ) == .compact
+        )
+        #expect(
+            ReaderTransportProjection.resolveAppearanceLayoutTier(
+                availableWidth: 210,
+                showsTypographyControls: false
+            ) == .narrow
+        )
+
         #expect(
             ReaderTransportProjection.resolveAppearanceLayoutTier(
                 availableWidth: 800,

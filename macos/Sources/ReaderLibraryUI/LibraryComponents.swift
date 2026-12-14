@@ -22,7 +22,16 @@ struct LibraryProgressTrackView: View {
                 Capsule()
                     .fill(style.palette.border.color)
                 Capsule()
-                    .fill(style.palette.accent.color)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                style.palette.accent.color,
+                                style.palette.auroraSecondary.color,
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
                     .frame(width: fillWidth)
             }
         }
@@ -393,9 +402,19 @@ struct LibraryDocumentRowView: View {
                 }
 
                 if let fraction = presentation.progressFraction, !presentation.isUnavailable {
-                    LibraryProgressTrackView(fraction: fraction, style: style, height: 3)
-                        .frame(maxWidth: 180)
-                        .padding(.top, 2)
+                    HStack(spacing: 7) {
+                        RadialProgressRingGauge(
+                            fraction: fraction,
+                            diameter: 14,
+                            lineWidth: 1.8,
+                            showsCenterDiamond: false
+                        )
+                        .readerThemeStyle(style)
+
+                        LibraryProgressTrackView(fraction: fraction, style: style, height: 3)
+                            .frame(maxWidth: 170)
+                    }
+                    .padding(.top, 2)
                 }
             } else {
                 let inlineTagColors = LibraryFormatTagColors.resolveInline(

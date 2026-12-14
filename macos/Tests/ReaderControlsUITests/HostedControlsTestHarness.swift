@@ -85,6 +85,11 @@ final class HostedControlsFixture {
     }
 
     func close() {
+        for child in window.childWindows ?? [] {
+            window.removeChildWindow(child)
+            child.orderOut(nil)
+            child.close()
+        }
         window.orderOut(nil)
         window.contentView = nil
         window.close()
@@ -292,6 +297,11 @@ final class HostedControlsFixture {
         var visited = Set<ObjectIdentifier>()
         var elements: [AnyObject] = []
         collectAccessibilityElements(from: hostingView, visited: &visited, into: &elements)
+        for childWindow in window.childWindows ?? [] {
+            if let contentView = childWindow.contentView {
+                collectAccessibilityElements(from: contentView, visited: &visited, into: &elements)
+            }
+        }
         return elements
     }
 
@@ -373,6 +383,20 @@ final class HostedControlsFixture {
         }
         if let title = node.accessibilityTitle?() ?? nil, !title.isEmpty {
             return title
+        }
+        return nil
+    }
+
+    static func accessibilityHelp(of node: AnyObject) -> String? {
+        if let help = node.accessibilityHelp?() ?? nil, !help.isEmpty {
+            return help
+        }
+        return nil
+    }
+
+    static func accessibilitySelected(of node: AnyObject) -> Bool? {
+        if let selected = node.isAccessibilitySelected?() {
+            return selected
         }
         return nil
     }

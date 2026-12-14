@@ -103,7 +103,13 @@ public struct LibrarySidebarContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(palette.background.color)
+        .background {
+            ZStack {
+                palette.background.color
+                AmbientAuroraBackdropView(variant: .sidebar)
+                    .readerThemeStyle(style)
+            }
+        }
         .readerThemeStyle(style)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(LibraryAccessibilityID.sidebarRoot)
@@ -232,10 +238,8 @@ public struct LibrarySidebarContentView: View {
             case .ready:
                 if entries.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "books.vertical")
-                            .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(palette.accent.color)
-                            .accessibilityHidden(true)
+                        IllustratedEmptySceneView(kind: .library)
+                            .readerThemeStyle(style)
 
                         Text("No recent documents")
                             .font(style.typography.uiTitleFont)

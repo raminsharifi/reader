@@ -101,7 +101,23 @@ public struct BookMetadataCardView: View {
             }
         }
         .padding(12)
-        .readerSurfaceCard()
+        .background(
+            RoundedRectangle(cornerRadius: style.metrics.cardCornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            palette.surface.color,
+                            palette.highlightBackground.color.opacity(0.28),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: style.metrics.cardCornerRadius, style: .continuous)
+                .strokeBorder(palette.border.color, lineWidth: style.borderWidth)
+        )
         .accessibilityIdentifier(ReaderNavigationAccessibilityID.metadataCard)
         .onChange(of: metadata?.coverImageData, initial: true) { _, newData in
             decodedCover = BookCoverDecoder.decodeImage(from: newData)
@@ -121,23 +137,29 @@ public struct BookMetadataCardView: View {
                 .fill(palette.surfaceAlt.color)
 
             if let decodedCover {
-                Image(nsImage: decodedCover)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: width, maxHeight: height)
-                    .accessibilityIdentifier(ReaderNavigationAccessibilityID.metadataCoverImage)
-                    .accessibilityHidden(true)
-            } else {
-                VStack(spacing: 4) {
-                    Image(systemName: metadata.format == .pdf ? "doc.richtext" : "book.closed")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.accent.color)
-                    Text(metadata.coverFallbackText)
-                        .font(style.typography.uiBadgeFont)
-                        .foregroundStyle(palette.textMuted.color)
-                        .lineLimit(1)
+                ZStack {
+                    Image(nsImage: decodedCover)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: width, height: height)
+                        .clipped()
+
+                    HardcoverBevelOverlayView(spineWidth: 4.5, isHighlighted: false, showSpine: false)
+                        .readerThemeStyle(style)
                 }
-                .padding(4)
+                .accessibilityIdentifier(ReaderNavigationAccessibilityID.metadataCoverImage)
+                .accessibilityHidden(true)
+            } else {
+                GenerativeBookCoverArtView(
+                    title: metadata.resolvedTitle,
+                    author: metadata.resolvedAuthor,
+                    monogram: Self.monogram(from: metadata.resolvedTitle, fallback: metadata.coverFallbackText),
+                    formatLabel: metadata.coverFallbackText,
+                    spineWidth: 4.5,
+                    isCompact: false
+                )
+                .readerThemeStyle(style)
+                .frame(width: width, height: height)
                 .accessibilityIdentifier(ReaderNavigationAccessibilityID.metadataCoverFallback)
                 .accessibilityHidden(true)
             }
@@ -147,5 +169,22 @@ public struct BookMetadataCardView: View {
         .overlay(
             shape.strokeBorder(palette.border.color, lineWidth: style.borderWidth)
         )
+    }
+
+    private static func monogram(from title: String, fallback: String) -> String {
+        let words = title
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            .filter { !$0.isEmpty }
+        if words.count >= 2 {
+            let a = words[0].first.map { String($0).uppercased() } ?? ""
+            let b = words[1].first.map { String($0).uppercased() } ?? ""
+            if !(a + b).isEmpty { return a + b }
+        }
+        if let first = words.first {
+            let prefix = String(first.prefix(2)).uppercased()
+            if !prefix.isEmpty { return prefix }
+        }
+        return String(fallback.prefix(2)).uppercased()
     }
 }

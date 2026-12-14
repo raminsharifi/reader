@@ -43,13 +43,16 @@ public struct ReaderDocumentNavigationView: View {
             for: model,
             snapshot: snapshot
         )
+        let isTOCPlaying = selectedTab == .contents
+            && ReaderDocumentNavigationAdapter.isAudioPlaying(in: model)
 
         DocumentNavigationSidebarView(
             presentation: presentation,
             selectedTab: $selectedTab,
             searchQuery: searchQueryBinding,
             actions: actions,
-            showsMetadataCard: showsMetadataCard
+            showsMetadataCard: showsMetadataCard,
+            isPlaying: isTOCPlaying
         )
         .applySidebarTheme(style, applyPreferredColorScheme: applyPreferredColorScheme)
     }

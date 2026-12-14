@@ -31,6 +31,7 @@ class LibraryRepository(context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
     private val lock = Any()

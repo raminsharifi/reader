@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::image_util::{synthesize_cover_png, synthesize_pdf_page_png};
+use crate::image_util::{synthesize_pdf_page_png, synthesize_seeded_cover_png};
+use crate::theme::{DEFAULT_FONT_SIZE_PT, ReaderTheme, clamp_font_size};
 
 pub const DEFAULT_SPEECH_MODEL_ID: &str = "gradium/phonon-31m-en";
 pub const MAX_RECENT_LIBRARY_BOOKS: usize = 30;
@@ -464,6 +465,19 @@ pub trait ReaderBackendHandle: Send + Sync + 'static {
         Ok(())
     }
 
+    fn preferred_theme(&self) -> ReaderTheme {
+        ReaderTheme::Dark
+    }
+    fn set_preferred_theme(&self, _theme: ReaderTheme) -> Result<()> {
+        Ok(())
+    }
+    fn preferred_font_size_pt(&self) -> u8 {
+        DEFAULT_FONT_SIZE_PT
+    }
+    fn set_preferred_font_size_pt(&self, _size_pt: u8) -> Result<()> {
+        Ok(())
+    }
+
     fn start_wav_export(
         &self,
         document_id: &str,
@@ -489,6 +503,8 @@ struct DemoState {
     catalog: Vec<ModelCatalogEntry>,
     compute_mode: ComputeMode,
     cuda_prompt_dismissed: bool,
+    preferred_theme: ReaderTheme,
+    preferred_font_size_pt: u8,
     wav_export: Option<WavExportProgress>,
     write_wav_to_disk: bool,
     next_id_counter: u64,
@@ -592,6 +608,8 @@ impl StandaloneDemoBackend {
                 catalog,
                 compute_mode: ComputeMode::default_local(),
                 cuda_prompt_dismissed: false,
+                preferred_theme: ReaderTheme::Dark,
+                preferred_font_size_pt: DEFAULT_FONT_SIZE_PT,
                 wav_export: None,
                 write_wav_to_disk: true,
                 next_id_counter: 100,
@@ -1064,6 +1082,28 @@ impl ReaderBackendHandle for StandaloneDemoBackend {
         Ok(())
     }
 
+    fn preferred_theme(&self) -> ReaderTheme {
+        let guard = self.state.lock().expect("demo state mutex poisoned");
+        guard.preferred_theme
+    }
+
+    fn set_preferred_theme(&self, theme: ReaderTheme) -> Result<()> {
+        let mut guard = self.state.lock().expect("demo state mutex poisoned");
+        guard.preferred_theme = theme;
+        Ok(())
+    }
+
+    fn preferred_font_size_pt(&self) -> u8 {
+        let guard = self.state.lock().expect("demo state mutex poisoned");
+        guard.preferred_font_size_pt
+    }
+
+    fn set_preferred_font_size_pt(&self, size_pt: u8) -> Result<()> {
+        let mut guard = self.state.lock().expect("demo state mutex poisoned");
+        guard.preferred_font_size_pt = clamp_font_size(i32::from(size_pt));
+        Ok(())
+    }
+
     fn start_wav_export(
         &self,
         _document_id: &str,
@@ -1230,10 +1270,12 @@ fn build_document_from_path(path: &Path) -> Result<LoadedDocument> {
         .replace(['_', '-'], " ");
 
     let id = format!("doc-{}", path.to_string_lossy());
-    let cover_png = Some(match format {
-        DocumentFormat::Epub => synthesize_cover_png(160, 224, 0x162033, 0x6CA6FF),
-        DocumentFormat::Pdf => synthesize_cover_png(160, 224, 0x241B15, 0xF59E0B),
-    });
+    let cover_png = Some(synthesize_seeded_cover_png(
+        160,
+        224,
+        &stem,
+        "Local Library Document",
+    ));
 
     // If the file is UTF-8 plain text (or small readable file), split sentences directly;
     // otherwise synthesize structured preview sections until `phonon-engine` is attached.
@@ -1465,7 +1507,12 @@ fn build_demo_epub() -> LoadedDocument {
         title: "The Architecture of Listening".to_string(),
         author: "Elena Vance".to_string(),
         publisher: Some("Meridian Acoustic Press".to_string()),
-        cover_png: Some(synthesize_cover_png(168, 232, 0x142138, 0x6CA6FF)),
+        cover_png: Some(synthesize_seeded_cover_png(
+            168,
+            232,
+            "The Architecture of Listening",
+            "Elena Vance",
+        )),
         toc: vec![
             TocItem {
                 id: "toc-ch1".to_string(),
@@ -1554,7 +1601,12 @@ fn build_demo_pdf() -> LoadedDocument {
         title: "Neural Acoustic Codecs at 24 kHz".to_string(),
         author: "Gradium Research Collective".to_string(),
         publisher: Some("Journal of Real-Time Speech Systems".to_string()),
-        cover_png: Some(synthesize_cover_png(168, 232, 0x231B16, 0xD97706)),
+        cover_png: Some(synthesize_seeded_cover_png(
+            168,
+            232,
+            "Neural Acoustic Codecs at 24 kHz",
+            "Gradium Research Collective",
+        )),
         toc: vec![
             TocItem {
                 id: "pdf-p1".to_string(),

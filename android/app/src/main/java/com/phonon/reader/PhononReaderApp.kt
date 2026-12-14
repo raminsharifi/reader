@@ -49,6 +49,7 @@ import com.phonon.reader.ui.components.AppearanceAndExportSheet
 import com.phonon.reader.ui.components.QuickReadDialog
 import com.phonon.reader.ui.components.SearchSheet
 import com.phonon.reader.ui.components.ServerSettingsSheet
+import com.phonon.reader.ui.components.Spatial3DPaletteStudioModal
 import com.phonon.reader.ui.components.SpeedSheet
 import com.phonon.reader.ui.components.TocAndBookmarksSheet
 import com.phonon.reader.ui.motion.CoverVisualAsset
@@ -60,6 +61,7 @@ import com.phonon.reader.ui.motion.rememberSpatialParallaxState
 import com.phonon.reader.ui.screens.LibraryScreen
 import com.phonon.reader.ui.screens.ReaderScreen
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderClockMode
 import com.phonon.reader.ui.shaders.ShaderTimeSource
 import com.phonon.reader.ui.shaders.holographicFoilSheen
 import com.phonon.reader.ui.shaders.rememberPhononShaderClock
@@ -162,6 +164,15 @@ fun PhononSpatialAppRoot(
         }
     }
 
+    var showServerSheet by remember { mutableStateOf(false) }
+    var showTocSheet by remember { mutableStateOf(false) }
+    var tocInitialTab by remember { mutableIntStateOf(0) }
+    var showSearchSheet by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showQuickReadDialog by remember { mutableStateOf(false) }
+    var showPaletteStudioModal by remember { mutableStateOf(false) }
+
     var isLibraryVisualAwake by remember { mutableStateOf(false) }
     var isLibraryEntranceAwake by remember { mutableStateOf(activeDoc == null && !reducedMotion) }
     LaunchedEffect(activeDoc == null, reducedMotion) {
@@ -174,16 +185,35 @@ fun PhononSpatialAppRoot(
         }
     }
 
-    val shaderActive = !reducedMotion && (
+    // Two-Tier Adaptive Frame Clock:
+    // - FULL_RATE (60/120fps) during active transitions, gestures, speech, 620ms ring-down, OCR, model/WAV work.
+    // - AMBIENT_30FPS (~30fps) while LibraryScreen or ambient studio modals/sheets are visible.
+    // - SUSPENDED (0 fps) when backgrounded, Reduce Motion, or calmly reading static text in ReaderScreen.
+    val fullRateRequested = !reducedMotion && (
         (activeDoc == null && (isLibraryEntranceAwake || isLibraryVisualAwake || uiState.isLoadingDocument)) ||
             isPortalAnimating ||
             playbackState.isPlaying ||
             playbackState.isBuffering ||
             isPostPauseRingingDown ||
             uiState.isRunningOcr ||
-            uiState.exportState.isExporting
+            uiState.exportState.isExporting ||
+            uiState.serverState.isTesting ||
+            uiState.serverState.isConfiguringModel ||
+            uiState.serverState.installProgress != null
         )
-    val shaderClock = rememberPhononShaderClock(active = shaderActive)
+    val ambientArtVisible = !reducedMotion && (
+        activeDoc == null ||
+            showPaletteStudioModal ||
+            showServerSheet ||
+            showAppearanceSheet
+        )
+    val targetClockMode = when {
+        reducedMotion -> ShaderClockMode.SUSPENDED
+        fullRateRequested -> ShaderClockMode.FULL_RATE
+        ambientArtVisible -> ShaderClockMode.AMBIENT_30FPS
+        else -> ShaderClockMode.SUSPENDED
+    }
+    val shaderClock = rememberPhononShaderClock(mode = targetClockMode)
     val prosodyEnvelope = rememberSpeechProsodyEnvelope(
         shaderClock = shaderClock,
         isSpeaking = playbackState.isPlaying,
@@ -191,14 +221,6 @@ fun PhononSpatialAppRoot(
         speed = preferences.speed,
         reducedMotion = reducedMotion
     )
-
-    var showServerSheet by remember { mutableStateOf(false) }
-    var showTocSheet by remember { mutableStateOf(false) }
-    var tocInitialTab by remember { mutableIntStateOf(0) }
-    var showSearchSheet by remember { mutableStateOf(false) }
-    var showAppearanceSheet by remember { mutableStateOf(false) }
-    var showSpeedSheet by remember { mutableStateOf(false) }
-    var showQuickReadDialog by remember { mutableStateOf(false) }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -310,6 +332,7 @@ fun PhononSpatialAppRoot(
                     onOpenEntry = viewModel::openLibraryEntry,
                     onDeleteEntry = viewModel::removeLibraryEntry,
                     onDismissBanner = viewModel::dismissBanner,
+                    onOpenPaletteStudio = { showPaletteStudioModal = true },
                     shaderClock = shaderClock,
                     parallaxState = parallaxState,
                     isSpeaking = playbackState.isPlaying,
@@ -437,6 +460,7 @@ fun PhononSpatialAppRoot(
                         showTocSheet = true
                     },
                     onRequestExportWav = launchWavExport,
+                    onOpenPaletteStudio = { showPaletteStudioModal = true },
                     shaderClock = shaderClock,
                     parallaxState = parallaxState,
                     prosodyEnvelope = prosodyEnvelope
@@ -530,6 +554,16 @@ fun PhononSpatialAppRoot(
                 viewModel.openQuickReadText(title, text)
             },
             onDismiss = { showQuickReadDialog = false }
+        )
+    }
+
+    if (showPaletteStudioModal) {
+        Spatial3DPaletteStudioModal(
+            selectedTheme = preferences.theme,
+            onSelectTheme = viewModel::setTheme,
+            onDismiss = { showPaletteStudioModal = false },
+            shaderClock = shaderClock,
+            parallaxState = parallaxState
         )
     }
 }

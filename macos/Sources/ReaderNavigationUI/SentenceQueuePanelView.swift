@@ -164,6 +164,25 @@ public struct SentenceQueuePanelView: View {
                     .lineLimit(1)
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            palette.surfaceAlt.color,
+                            palette.highlightBackground.color.opacity(0.34),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: style.metrics.controlCornerRadius, style: .continuous)
+                .strokeBorder(palette.border.color, lineWidth: style.borderWidth)
+        )
     }
 
     private var preparingSelectionView: some View {
@@ -214,6 +233,7 @@ public struct SentenceQueuePanelView: View {
 
         return NavigationEmptyStateView(
             symbolName: symbol,
+            illustratedScene: .queue,
             title: title,
             message: message,
             badgeText: badgeText,
@@ -324,9 +344,14 @@ public struct SentenceQueuePanelView: View {
     ) -> some View {
         Group {
             if item.isActive {
-                Image(systemName: SentenceQueueBuilder.activeSymbolName(for: presentation.playbackState))
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(palette.playbackAccent.color)
+                if presentation.playbackState == .playing || presentation.playbackState == .buffering {
+                    MiniHarmonicWaveBadgeView(isAnimating: presentation.playbackState == .playing)
+                        .readerThemeStyle(style)
+                } else {
+                    Image(systemName: SentenceQueueBuilder.activeSymbolName(for: presentation.playbackState))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(palette.playbackAccent.color)
+                }
             } else {
                 Text("\(item.ordinalNumber)")
                     .font(style.typography.uiBadgeFont.monospacedDigit())

@@ -11,7 +11,7 @@ use crate::backend::{
 };
 use crate::cuda_modal::CudaModalController;
 use crate::launch_intro::{LaunchIntroState, LaunchOptions};
-use crate::theme::{DEFAULT_FONT_SIZE_PT, ReaderTheme, ReaderTypography, step_font_size};
+use crate::theme::{ReaderTheme, ReaderTypography, step_font_size};
 
 pub const MIN_PDF_ZOOM: f32 = 0.50;
 pub const MAX_PDF_ZOOM: f32 = 2.50;
@@ -22,6 +22,16 @@ pub enum ActiveModal {
     None,
     ModelSettings,
     WavExport,
+    PaletteStudio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeFocusAction {
+    /// A `TextInput` held focus: exit the input and return keyboard focus to the root window `FocusHandle`
+    /// without dropping focus to `None` or prematurely dismissing modals/playback.
+    ExitTextInputToRootFocus,
+    /// Root window `FocusHandle` already held focus: executed the Escape priority stack and preserved root focus.
+    HandledOnRootFocus,
 }
 
 /// Pure, deterministic UI & playback controller backing `PhononReaderApp`.
@@ -84,6 +94,8 @@ impl ReaderController {
             .list_server_models(&model_settings.backend_url)
             .unwrap_or_default();
         let compute_mode = backend.compute_mode();
+        let theme = backend.preferred_theme();
+        let font_size_pt = backend.preferred_font_size_pt();
 
         let intro = LaunchIntroState::new(&options, now);
         let prompt_dismissed = backend.is_cuda_prompt_dismissed();
@@ -95,8 +107,8 @@ impl ReaderController {
 
         let mut controller = Self {
             backend,
-            theme: ReaderTheme::Dark,
-            font_size_pt: DEFAULT_FONT_SIZE_PT,
+            theme,
+            font_size_pt,
             sidebar_open: true,
             sidebar_tab: SidebarTab::Contents,
             queue_open: true,
@@ -142,6 +154,14 @@ impl ReaderController {
     pub fn tick_frame(&mut self, now: Instant) -> bool {
         let mut changed = false;
 
+        if self.intro.is_active()
+            && self.intro.is_reduce_motion()
+            && self.backend.engine_readiness().ready
+            && self.apply_reduce_motion(true)
+        {
+            changed = true;
+        }
+
         if self.intro.tick(now) {
             self.cuda_modal.maybe_prompt_on_first_interactive_frame();
             changed = true;
@@ -182,16 +202,31 @@ impl ReaderController {
         false
     }
 
+    /// Synchronizes OS/app `reduce_motion` preference onto the launch intro:
+    /// bypasses the intro as soon as the backend engine is ready, and otherwise keeps the intro frozen
+    /// on its settled static frame (`phase = 0.0`, static waveform bars, no 16ms redraw timer).
+    pub fn apply_reduce_motion(&mut self, reduce_motion: bool) -> bool {
+        let ready = self.backend.engine_readiness().ready;
+        if self.intro.set_reduce_motion(reduce_motion, ready) {
+            self.cuda_modal.maybe_prompt_on_first_interactive_frame();
+            return true;
+        }
+        false
+    }
+
     pub fn set_theme(&mut self, theme: ReaderTheme) {
         self.theme = theme;
+        let _ = self.backend.set_preferred_theme(theme);
     }
 
     pub fn cycle_theme(&mut self) {
-        self.theme = self.theme.cycle_next();
+        let next = self.theme.cycle_next();
+        self.set_theme(next);
     }
 
     pub fn adjust_font_size(&mut self, delta: i32) {
         self.font_size_pt = step_font_size(self.font_size_pt, delta);
+        let _ = self.backend.set_preferred_font_size_pt(self.font_size_pt);
     }
 
     pub fn adjust_pdf_zoom(&mut self, delta: f32) {
@@ -693,6 +728,17 @@ impl ReaderController {
             return Ok(());
         }
         self.stop_playback()
+    }
+
+    /// Handles Escape while preserving the root window `FocusHandle`:
+    /// if a `TextInput` currently holds focus, exits the input back to the root `FocusHandle` first;
+    /// subsequent `Escape` presses advance through the modal/playback priority stack on the root focus.
+    pub fn handle_escape_key(&mut self, text_input_focused: bool) -> Result<EscapeFocusAction> {
+        if text_input_focused {
+            return Ok(EscapeFocusAction::ExitTextInputToRootFocus);
+        }
+        self.handle_escape()?;
+        Ok(EscapeFocusAction::HandledOnRootFocus)
     }
 
     pub fn shutdown(&mut self) -> Result<()> {

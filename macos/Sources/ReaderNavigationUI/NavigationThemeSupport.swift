@@ -129,9 +129,10 @@ struct NavigationLocationIndicator: View {
     }
 }
 
-/// Shared themed empty/placeholder state matching `ReaderDesign` palette and typography.
+/// Shared themed empty/placeholder state matching `ReaderDesign` palette, bespoke vector scenes, and typography.
 struct NavigationEmptyStateView: View {
     let symbolName: String
+    let illustratedScene: IllustratedEmptySceneKind?
     let title: String
     let message: String
     let badgeText: String?
@@ -142,6 +143,7 @@ struct NavigationEmptyStateView: View {
 
     init(
         symbolName: String,
+        illustratedScene: IllustratedEmptySceneKind? = nil,
         title: String,
         message: String,
         badgeText: String? = nil,
@@ -149,6 +151,7 @@ struct NavigationEmptyStateView: View {
         accessibilityIdentifier: String
     ) {
         self.symbolName = symbolName
+        self.illustratedScene = illustratedScene
         self.title = title
         self.message = message
         self.badgeText = badgeText
@@ -159,10 +162,15 @@ struct NavigationEmptyStateView: View {
     var body: some View {
         let palette = style.palette
         VStack(spacing: 10) {
-            Image(systemName: symbolName)
-                .font(.system(size: (22.0 * min(style.typography.dynamicTypeScale, 1.4)).rounded(), weight: .medium))
-                .foregroundStyle(palette.textMuted.color)
-                .accessibilityHidden(true)
+            if let illustratedScene {
+                IllustratedEmptySceneView(kind: illustratedScene)
+                    .readerThemeStyle(style)
+            } else {
+                Image(systemName: symbolName)
+                    .font(.system(size: (22.0 * min(style.typography.dynamicTypeScale, 1.4)).rounded(), weight: .medium))
+                    .foregroundStyle(palette.textMuted.color)
+                    .accessibilityHidden(true)
+            }
 
             if let badgeText {
                 ReaderStatusBadge(badgeText, variant: badgeVariant)
@@ -180,7 +188,7 @@ struct NavigationEmptyStateView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 24)
+        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityIdentifier)
