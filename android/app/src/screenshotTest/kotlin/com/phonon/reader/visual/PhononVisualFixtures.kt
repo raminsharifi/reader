@@ -87,12 +87,6 @@ internal data class EditionCopy(
     val bookmarks = listOf(BookmarkEntry(sectionIndex = 1, chunkIndex = 1, label = passage))
     private val uri = "content://com.phonon.reader.fixture/sky"
 
-    val library = listOf(
-        LibraryEntry(uri, title, author, lastSectionIndex = 1, lastChunkIndex = 1, totalSections = 3, bookmarks = bookmarks),
-        LibraryEntry("content://com.phonon.reader.fixture/lighthouse", secondBook, author, DocumentFormat.PDF, totalSections = 24),
-        LibraryEntry("content://com.phonon.reader.fixture/coast", thirdBook, author, totalSections = 6)
-    )
-
     val document = ParsedDocument(
         metadata = DocumentMetadata(uri, title, DocumentFormat.EPUB, author = author, chapterCount = 3),
         sections = listOf(
@@ -101,6 +95,15 @@ internal data class EditionCopy(
             section(2, nextTitle, passage)
         ),
         toc = listOf(TocEntry(previousTitle, 0), TocEntry(chapterTitle, 1), TocEntry(nextTitle, 2))
+    )
+
+    val library = listOf(
+        LibraryEntry(
+            uri, title, author, lastSectionIndex = 1, lastChunkIndex = 1, totalSections = 3,
+            bookmarks = bookmarks, savedProgress = document.progressAt(1, 1)
+        ),
+        LibraryEntry("content://com.phonon.reader.fixture/lighthouse", secondBook, author, DocumentFormat.PDF, totalSections = 24),
+        LibraryEntry("content://com.phonon.reader.fixture/coast", thirdBook, author, totalSections = 6)
     )
 
     private fun section(index: Int, title: String, vararg passages: String): DocumentSection {

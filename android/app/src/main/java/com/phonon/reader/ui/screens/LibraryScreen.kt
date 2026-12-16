@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -137,10 +138,10 @@ import com.phonon.reader.ui.theme.LocalReaderPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
+import java.text.NumberFormat
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val LibraryCoverAspectRatio = 2f / 3f
@@ -885,14 +886,18 @@ private fun HeroLevitatingResumeStage(
     val coverAsset = rememberCoverVisualAsset(coverFile, palette.playbackAccent)
     val pedestalColor = coverAsset?.dominantColor ?: palette.playbackAccent
 
-    val targetProgress = remember(featured) {
-        if (featured != null && featured.totalSections > 0) {
-            ((featured.lastSectionIndex + 1).toFloat() / featured.totalSections.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
+    val progress = featured?.readingProgress ?: 0.0
+    val targetProgress = progress.toFloat()
+    val locale = LocalConfiguration.current.locales[0]
+    val progressLabel = remember(progress, locale) {
+        val percent = NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 1 }
+        when {
+            progress > 0.0 && progress < 0.001 -> "<" + percent.format(0.001)
+            progress < 1.0 -> percent.format(progress.coerceAtMost(0.999))
+            else -> percent.format(1.0)
         }
     }
-    val animatedArc = remember { Animatable(0f) }
+    val animatedArc = remember { Animatable(if (reducedMotion) targetProgress else 0f) }
     LaunchedEffect(targetProgress, reducedMotion) {
         if (reducedMotion) {
             animatedArc.snapTo(targetProgress)
@@ -1116,8 +1121,9 @@ private fun HeroLevitatingResumeStage(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = stringResource(R.string.percent, (targetProgress * 100f).roundToInt()),
-                                    fontSize = 11.sp,
+                                    text = progressLabel,
+                                    fontSize = if (progressLabel.length > 4) 9.sp else 11.sp,
+                                    maxLines = 1,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.text
                                 )
@@ -1718,11 +1724,7 @@ private fun SpatialVaultBookCard(
     val coverAsset = rememberCoverVisualAsset(coverFile, palette.accent)
     val accentGlow = coverAsset?.dominantColor ?: palette.playbackAccent
 
-    val progress = if (entry.totalSections > 0) {
-        ((entry.lastSectionIndex + 1).toFloat() / entry.totalSections.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val progress = entry.readingProgress.toFloat()
 
     val cardShape = RoundedCornerShape(18.dp)
     BoxWithConstraints(
@@ -1818,7 +1820,7 @@ private fun SpatialVaultBookCard(
                     color = palette.textMuted
                 )
 
-                if (entry.totalSections > 1) {
+                if (entry.totalSections > 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -118,6 +118,9 @@ class LibraryRepository(context: Context) {
             val preservedSection = (existing?.lastSectionIndex ?: 0).coerceIn(0, maxSection)
             val maxChunk = (document.sections.getOrNull(preservedSection)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
             val preservedChunk = (existing?.lastChunkIndex ?: 0).coerceIn(0, maxChunk)
+            val stillFinished = existing?.savedProgress == 1.0 &&
+                existing.lastSectionIndex == preservedSection && existing.lastChunkIndex == preservedChunk &&
+                document.progressAt(preservedSection, preservedChunk, sentenceFinished = true) == 1.0
 
             val created = LibraryEntry(
                 uriString = meta.uriString,
@@ -131,7 +134,8 @@ class LibraryRepository(context: Context) {
                 speed = existing?.speed ?: payload.preferences.speed,
                 lastOpenedEpochMs = System.currentTimeMillis(),
                 bookmarks = existing?.bookmarks ?: emptyList(),
-                coverCacheFileName = coverName
+                coverCacheFileName = coverName,
+                savedProgress = if (stillFinished) 1.0 else document.progressAt(preservedSection, preservedChunk)
             )
 
             val nextRecent = buildList {
@@ -152,14 +156,23 @@ class LibraryRepository(context: Context) {
         return entry
     }
 
-    fun updatePosition(uriString: String, sectionIndex: Int, chunkIndex: Int) = synchronized(lock) {
-        val idx = payload.recent.indexOfFirst { it.uriString == uriString }
+    fun updatePosition(
+        document: ParsedDocument,
+        sectionIndex: Int,
+        chunkIndex: Int,
+        sentenceFinished: Boolean = false
+    ) = synchronized(lock) {
+        val idx = payload.recent.indexOfFirst { it.uriString == document.metadata.uriString }
         if (idx < 0) return
         val existing = payload.recent[idx]
-        if (existing.lastSectionIndex == sectionIndex && existing.lastChunkIndex == chunkIndex) return
+        val progress = document.progressAt(sectionIndex, chunkIndex, sentenceFinished)
+        if (existing.lastSectionIndex == sectionIndex && existing.lastChunkIndex == chunkIndex &&
+            existing.savedProgress == progress
+        ) return
         val updated = existing.copy(
             lastSectionIndex = sectionIndex,
             lastChunkIndex = chunkIndex,
+            savedProgress = progress,
             lastOpenedEpochMs = System.currentTimeMillis()
         )
         val nextRecent = payload.recent.toMutableList().apply { this[idx] = updated }

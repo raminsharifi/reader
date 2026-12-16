@@ -106,8 +106,15 @@ data class LibraryEntry(
     val speed: Float = 1.0f,
     val lastOpenedEpochMs: Long = 0L,
     val bookmarks: List<BookmarkEntry> = emptyList(),
-    val coverCacheFileName: String? = null
-)
+    val coverCacheFileName: String? = null,
+    val savedProgress: Double? = null
+) {
+    // Older libraries have no sentence counts until the document is next opened.
+    val readingProgress: Double
+        get() = savedProgress?.coerceIn(0.0, 1.0) ?: if (totalSections > 0) {
+            lastSectionIndex.coerceIn(0, totalSections - 1).toDouble() / totalSections
+        } else 0.0
+}
 
 @Immutable
 data class ParsedDocument(
@@ -116,7 +123,24 @@ data class ParsedDocument(
     val toc: List<TocEntry> = emptyList()
 ) {
     val totalSections: Int get() = sections.size
-    val totalChunks: Int get() = sections.sumOf { it.chunks.size }
+    // Build once per parsed document (including OCR replacements) so advancing is O(1).
+    private val chunkOffsets = IntArray(sections.size + 1).also { offsets ->
+        sections.forEachIndexed { i, section -> offsets[i + 1] = offsets[i] + section.totalChunks }
+    }
+    val totalChunks: Int get() = chunkOffsets.last()
+
+    fun progressAt(sectionIndex: Int, chunkIndex: Int, sentenceFinished: Boolean = false): Double {
+        val section = sections.getOrNull(sectionIndex) ?: return 0.0
+        val count = section.totalChunks
+        val completed = if (count == 0) 0 else {
+            chunkIndex.coerceIn(0, count - 1) + if (sentenceFinished) 1 else 0
+        }
+        // A scanned PDF can gain sentences as pages are recognized. Keep page weights stable.
+        if (metadata.format == DocumentFormat.PDF || totalChunks == 0) {
+            return (sectionIndex + completed.toDouble() / count.coerceAtLeast(1)) / totalSections
+        }
+        return (chunkOffsets[sectionIndex] + completed).toDouble() / totalChunks
+    }
 
     fun search(query: String, caseSensitive: Boolean = false, maxHits: Int = 200): List<SearchHit> {
         val needle = query.trim()

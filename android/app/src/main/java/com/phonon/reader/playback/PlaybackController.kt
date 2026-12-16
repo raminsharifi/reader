@@ -157,7 +157,7 @@ class PlaybackController(
         val sIdx = sectionIndex.coerceIn(0, (doc.totalSections - 1).coerceAtLeast(0))
         val maxChunk = (doc.sections.getOrNull(sIdx)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
         val cIdx = chunkIndex.coerceIn(0, maxChunk)
-        libraryRepository.updatePosition(doc.metadata.uriString, sIdx, cIdx)
+        libraryRepository.updatePosition(doc, sIdx, cIdx)
 
         if (autoPlay || _state.value.isPlaying) {
             playFrom(sIdx, cIdx)
@@ -343,7 +343,7 @@ class PlaybackController(
         val section = doc.sections[targetSection]
         val chunk = section.chunks[targetChunk]
 
-        libraryRepository.updatePosition(doc.metadata.uriString, targetSection, targetChunk)
+        libraryRepository.updatePosition(doc, targetSection, targetChunk)
         _state.update {
             it.copy(
                 isPlaying = true,
@@ -432,6 +432,7 @@ class PlaybackController(
         val cur = _state.value
         val next = findNextPosition(doc, cur.sectionIndex, cur.chunkIndex)
         if (next == null) {
+            libraryRepository.updatePosition(doc, cur.sectionIndex, cur.chunkIndex, sentenceFinished = true)
             stop()
             return
         }

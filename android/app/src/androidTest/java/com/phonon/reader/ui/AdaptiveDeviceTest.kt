@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -47,11 +49,18 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.phonon.reader.MainActivity
 import com.phonon.reader.PhononReaderApp
 import com.phonon.reader.R
+import com.phonon.reader.model.DocumentFormat
+import com.phonon.reader.model.DocumentMetadata
+import com.phonon.reader.model.DocumentSection
 import com.phonon.reader.model.NarrationProfile
+import com.phonon.reader.model.ParsedDocument
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.ReaderThemeId
+import com.phonon.reader.model.SpeechChunk
+import com.phonon.reader.ui.adaptive.ProvideReaderWindowSize
 import com.phonon.reader.ui.components.QuickReadDialog
 import com.phonon.reader.ui.components.ServerSettingsSheet
+import com.phonon.reader.ui.screens.LibraryScreen
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
 import com.phonon.reader.ui.theme.PhononReaderTheme
 import com.phonon.reader.ui.theme.ReaderPalettes
@@ -70,6 +79,7 @@ import org.junit.Test
 import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.NumberFormat
 
 class AdaptiveDeviceTest {
     @get:Rule
@@ -144,6 +154,77 @@ class AdaptiveDeviceTest {
         url.assertIsFocused()
         action.performTouchInput { click() }
         compose.runOnIdle { assertEquals("https://speech.example", testedUrl) }
+    }
+
+    @Test
+    fun libraryProgressTracksSentenceSeekingAndNaturalCompletion() {
+        val repository = app.libraryRepository
+        val player = app.playbackController
+        val originalPreferences = repository.getPreferences()
+        val uri = "content://fixture/seven-chapters"
+        val book = ParsedDocument(
+            DocumentMetadata(uri, "Seven chapters", DocumentFormat.EPUB),
+            List(7) { chapter ->
+                DocumentSection(chapter, "Chapter ${chapter + 1}", chunks = List(if (chapter == 0) 4 else 1) {
+                    SpeechChunk(it, "Chapter $chapter sentence $it.", it)
+                })
+            }
+        )
+        val percent = NumberFormat.getPercentInstance(app.resources.configuration.locales[0])
+        fun checkDial(expected: Double) {
+            val label = percent.format(expected)
+            compose.onNodeWithTag("library-grid").performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).assertIsDisplayed()
+            assertEquals(expected, repository.getEntry(uri)!!.readingProgress, 0.000001)
+        }
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "audio/wav").setBody(Buffer().write(silentWav(1))))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            try {
+                val preferences = repository.updatePreferences {
+                    ReaderPreferences(
+                        speechBackendUrl = "http://127.0.0.1:${server.port}",
+                        narrationProfile = NarrationProfile.HOMELAB
+                    )
+                }
+                repository.upsertDocument(book)
+                compose.runOnIdle { player.bindDocument(book, 0, 0) }
+                compose.setContent {
+                    ProvideReaderWindowSize {
+                        CompositionLocalProvider(LocalSystemMotionScale provides 0f) {
+                            PhononReaderTheme(preferences.theme) {
+                                LibraryScreen(
+                                    preferences, repository.recent.collectAsState().value, ServerUiState(),
+                                    isLoadingDocument = false, bannerMessage = null, coverFileProvider = { null },
+                                    onOpenFilePicker = {}, onOpenQuickRead = {}, onOpenServerSettings = {},
+                                    onOpenEntry = {}, onDeleteEntry = {}, onDismissBanner = {}
+                                )
+                            }
+                        }
+                    }
+                }
+                checkDial(0.0)
+                compose.runOnIdle { player.nextSentence() }
+                checkDial(0.1)
+                compose.runOnIdle { player.nextSection() }
+                checkDial(0.4)
+                compose.runOnIdle { player.previousSentence() }
+                checkDial(0.3)
+                assertEquals(0.3, repository.upsertDocument(book).readingProgress, 0.000001)
+                compose.runOnIdle { player.setPosition(6, 0) }
+                checkDial(0.9)
+                compose.runOnIdle { player.playFrom(6, 0) }
+                compose.waitUntil(10_000) { repository.getEntry(uri)?.readingProgress == 1.0 }
+                checkDial(1.0)
+                assertEquals(1.0, repository.upsertDocument(book).readingProgress, 0.0)
+                compose.runOnIdle { player.setPosition(0, 0) }
+                checkDial(0.0)
+            } finally {
+                compose.runOnIdle { player.unbindDocument() }
+                repository.removeEntry(uri)
+                repository.updatePreferences { originalPreferences }
+            }
+        }
     }
 
     @Test
@@ -276,9 +357,9 @@ class AdaptiveDeviceTest {
         assertEquals(scrolledTop, scrolledParagraph.assertIsDisplayed().getUnclippedBoundsInRoot().top)
     }
 
-    private fun silentWav(): ByteArray {
+    private fun silentWav(seconds: Int = 45): ByteArray {
         val sampleRate = 24_000
-        val pcmBytes = 45 * sampleRate * 2
+        val pcmBytes = seconds * sampleRate * 2
         return ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray(Charsets.US_ASCII))
             putInt(36 + pcmBytes)
