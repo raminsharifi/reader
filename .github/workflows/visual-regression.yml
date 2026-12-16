@@ -1,0 +1,61 @@
+name: Android visual regression
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-visual-regression-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # Match the macOS arm64 Layoutlib renderer used to record the baselines.
+    runs-on: macos-15
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Install Android build tools
+        shell: bash
+        run: |
+          sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+
+      - name: Build ARM64 APKs, run unit and Compose UI tests, and validate screenshots
+        # Robolectric and Layoutlib exercise the UI on the host. The ARM64 device
+        # suite is packaged for the instrumented-test handoff.
+        run: |
+          ./gradlew --no-daemon --max-workers=3 --continue \
+            :app:testDebugUnitTest :app:validateDebugScreenshotTest :app:lintDebug \
+            :app:assembleDebug :app:assembleDebugAndroidTest \
+            :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+
+      - name: Upload failure reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-test-reports
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/reports/screenshotTest/
+            android/app/build/reports/lint-results-debug.*
+            android/app/build/test-results/
+            android/app/build/outputs/screenshotTest-results/
+          if-no-files-found: ignore
+          retention-days: 7

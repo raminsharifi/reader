@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "PhononReader"
 include(":app")
+include(":macrobenchmark")

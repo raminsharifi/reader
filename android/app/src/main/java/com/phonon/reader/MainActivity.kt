@@ -12,17 +12,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.phonon.reader.ui.ReaderViewModel
+import com.phonon.reader.ui.adaptive.ProvideReaderWindowSize
+import com.phonon.reader.ui.screens.LocalSentenceDrawObserver
 import com.phonon.reader.ui.theme.PhononReaderTheme
 import com.phonon.reader.ui.theme.ReaderPalettes
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
 
     private val viewModel: ReaderViewModel by viewModels()
+    protected open val sentenceDrawObserver: ((Int) -> Unit)? = null
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -40,7 +44,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleIncomingIntent(intent)
+        // The retained ViewModel already owns the document and playback on recreation.
+        if (savedInstanceState == null) handleIncomingIntent(intent)
 
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -68,24 +73,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            PhononReaderTheme(themeId = preferences.theme) {
-                PhononSpatialAppRoot(
-                    viewModel = viewModel,
-                    onPersistReadPermission = { uri ->
-                        runCatching {
-                            contentResolver.takePersistableUriPermission(
-                                uri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            )
-                        }
+            CompositionLocalProvider(LocalSentenceDrawObserver provides sentenceDrawObserver) {
+                ProvideReaderWindowSize {
+                    PhononReaderTheme(themeId = preferences.theme) {
+                        PhononSpatialAppRoot(
+                            viewModel = viewModel,
+                            onPersistReadPermission = { uri ->
+                                runCatching {
+                                    contentResolver.takePersistableUriPermission(
+                                        uri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                }
+                            }
+                        )
                     }
-                )
+                }
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 

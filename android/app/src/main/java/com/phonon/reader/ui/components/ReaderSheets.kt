@@ -11,9 +11,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
@@ -59,9 +60,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,25 +83,40 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.phonon.reader.R
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.ReaderPreferences
@@ -141,13 +159,16 @@ import kotlin.math.sin
 @Composable
 internal fun SpatialGlassSheetShell(
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberSpatialGlassSheetState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalReaderPalette.current
     val reducedMotion = LocalSystemMotionScale.current == 0f
     val parallax = rememberSpatialParallaxState(enabled = !reducedMotion)
     val crownShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+    // A dialog installs its own context. Retain preview-only language overrides
+    // across that boundary without replacing the real window's themed context.
+    val previewContext = if (LocalInspectionMode.current) LocalContext.current else null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -208,9 +229,26 @@ internal fun SpatialGlassSheetShell(
                 )
             }
 
-            content()
+            if (previewContext == null) {
+                content()
+            } else {
+                CompositionLocalProvider(LocalContext provides previewContext) { content() }
+            }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun rememberSpatialGlassSheetState(): SheetState {
+    if (LocalInspectionMode.current) {
+        // Layoutlib captures the initial layout before the sheet's entrance animation.
+        val density = LocalDensity.current
+        return remember(density) {
+            SheetState(skipPartiallyExpanded = true, density = density, initialValue = SheetValue.Expanded)
+        }
+    }
+    return rememberModalBottomSheetState(skipPartiallyExpanded = true)
 }
 
 private fun flattenToc(entries: List<TocEntry>): List<TocEntry> {
@@ -943,54 +981,19 @@ fun AppearanceAndExportSheet(
                 IridescentPaletteGemButton(
                     palette = palette,
                     showLabel = false,
+                    modifier = Modifier.size(48.dp),
                     gemSize = 34.dp,
                     shaderClock = orbClock,
                     onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(preferences.theme)) }
                 )
             }
 
-            // 2-Row Horizontal 3D Art-Directed Palette Gallery (All 9 Creative Palettes)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .spatialStaggeredEntrance(index = 0, reducedMotion = reducedMotion),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val galleryScroll = rememberScrollState()
-                val topRow = remember { ReaderPalettes.all.take(5) }
-                val bottomRow = remember { ReaderPalettes.all.drop(5) }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(galleryScroll),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        topRow.forEach { option ->
-                            Theme3DSelectorCard(
-                                option = option,
-                                selected = preferences.theme == option.id,
-                                activeAccent = palette.accent,
-                                reducedMotion = reducedMotion,
-                                onClick = { onSelectTheme(option.id) },
-                                modifier = Modifier.width(110.dp)
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        bottomRow.forEach { option ->
-                            Theme3DSelectorCard(
-                                option = option,
-                                selected = preferences.theme == option.id,
-                                activeAccent = palette.accent,
-                                reducedMotion = reducedMotion,
-                                onClick = { onSelectTheme(option.id) },
-                                modifier = Modifier.width(110.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            SettingsPaletteGrid(
+                selectedTheme = preferences.theme,
+                reducedMotion = reducedMotion,
+                onSelectTheme = onSelectTheme,
+                maxColumns = 5
+            )
 
             // Sculpted Optical Detent Slider: Font Size (14sp .. 30sp, 1sp detents)
             Column(
@@ -1007,6 +1010,7 @@ fun AppearanceAndExportSheet(
                     )
                 }
                 SculptedOpticalDetentSlider(
+                    label = stringResource(R.string.font_size),
                     value = preferences.fontSizeSp,
                     minValue = 14f,
                     maxValue = 30f,
@@ -1032,6 +1036,7 @@ fun AppearanceAndExportSheet(
                     )
                 }
                 SculptedOpticalDetentSlider(
+                    label = stringResource(R.string.line_spacing),
                     value = preferences.lineHeightMultiplier,
                     minValue = 1.25f,
                     maxValue = 2.00f,
@@ -1055,6 +1060,7 @@ fun AppearanceAndExportSheet(
                     Text(stringResource(R.string.serif_description), fontSize = 11.5.sp, color = palette.textMuted)
                 }
                 Tactile3DMagneticRockerToggle(
+                    label = stringResource(R.string.serif_editorial_font),
                     checked = preferences.useSerifFont,
                     reducedMotion = reducedMotion,
                     onCheckedChange = onUseSerifChange
@@ -1074,6 +1080,7 @@ fun AppearanceAndExportSheet(
                     Text(stringResource(R.string.keep_screen_on_description), fontSize = 11.5.sp, color = palette.textMuted)
                 }
                 Tactile3DMagneticRockerToggle(
+                    label = stringResource(R.string.keep_screen_on_while_reading),
                     checked = preferences.keepScreenOn,
                     reducedMotion = reducedMotion,
                     onCheckedChange = onKeepScreenOnChange
@@ -1157,18 +1164,16 @@ fun AppearanceAndExportSheet(
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .spatialStaggeredEntrance(index = 5, reducedMotion = reducedMotion),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                AdaptiveSettingsActions(
+                    minInlineWidth = 270.dp,
+                    modifier = Modifier.spatialStaggeredEntrance(index = 5, reducedMotion = reducedMotion)
                 ) {
                     val capsuleShape = RoundedCornerShape(16.dp)
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .tactile3DPress(
+                            .settingsPress(
                                 directionalTiltYDeg = -8f,
                                 pressedScale = 0.94f,
                                 onClick = {
@@ -1193,7 +1198,7 @@ fun AppearanceAndExportSheet(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .tactile3DPress(
+                            .settingsPress(
                                 directionalTiltYDeg = 8f,
                                 pressedScale = 0.94f,
                                 onClick = {
@@ -1226,6 +1231,7 @@ fun AppearanceAndExportSheet(
  */
 @Composable
 private fun SculptedOpticalDetentSlider(
+    label: String,
     value: Float,
     minValue: Float,
     maxValue: Float,
@@ -1245,11 +1251,7 @@ private fun SculptedOpticalDetentSlider(
     val span = (maxValue - minValue).coerceAtLeast(0.001f)
     val fraction = ((value - minValue) / span).coerceIn(0f, 1f)
 
-    fun updateFromX(xPx: Float) {
-        val pad = 14f
-        val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
-        val rawFrac = ((xPx - pad) / usable).coerceIn(0f, 1f)
-        val rawVal = minValue + rawFrac * span
+    fun updateValue(rawVal: Float): Boolean {
         val safeStep = step.coerceAtLeast(0.001f)
         val quantized = (minValue + ((rawVal - minValue) / safeStep).roundToInt() * safeStep)
             .coerceIn(minValue, maxValue)
@@ -1257,13 +1259,36 @@ private fun SculptedOpticalDetentSlider(
             lastQuantized = quantized
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             latestOnChange(quantized)
+            return true
         }
+        return false
+    }
+
+    fun updateFromX(xPx: Float) {
+        val pad = 14f
+        val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
+        val rawFrac = ((xPx - pad) / usable).coerceIn(0f, 1f)
+        updateValue(minValue + rawFrac * span)
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(48.dp)
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(value, minValue..maxValue, detentTicks - 2)
+                setProgress(action = ::updateValue)
+            }
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> updateValue(value - step)
+                    Key.DirectionRight -> updateValue(value + step)
+                    else -> false
+                }
+            }
+            .focusable()
             .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(minValue, maxValue, step) {
                 detectTapGestures { pos ->
@@ -1406,6 +1431,7 @@ private fun SculptedOpticalDetentSlider(
  */
 @Composable
 private fun Tactile3DMagneticRockerToggle(
+    label: String,
     checked: Boolean,
     reducedMotion: Boolean,
     onCheckedChange: (Boolean) -> Unit
@@ -1434,44 +1460,94 @@ private fun Tactile3DMagneticRockerToggle(
 
     Box(
         modifier = Modifier
-            .size(width = trackW, height = trackH)
-            .graphicsLayer {
-                if (!reducedMotion) {
-                    val p = progress.value
-                    cameraDistance = 12f * density
-                    // Subtle 3D magnetic rocker tilt toward active pole
-                    rotationY = (p - 0.5f) * 16f
-                }
+            .size(width = trackW, height = 48.dp)
+            .semantics {
+                contentDescription = label
+                toggleableState = ToggleableState(checked)
             }
-            .tactile3DPress(
+            .settingsPress(
                 directionalTiltYDeg = if (checked) -12f else 12f,
                 pressedScale = 0.92f,
+                controlRole = Role.Switch,
                 onClick = { onCheckedChange(!checked) }
-            )
-            .clip(CircleShape)
-            .background(if (checked) palette.playbackAccent.copy(alpha = 0.28f) else palette.bg.copy(alpha = 0.55f))
-            .border(
-                width = 1.2.dp,
-                color = if (checked) palette.playbackAccent else palette.border,
-                shape = CircleShape
-            )
-            .padding(3.dp),
-        contentAlignment = Alignment.CenterStart
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(width = trackW, height = trackH)
                 .graphicsLayer {
-                    translationX = travelPx * progress.value.coerceIn(-0.08f, 1.08f)
+                    if (!reducedMotion) {
+                        val p = progress.value
+                        cameraDistance = 12f * density
+                        // Subtle 3D magnetic rocker tilt toward active pole
+                        rotationY = (p - 0.5f) * 16f
+                    }
                 }
                 .clip(CircleShape)
-                .background(if (checked) palette.playbackAccent else palette.surfaceAlt)
+                .background(if (checked) palette.playbackAccent.copy(alpha = 0.28f) else palette.bg.copy(alpha = 0.55f))
                 .border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = if (checked) 0.72f else 0.30f),
+                    width = 1.2.dp,
+                    color = if (checked) palette.playbackAccent else palette.border,
                     shape = CircleShape
                 )
-        )
+                .padding(3.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer {
+                        translationX = travelPx * progress.value.coerceIn(-0.08f, 1.08f)
+                    }
+                    .clip(CircleShape)
+                    .background(if (checked) palette.playbackAccent else palette.surfaceAlt)
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = if (checked) 0.72f else 0.30f),
+                        shape = CircleShape
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsPaletteGrid(
+    selectedTheme: ReaderThemeId,
+    reducedMotion: Boolean,
+    onSelectTheme: (ReaderThemeId) -> Unit,
+    maxColumns: Int = 3
+) {
+    val palette = LocalReaderPalette.current
+    val gap = 8.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val minCardWidth = 98.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = ((maxWidth + gap) / (minCardWidth + gap)).toInt().coerceIn(1, maxColumns)
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            ReaderPalettes.all.chunked(columns).forEachIndexed { index, options ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .spatialStaggeredEntrance(index = index, reducedMotion = reducedMotion),
+                    horizontalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    options.forEach { option ->
+                        Theme3DSelectorCard(
+                            option = option,
+                            selected = selectedTheme == option.id,
+                            activeAccent = palette.accent,
+                            reducedMotion = reducedMotion,
+                            onClick = { onSelectTheme(option.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(columns - options.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1509,6 +1585,7 @@ private fun Theme3DSelectorCard(
     Column(
         modifier = modifier
             .heightIn(min = 108.dp)
+            .semantics { this.selected = selected }
             .graphicsLayer {
                 val p = tiltProgress.value
                 if (!reducedMotion && p != 0f) {
@@ -1521,7 +1598,7 @@ private fun Theme3DSelectorCard(
                     translationY = -3.dp.toPx() * p
                 }
             }
-            .tactile3DPress(
+            .settingsPress(
                 pressPitchXDeg = 8f,
                 pressedScale = 0.93f,
                 onClick = onClick
@@ -1658,10 +1735,12 @@ fun IridescentPaletteGemButton(
 ) {
     val reducedMotion = LocalSystemMotionScale.current == 0f
     val pillShape = CircleShape
+    val paletteAction = stringResource(R.string.theme)
 
     Row(
         modifier = modifier
-            .tactile3DPress(
+            .semantics { contentDescription = paletteAction }
+            .settingsPress(
                 directionalTiltYDeg = 10f,
                 pressPitchXDeg = 9f,
                 pressedScale = 0.90f,
@@ -1691,7 +1770,7 @@ fun IridescentPaletteGemButton(
                 bottom = 4.dp
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         Box(
             modifier = Modifier
@@ -1802,7 +1881,7 @@ fun IridescentPaletteGemButton(
 
 /**
  * Floating 3D Spatial Palette Studio Modal accessible from both `LibraryScreen` and `ReaderScreen`.
- * Showcases all 9 art-directed creative palettes in a 3x3 tactile 3D gallery beneath a live
+ * Showcases the art-directed creative palettes in an adaptive 3D gallery beneath a live
  * morphing Tri-Aurora & Constellation preview banner.
  */
 @Composable
@@ -1835,170 +1914,139 @@ fun Spatial3DPaletteStudioModal(
     val modalShape = RoundedCornerShape(28.dp)
     val previewShape = RoundedCornerShape(20.dp)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 16.dp)
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .graphicsLayer {
-                    val p = entrance.value
-                    alpha = p.coerceIn(0f, 1f)
-                    if (!reducedMotion) {
-                        cameraDistance = 15f * density
-                        val inv = 1f - p
-                        rotationX = inv * 14f - parallax.tiltY() * 2.2f
-                        rotationY = parallax.tiltX() * 2.2f
-                        val s = 0.91f + 0.09f * p
-                        scaleX = s
-                        scaleY = s
-                        translationY = inv * 22.dp.toPx()
-                    }
+    AdaptiveSettingsDialog(
+        onDismiss = onDismiss,
+        surface = Modifier
+            .graphicsLayer {
+                val p = entrance.value
+                alpha = p.coerceIn(0f, 1f)
+                if (!reducedMotion) {
+                    cameraDistance = 15f * density
+                    val inv = 1f - p
+                    rotationX = inv * 14f - parallax.tiltY() * 2.2f
+                    rotationY = parallax.tiltX() * 2.2f
+                    val s = 0.91f + 0.09f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = inv * 22.dp.toPx()
                 }
-                .clip(modalShape)
-                .background(palette.surface)
-                .border(1.dp, palette.glassBorder, modalShape)
-                .opticalGlassBevel(
+            }
+            .clip(modalShape)
+            .background(palette.surface)
+            .border(1.dp, palette.glassBorder, modalShape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 28.dp,
+                timeProvider = localClock::timeSeconds,
+                tiltXProvider = parallax::tiltX,
+                tiltYProvider = parallax::tiltY,
+                accentOverride = palette.foilAccent
+            ),
+        bodyPadding = 16.dp
+    ) {
+        // Live Morphing Tri-Aurora & Constellation Showcase Header Stage
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(previewShape)
+                .acousticNebulaBackdrop(
                     palette = palette,
-                    cornerRadius = 28.dp,
                     timeProvider = localClock::timeSeconds,
+                    speakingEnergyProvider = { 0.42f },
+                    tiltXProvider = parallax::tiltX,
+                    tiltYProvider = parallax::tiltY
+                )
+                .floatingConstellationParticles(
+                    palette = palette,
+                    timeProvider = localClock::timeSeconds,
+                    speakingEnergyProvider = { 0.42f },
                     tiltXProvider = parallax::tiltX,
                     tiltYProvider = parallax::tiltY,
-                    accentOverride = palette.foilAccent
+                    reducedMotion = reducedMotion
                 )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .border(1.dp, palette.foilAccent.copy(alpha = 0.45f), previewShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            // Live Morphing Tri-Aurora & Constellation Showcase Header Stage
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(previewShape)
-                    .acousticNebulaBackdrop(
-                        palette = palette,
-                        timeProvider = localClock::timeSeconds,
-                        speakingEnergyProvider = { 0.42f },
-                        tiltXProvider = parallax::tiltX,
-                        tiltYProvider = parallax::tiltY
-                    )
-                    .floatingConstellationParticles(
-                        palette = palette,
-                        timeProvider = localClock::timeSeconds,
-                        speakingEnergyProvider = { 0.42f },
-                        tiltXProvider = parallax::tiltX,
-                        tiltYProvider = parallax::tiltY,
-                        reducedMotion = reducedMotion
-                    )
-                    .border(1.dp, palette.foilAccent.copy(alpha = 0.45f), previewShape)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            AdaptiveSettingsActions(minInlineWidth = 265.dp) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.palette_heading),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.6.sp,
-                            color = palette.foilAccent
-                        )
-                        Text(
-                            text = stringResource(palette.label),
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.text
-                        )
-                        Text(
-                            text = stringResource(palette.tagline),
-                            fontSize = 12.sp,
-                            color = palette.textMuted
-                        )
-                    }
-
-                    // Quick Cycle Next Gem Action
-                    Row(
-                        modifier = Modifier
-                            .tactile3DPress(
-                                directionalTiltYDeg = 10f,
-                                pressedScale = 0.92f,
-                                onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(selectedTheme)) }
-                            )
-                            .clip(CircleShape)
-                            .background(palette.accent)
-                            .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.next_gem),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.accentFg
-                        )
-                    }
-                }
-            }
-
-            // 3x3 Art-Directed 3D Palette Studio Grid (All 9 Palettes)
-            val rows = remember { ReaderPalettes.all.chunked(3) }
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                rows.forEachIndexed { rowIdx, rowPalettes ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .spatialStaggeredEntrance(index = rowIdx, reducedMotion = reducedMotion),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        rowPalettes.forEach { option ->
-                            Theme3DSelectorCard(
-                                option = option,
-                                selected = selectedTheme == option.id,
-                                activeAccent = palette.accent,
-                                reducedMotion = reducedMotion,
-                                onClick = { onSelectTheme(option.id) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Done Capsule
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 46.dp)
-                    .tactile3DPress(
-                        pressedScale = 0.95f,
-                        onClick = onDismiss
+                    Text(
+                        text = stringResource(R.string.palette_heading),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp,
+                        color = palette.foilAccent
                     )
-                    .clip(CircleShape)
-                    .background(palette.surfaceAlt)
-                    .border(1.dp, palette.glassBorder, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.keep_palette, stringResource(palette.label)),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text
-                )
+                    Text(
+                        text = stringResource(palette.label),
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text
+                    )
+                    Text(
+                        text = stringResource(palette.tagline),
+                        fontSize = 12.sp,
+                        color = palette.textMuted
+                    )
+                }
+
+                // Quick Cycle Next Gem Action
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .settingsPress(
+                            directionalTiltYDeg = 10f,
+                            pressedScale = 0.92f,
+                            onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(selectedTheme)) }
+                        )
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.next_gem),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentFg
+                    )
+                }
             }
+        }
+
+        SettingsPaletteGrid(
+            selectedTheme = selectedTheme,
+            reducedMotion = reducedMotion,
+            onSelectTheme = onSelectTheme
+        )
+
+        // Done Capsule
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .settingsPress(
+                    pressedScale = 0.95f,
+                    onClick = onDismiss
+                )
+                .clip(CircleShape)
+                .background(palette.surfaceAlt)
+                .border(1.dp, palette.glassBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stringResource(R.string.keep_palette, stringResource(palette.label)),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                textAlign = TextAlign.Center,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text
+            )
         }
     }
 }
@@ -2066,7 +2114,8 @@ fun SpeedSheet(
                     Box(
                         modifier = Modifier
                             .widthIn(min = 48.dp)
-                            .tactile3DPress(
+                            .heightIn(min = 48.dp)
+                            .settingsPress(
                                 pressedScale = 0.92f,
                                 onClick = { onSpeedChange(speed) }
                             )
@@ -2141,273 +2190,261 @@ fun QuickReadDialog(
         unfocusedLabelColor = palette.textMuted
     )
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .imePadding()
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val p = entrance.value
-                    alpha = p.coerceIn(0f, 1f)
-                    if (!reducedMotion) {
-                        cameraDistance = 15f * density
-                        val inv = 1f - p
-                        rotationX = inv * 14f - parallax.tiltY() * 2.2f
-                        rotationY = parallax.tiltX() * 2.2f
-                        val s = 0.91f + 0.09f * p
-                        scaleX = s
-                        scaleY = s
-                        translationY = inv * 22.dp.toPx()
-                    }
-                }
-                .clip(modalShape)
-                .background(palette.bg)
-                .background(palette.glassSurface)
-                .border(1.dp, palette.glassBorder, modalShape)
-                .opticalGlassBevel(
-                    palette = palette,
-                    cornerRadius = 28.dp,
-                    tiltXProvider = parallax::tiltX,
-                    tiltYProvider = parallax::tiltY
-                )
-                .verticalScroll(rememberScrollState())
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Header + Live Word Count & Estimated Listening-Minutes Badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.playbackAccent.copy(alpha = 0.16f))
-                            .border(1.dp, palette.playbackAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Notes,
-                            contentDescription = null,
-                            tint = palette.playbackAccent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.manuscript_composer),
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.text
-                        )
-                        Text(
-                            text = stringResource(R.string.composer_subtitle),
-                            fontSize = 11.5.sp,
-                            color = palette.textMuted
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(palette.highlightBg)
-                        .border(1.dp, palette.playbackAccent.copy(alpha = 0.45f), CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (stats.wordCount == 0) {
-                            stringResource(R.string.zero_words)
-                        } else {
-                            pluralStringResource(R.plurals.composer_stats, stats.wordCount, stats.wordCount, stats.estimatedMinutes)
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.highlightFg
-                    )
+    AdaptiveSettingsDialog(
+        onDismiss = onDismiss,
+        surface = Modifier
+            .graphicsLayer {
+                val p = entrance.value
+                alpha = p.coerceIn(0f, 1f)
+                if (!reducedMotion) {
+                    cameraDistance = 15f * density
+                    val inv = 1f - p
+                    rotationX = inv * 14f - parallax.tiltY() * 2.2f
+                    rotationY = parallax.tiltX() * 2.2f
+                    val s = 0.91f + 0.09f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = inv * 22.dp.toPx()
                 }
             }
-
-            // One-Tap 3D Paste from Clipboard Chip + Optional Clear Pill
+            .clip(modalShape)
+            .background(palette.bg)
+            .background(palette.glassSurface)
+            .border(1.dp, palette.glassBorder, modalShape)
+            .opticalGlassBevel(
+                palette = palette,
+                cornerRadius = 28.dp,
+                tiltXProvider = parallax::tiltX,
+                tiltYProvider = parallax::tiltY
+            ),
+        bodyPadding = 16.dp
+    ) { availableHeight ->
+        // Header + Live Word Count & Estimated Listening-Minutes Badge
+        AdaptiveSettingsActions(minInlineWidth = 290.dp) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .tactile3DPress(
-                            directionalTiltYDeg = -8f,
-                            pressedScale = 0.93f,
-                            onClick = {
-                                val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
-                                if (clipText.isNotEmpty()) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    text = clipText
-                                    if (title.isBlank()) {
-                                        val firstLine = clipText.lineSequence()
-                                            .map { it.trim() }
-                                            .firstOrNull { it.isNotEmpty() }
-                                            .orEmpty()
-                                        if (firstLine.length in 3..64) {
-                                            title = firstLine
-                                        }
-                                    }
-                                }
-                            }
-                        )
-                        .clip(CircleShape)
-                        .background(palette.surfaceAlt)
-                        .border(1.dp, palette.playbackAccent.copy(alpha = 0.50f), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.playbackAccent.copy(alpha = 0.16f))
+                        .border(1.dp, palette.playbackAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
+                        imageVector = Icons.AutoMirrored.Rounded.Notes,
                         contentDescription = null,
                         tint = palette.playbackAccent,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(19.dp)
                     )
+                }
+                Column {
                     Text(
-                        text = stringResource(R.string.paste_from_clipboard),
-                        fontSize = 12.sp,
+                        text = stringResource(R.string.manuscript_composer),
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text
                     )
-                }
-
-                if (text.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .tactile3DPress(
-                                pressedScale = 0.92f,
-                                onClick = { text = "" }
-                            )
-                            .clip(CircleShape)
-                            .background(palette.surfaceAlt.copy(alpha = 0.7f))
-                            .border(1.dp, palette.border, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = null,
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.action_clear),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textMuted
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.composer_subtitle),
+                        fontSize = 11.5.sp,
+                        color = palette.textMuted
+                    )
                 }
             }
 
-            // Recessed Optical Glass Input Wells
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text(stringResource(R.string.edition_title_optional)) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = wellColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text(stringResource(R.string.composer_body_hint)) },
-                minLines = 5,
-                maxLines = 9,
-                shape = RoundedCornerShape(16.dp),
-                colors = wellColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Bottom Tactile 3D Cancel & Launch Capsules
-            val canLaunch = text.isNotBlank()
-            Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.highlightBg)
+                    .border(1.dp, palette.playbackAccent.copy(alpha = 0.45f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                Box(
+                Text(
+                    text = if (stats.wordCount == 0) {
+                        stringResource(R.string.zero_words)
+                    } else {
+                        pluralStringResource(R.plurals.composer_stats, stats.wordCount, stats.wordCount, stats.estimatedMinutes)
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.highlightFg
+                )
+            }
+        }
+
+        // One-Tap 3D Paste from Clipboard Chip + Optional Clear Pill
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .settingsPress(
+                        directionalTiltYDeg = -8f,
+                        pressedScale = 0.93f,
+                        onClick = {
+                            val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
+                            if (clipText.isNotEmpty()) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                text = clipText
+                                if (title.isBlank()) {
+                                    val firstLine = clipText.lineSequence()
+                                        .map { it.trim() }
+                                        .firstOrNull { it.isNotEmpty() }
+                                        .orEmpty()
+                                    if (firstLine.length in 3..64) {
+                                        title = firstLine
+                                    }
+                                }
+                            }
+                        }
+                    )
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt)
+                    .border(1.dp, palette.playbackAccent.copy(alpha = 0.50f), CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = null,
+                    tint = palette.playbackAccent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = stringResource(R.string.paste_from_clipboard),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text
+                )
+            }
+
+            if (text.isNotEmpty()) {
+                Row(
                     modifier = Modifier
-                        .weight(0.70f)
-                        .fillMaxHeight().heightIn(min = 48.dp)
-                        .tactile3DPress(
-                            directionalTiltYDeg = -8f,
-                            pressedScale = 0.94f,
-                            onClick = onDismiss
+                        .heightIn(min = 48.dp)
+                        .settingsPress(
+                            pressedScale = 0.92f,
+                            onClick = { text = "" }
                         )
                         .clip(CircleShape)
-                        .background(palette.surfaceAlt)
-                        .border(1.dp, palette.glassBorder, CircleShape),
-                    contentAlignment = Alignment.Center
+                        .background(palette.surfaceAlt.copy(alpha = 0.7f))
+                        .border(1.dp, palette.border, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Clear,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = stringResource(R.string.cancel),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        textAlign = TextAlign.Center,
-                        fontSize = 13.5.sp,
+                        text = stringResource(R.string.action_clear),
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textMuted
                     )
                 }
+            }
+        }
 
-                Row(
-                    modifier = Modifier
-                        .weight(1.50f)
-                        .fillMaxHeight().heightIn(min = 48.dp)
-                        .tactile3DPress(
-                            enabled = canLaunch,
-                            directionalTiltYDeg = 8f,
-                            pressedScale = 0.94f,
-                            onClick = { if (canLaunch) onConfirm(title, text) }
-                        )
-                        .clip(CircleShape)
-                        .background(if (canLaunch) palette.accent else palette.surfaceAlt.copy(alpha = 0.55f))
-                        .border(
-                            width = 1.dp,
-                            color = if (canLaunch) Color.White.copy(alpha = 0.30f) else palette.border,
-                            shape = CircleShape
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = if (canLaunch) palette.accentFg else palette.textMuted,
-                        modifier = Modifier.size(18.dp)
+        // Recessed Optical Glass Input Wells
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text(stringResource(R.string.edition_title_optional)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            shape = RoundedCornerShape(16.dp),
+            colors = wellColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        val largeText = LocalDensity.current.fontScale >= 1.5f
+        val shortViewport = availableHeight < 180.dp
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(stringResource(R.string.composer_body_hint)) },
+            minLines = if (shortViewport) 1 else if (largeText) 2 else 5,
+            maxLines = if (shortViewport) 1 else if (largeText) 4 else 9,
+            shape = RoundedCornerShape(16.dp),
+            colors = wellColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Bottom Tactile 3D Cancel & Launch Capsules
+        val canLaunch = text.isNotBlank()
+        AdaptiveSettingsActions(minInlineWidth = 290.dp) {
+            Box(
+                modifier = Modifier
+                    .weight(0.70f)
+                    .heightIn(min = 48.dp)
+                    .settingsPress(
+                        directionalTiltYDeg = -8f,
+                        pressedScale = 0.94f,
+                        onClick = onDismiss
                     )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = stringResource(R.string.open_in_spatial_reader),
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (canLaunch) palette.accentFg else palette.textMuted,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false)
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt)
+                    .border(1.dp, palette.glassBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.cancel),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    textAlign = TextAlign.Center,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1.50f)
+                    .heightIn(min = 48.dp)
+                    .settingsPress(
+                        enabled = canLaunch,
+                        directionalTiltYDeg = 8f,
+                        pressedScale = 0.94f,
+                        onClick = { if (canLaunch) onConfirm(title, text) }
                     )
-                }
+                    .clip(CircleShape)
+                    .background(if (canLaunch) palette.accent else palette.surfaceAlt.copy(alpha = 0.55f))
+                    .border(
+                        width = 1.dp,
+                        color = if (canLaunch) Color.White.copy(alpha = 0.30f) else palette.border,
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = if (canLaunch) palette.accentFg else palette.textMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = stringResource(R.string.open_in_spatial_reader),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canLaunch) palette.accentFg else palette.textMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             }
         }
     }

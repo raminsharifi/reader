@@ -161,6 +161,25 @@ The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 To reproduce the bundled library, run `android/native/build-audiocpp.sh /path/to/audio.cpp` from the repository root with CMake, Ninja and the NDK installed. The script builds the PocketTTS family, which also provides Gradium Phonon, and replaces the matching header and binary together.
 
+### Verify adaptive layouts
+
+Phonon uses the available window dimensions, including in split screen. The Library starts using adaptive 300 dp grid cells at 600 dp. The Reader adds a collapsible chapters and bookmarks panel at 840 dp. In short windows or at large text sizes, the transport switches to a single row with secondary actions under **More reader controls**.
+
+Run the [pull request checks](.github/workflows/visual-regression.yml) with JDK 17 from the repository root.
+
+```sh
+cd android
+./gradlew --max-workers=3 --continue :app:testDebugUnitTest :app:lintDebug \
+  :app:validateDebugScreenshotTest :app:assembleDebug :app:assembleDebugAndroidTest \
+  :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+```
+
+The [preview matrix](android/app/src/screenshotTest/kotlin/com/phonon/reader/visual/PhononAdaptivePreviews.kt) renders the Library, Reader and narration settings at representative widths from 320 to 840 dp, including 800 × 360 landscape, 200% text, Arabic RTL and expanded German labels. The language samples are test fixtures. The host tests use Robolectric for interaction checks. CI builds the device test APK separately.
+
+Inspect `android/app/build/reports/screenshotTest/preview/debug/index.html` and the rendered images before accepting an intentional design change. Record references on macOS ARM64 to match the CI renderer. From `android/`, run `./gradlew :app:updateDebugScreenshotTest`, review the changed PNGs under `app/src/screenshotTestDebug/reference/`, and rerun `./gradlew :app:validateDebugScreenshotTest`. Commit approved references with the corresponding UI changes.
+
+See [Android verification](android/VERIFICATION.md) for the isolated device test commands, model provisioning, and offline rendering and touch benchmarks.
+
 ### Verify offline speech
 
 Install the debug app and desired voices before running the Android test APK. The tests skip missing voices. They interrupt a stream, reuse the session and check PCM at three speeds. A separate test plays silence through Oboe and checks gating, pause and drain. Logcat reports time to the first generated frame. For the complete run, select a local voice, disable fallback and add `-e audible true -e sustained true` after `am instrument -w`. This plays short synthetic sentences, tests background Media3 controls and generates at least one minute of audio per model in memory. The Play timing runs from the controller request to the first PCM consumed by Oboe after warm-up. It excludes the speaker or Bluetooth output delay.
@@ -169,7 +188,7 @@ Install the debug app and desired voices before running the Android test APK. Th
 cd android
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w com.phonon.reader.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e package com.phonon.reader.playback com.phonon.reader.test/androidx.test.runner.AndroidJUnitRunner
 adb logcat -d -s PhononTest
 c++ -std=c++17 -O2 -pthread app/src/test/cpp/PcmRingTest.cpp -o /tmp/phonon-ring-test
 /tmp/phonon-ring-test

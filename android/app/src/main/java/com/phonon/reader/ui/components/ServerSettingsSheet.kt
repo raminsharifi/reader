@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +26,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,7 +82,6 @@ import com.phonon.reader.model.NarrationProfile
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
 import com.phonon.reader.ui.motion.spatialStaggeredEntrance
-import com.phonon.reader.ui.motion.tactile3DPress
 import com.phonon.reader.ui.shaders.AcousticOrbMode
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
 import com.phonon.reader.ui.shaders.ShaderClockMode
@@ -208,10 +207,12 @@ fun ServerSettingsSheet(
                             enabled = !busy && !active,
                             shape = RoundedCornerShape(16.dp),
                             color = if (active) palette.highlightBg else palette.surfaceAlt,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdaptiveSettingsActions(
+                                minInlineWidth = 290.dp,
+                                modifier = Modifier.padding(14.dp)
+                            ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(stringResource(profile.displayName), fontWeight = FontWeight.SemiBold, color = palette.text)
                                     Text(subtitle, fontSize = 12.sp, color = palette.textMuted)
@@ -243,11 +244,7 @@ fun ServerSettingsSheet(
 
             // Header + Live 3D Tailscale VPN Beacon
             item(key = "header", contentType = "server_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                AdaptiveSettingsActions(minInlineWidth = 315.dp) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -279,7 +276,8 @@ fun ServerSettingsSheet(
                     val beaconSecondary = if (serverState.vpnActive) Color(0xFF38BDF8) else Color(0xFFFDE68A)
                     Row(
                         modifier = Modifier
-                            .tactile3DPress(onClick = onRefreshVpn)
+                            .heightIn(min = 48.dp)
+                            .settingsPress(onClick = onRefreshVpn)
                             .clip(CircleShape)
                             .background(if (serverState.vpnActive) palette.badgeOkBg else palette.badgeWarnBg)
                             .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
@@ -364,15 +362,12 @@ fun ServerSettingsSheet(
                 val actionsEnabled = !serverState.isTesting && !serverState.isConfiguringModel && urlInput.isNotBlank()
                 val actionShape = RoundedCornerShape(16.dp)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                AdaptiveSettingsActions(minInlineWidth = 270.dp) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .tactile3DPress(
+                            .settingsPress(
                                 enabled = actionsEnabled,
                                 directionalTiltYDeg = -8f,
                                 pressedScale = 0.94f,
@@ -410,7 +405,7 @@ fun ServerSettingsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .tactile3DPress(
+                            .settingsPress(
                                 enabled = actionsEnabled,
                                 directionalTiltYDeg = 8f,
                                 pressedScale = 0.94f,
@@ -501,25 +496,25 @@ fun ServerSettingsSheet(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = palette.playbackAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.server_model, preferences.speechModel.repo),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.text,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                        AdaptiveSettingsActions(minInlineWidth = 245.dp) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = palette.playbackAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.server_model, preferences.speechModel.repo),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.text
+                                )
+                            }
                             if (preferences.speechModel.device.isNotBlank()) {
                                 Text(
                                     text = preferences.speechModel.device.uppercase(),
@@ -540,15 +535,12 @@ fun ServerSettingsSheet(
                                 fontSize = 12.sp,
                                 color = palette.textMuted
                             )
-                            LazyRow(
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(
-                                    items = preferences.speechModel.voices,
-                                    key = { it },
-                                    contentType = { "voice_capsule" }
-                                ) { voice ->
+                                preferences.speechModel.voices.forEach { voice ->
                                     AcousticVoiceCapsule(
                                         voice = voice,
                                         selected = preferences.voice == voice,
@@ -1032,6 +1024,8 @@ private fun AcousticVoiceCapsule(
     val shape = CircleShape
     Row(
         modifier = Modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
             .graphicsLayer {
                 val p = lift.value
                 if (!reducedMotion && p != 0f) {
@@ -1043,7 +1037,7 @@ private fun AcousticVoiceCapsule(
                     translationY = -2.dp.toPx() * p
                 }
             }
-            .tactile3DPress(
+            .settingsPress(
                 pressedScale = 0.92f,
                 onClick = onClick
             )
@@ -1207,7 +1201,9 @@ private fun HomelabBlueprintStepRow(
                     .fillMaxWidth()
                     .then(
                         if (copyable) {
-                            Modifier.tactile3DPress(pressedScale = 0.96f, onClick = onCopy)
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .settingsPress(pressedScale = 0.96f, onClick = onCopy)
                         } else {
                             Modifier
                         }
@@ -1339,11 +1335,13 @@ private fun CatalogModelRow(
 ) {
     val palette = LocalReaderPalette.current
     val shape = RoundedCornerShape(15.dp)
-    Row(
+    AdaptiveSettingsActions(
+        minInlineWidth = 310.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .spatialStaggeredEntrance(index = index, reducedMotion = reducedMotion)
-            .tactile3DPress(
+            .settingsPress(
                 enabled = enabled,
                 pressedScale = 0.965f,
                 onClick = onClick
@@ -1362,63 +1360,68 @@ private fun CatalogModelRow(
                     Modifier
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
         val scoreHigh = item.runScore >= 80
         val scoreBg = if (scoreHigh) palette.badgeOkBg else palette.badgeWarnBg
         val scoreFg = if (scoreHigh) palette.badgeOkFg else palette.badgeWarnFg
 
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(scoreBg)
-                .border(1.dp, scoreFg.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = stringResource(R.string.model_score, item.runScore),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = scoreFg,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = item.runFitLabel,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = scoreFg,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.name,
-                fontSize = 13.5.sp,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isActive) palette.highlightFg else palette.text,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = stringResource(R.string.model_release, item.releaseDate, item.sizeMb),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textMuted,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = item.id,
-                fontSize = 10.5.sp,
-                color = palette.textMuted,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 92.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(scoreBg)
+                    .border(1.dp, scoreFg.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(R.string.model_score, item.runScore),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scoreFg,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.runFitLabel,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scoreFg,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.name,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isActive) palette.highlightFg else palette.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.model_release, item.releaseDate, item.sizeMb),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textMuted,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.id,
+                    fontSize = 10.5.sp,
+                    color = palette.textMuted,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Text(
             text = when {

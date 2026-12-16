@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +48,8 @@ import com.phonon.reader.playback.PlaybackController
 import com.phonon.reader.playback.LocalAudioCppEngine
 import com.phonon.reader.data.LocalVoices
 import com.phonon.reader.ui.ReaderViewModel
+import com.phonon.reader.ui.adaptive.LocalReaderWindowSize
+import com.phonon.reader.ui.adaptive.ReaderWindowWidth
 import com.phonon.reader.ui.components.AppearanceAndExportSheet
 import com.phonon.reader.ui.components.QuickReadDialog
 import com.phonon.reader.ui.components.SearchSheet
@@ -168,8 +171,12 @@ fun PhononSpatialAppRoot(
     }
 
     var showServerSheet by remember { mutableStateOf(false) }
-    var showTocSheet by remember { mutableStateOf(false) }
-    var tocInitialTab by remember { mutableIntStateOf(0) }
+    var showTocSheet by rememberSaveable(activeDoc?.metadata?.uriString) { mutableStateOf(false) }
+    var tocInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    val hasNavigationPane = LocalReaderWindowSize.current.width == ReaderWindowWidth.Expanded
+    LaunchedEffect(hasNavigationPane) {
+        if (hasNavigationPane) showTocSheet = false
+    }
     var showSearchSheet by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
@@ -283,6 +290,10 @@ fun PhononSpatialAppRoot(
 
     val showLibraryLayer = (activeDoc == null) || isPortalAnimating
     val shouldRenderReader = (activeDoc != null) || isPortalAnimating
+
+    val selectReaderPosition: (Int, Int) -> Unit = { sectionIndex, chunkIndex ->
+        viewModel.playbackController.setPosition(sectionIndex, chunkIndex, autoPlay = playbackState.isPlaying)
+    }
 
     val launchWavExport: () -> Unit = {
         val doc = activeDoc ?: displayDoc
@@ -467,7 +478,10 @@ fun PhononSpatialAppRoot(
                     onOpenPaletteStudio = { showPaletteStudioModal = true },
                     shaderClock = shaderClock,
                     parallaxState = parallaxState,
-                    prosodyEnvelope = prosodyEnvelope
+                    prosodyEnvelope = prosodyEnvelope,
+                    onSelectSection = { sectionIndex -> selectReaderPosition(sectionIndex, 0) },
+                    onSelectBookmark = { bookmark -> selectReaderPosition(bookmark.sectionIndex, bookmark.chunkIndex) },
+                    onRemoveBookmark = viewModel::removeBookmark
                 )
             }
         }
@@ -500,17 +514,13 @@ fun PhononSpatialAppRoot(
         )
     }
 
-    if (showTocSheet && activeDoc != null) {
+    if (showTocSheet && !hasNavigationPane && activeDoc != null) {
         TocAndBookmarksSheet(
             toc = activeDoc.toc,
             bookmarks = uiState.bookmarks,
             currentSectionIndex = playbackState.sectionIndex,
-            onSelectSection = { sectionIdx ->
-                viewModel.playbackController.setPosition(sectionIdx, 0, autoPlay = playbackState.isPlaying)
-            },
-            onSelectBookmark = { bm ->
-                viewModel.playbackController.setPosition(bm.sectionIndex, bm.chunkIndex, autoPlay = playbackState.isPlaying)
-            },
+            onSelectSection = { sectionIndex -> selectReaderPosition(sectionIndex, 0) },
+            onSelectBookmark = { bookmark -> selectReaderPosition(bookmark.sectionIndex, bookmark.chunkIndex) },
             onRemoveBookmark = viewModel::removeBookmark,
             onDismiss = { showTocSheet = false },
             initialTab = tocInitialTab

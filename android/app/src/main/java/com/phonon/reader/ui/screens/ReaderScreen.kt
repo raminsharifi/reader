@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,8 +45,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,24 +74,29 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -111,6 +117,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -136,6 +147,8 @@ import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.SpeechChunk
 import com.phonon.reader.playback.PlaybackState
 import com.phonon.reader.ui.ExportUiState
+import com.phonon.reader.ui.adaptive.LocalReaderWindowSize
+import com.phonon.reader.ui.adaptive.ReaderWindowWidth
 import com.phonon.reader.ui.components.IridescentPaletteGemButton
 import com.phonon.reader.ui.components.displayName
 import com.phonon.reader.ui.motion.PageTurnTransform
@@ -153,6 +166,7 @@ import com.phonon.reader.ui.shaders.rememberPhononShaderClock
 import com.phonon.reader.ui.shaders.rememberSpeechProsodyEnvelope
 import com.phonon.reader.ui.theme.LocalReaderPalette
 import com.phonon.reader.ui.theme.ReaderPalette
+import androidx.window.core.layout.WindowHeightSizeClass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -199,7 +213,10 @@ fun ReaderScreen(
     onOpenPaletteStudio: () -> Unit = onOpenAppearance,
     shaderClock: ShaderTimeSource? = null,
     parallaxState: SpatialParallaxState? = null,
-    prosodyEnvelope: SpeechProsodyEnvelope? = null
+    prosodyEnvelope: SpeechProsodyEnvelope? = null,
+    onSelectSection: (Int) -> Unit = {},
+    onSelectBookmark: (BookmarkEntry) -> Unit = {},
+    onRemoveBookmark: (BookmarkEntry) -> Unit = {}
 ) {
     val palette = LocalReaderPalette.current
     val motionScale = LocalSystemMotionScale.current
@@ -240,6 +257,25 @@ fun ReaderScreen(
         speed = preferences.speed,
         reducedMotion = reducedMotion
     )
+
+    val windowSize = LocalReaderWindowSize.current
+    val compactHeight = windowSize.height == WindowHeightSizeClass.COMPACT
+    val fontScale = LocalDensity.current.fontScale
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    // Reserve enough reading space when the labels would otherwise need several rows.
+    val compactDock = compactHeight || (windowHeight > 0.dp && windowHeight < 680.dp) ||
+        windowSize.width == ReaderWindowWidth.CompactSmall || fontScale >= 1.5f ||
+        (windowSize.width < ReaderWindowWidth.Medium && fontScale >= 1.3f)
+    val expanded = windowSize.width == ReaderWindowWidth.Expanded
+    var navigationTab by rememberSaveable(document.metadata.uriString) {
+        mutableStateOf<ReaderNavigationTab?>(ReaderNavigationTab.Contents)
+    }
+    val openContents: () -> Unit = {
+        if (expanded) navigationTab = ReaderNavigationTab.Contents else onOpenToc()
+    }
+    val openBookmarks: () -> Unit = {
+        if (expanded) navigationTab = ReaderNavigationTab.Bookmarks else onOpenBookmarks()
+    }
 
     val section = document.sections.getOrNull(playbackState.sectionIndex) ?: document.sections.first()
     val isBookmarked = remember(bookmarks, playbackState.sectionIndex, playbackState.chunkIndex) {
@@ -322,24 +358,418 @@ fun ReaderScreen(
         }
     }
 
-    val bookmarkPop = remember { Animatable(1f) }
+    val listState = key(document.metadata.uriString) {
+        rememberReaderTextListState(
+            section = section,
+            activeChunkIndex = playbackState.chunkIndex,
+            isPdf = isPdf,
+            showText = effectiveMode != PdfViewMode.PAGE,
+            reducedMotion = reducedMotion
+        )
+    }
 
-    // Measure the chrome inside the system bars so wrapped labels clear the reading area.
-    val overlayDensity = LocalDensity.current
-    var topOverlayClearance by remember { mutableStateOf(110.dp) }
-    var bottomOverlayClearance by remember { mutableStateOf(260.dp) }
+    val bookmarkPop = remember { Animatable(1f) }
 
     val latestCanPrev by rememberUpdatedState(canGoPrevSection)
     val latestCanNext by rememberUpdatedState(canGoNextSection)
     val latestNextSection by rememberUpdatedState(onNextSection)
     val latestPrevSection by rememberUpdatedState(onPreviousSection)
 
-    // TRUE SPATIAL Z-STACK: Reading paper spans full height underneath levitating glass header & dock!
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.readerBg)
-    ) {
+    val header: @Composable () -> Unit = {
+        // Z-Plane 2: Levitating Spatial Top Header Capsule + Spring-Sliding 3D PDF Mode Bar + Warning Banner
+        Column(
+            modifier = Modifier
+                .widthIn(max = 820.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val headerShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawLevitatingCapsuleShadow(
+                        accent = palette.playbackAccent,
+                        isDark = palette.isDark,
+                        cornerRadius = 22.dp
+                    )
+                    .graphicsLayer {
+                        if (!reducedMotion) {
+                            cameraDistance = 16f * density
+                            rotationX = -parallax.tiltY() * 1.8f
+                            rotationY = parallax.tiltX() * 1.8f
+                        }
+                    }
+                    .clip(headerShape)
+                    .background(palette.readerBg)
+                    .background(palette.glassSurface)
+                    .border(1.dp, palette.glassBorder, headerShape)
+                    .opticalGlassBevel(
+                        palette = palette,
+                        cornerRadius = 22.dp,
+                        timeProvider = clock::timeSeconds,
+                        tiltXProvider = parallax::tiltX,
+                        tiltYProvider = parallax::tiltY
+                    )
+            ) {
+                // Pointer-consuming surface barrier behind header buttons so taps/drags on title readout never bleed through
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .glassCapsulePointerBarrier()
+                )
+                val headerActions: @Composable () -> Unit = {
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.action_search),
+                        tint = palette.text,
+                        tiltYDeg = -4f,
+                        onClick = onOpenSearch
+                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            val s = bookmarkPop.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                    ) {
+                        Spatial3DHeaderIconButton(
+                            icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = if (isBookmarked) stringResource(R.string.remove_bookmark) else stringResource(R.string.add_bookmark),
+                            tint = if (isBookmarked) palette.playbackAccent else palette.text,
+                            tiltYDeg = 0f,
+                            onClick = {
+                                if (!reducedMotion) {
+                                    scope.launch {
+                                        bookmarkPop.snapTo(1.32f)
+                                        bookmarkPop.animateTo(
+                                            1f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )
+                                    }
+                                }
+                                onToggleBookmark()
+                            }
+                        )
+                    }
+                    Spatial3DHeaderIconButton(
+                        icon = Icons.AutoMirrored.Rounded.List,
+                        contentDescription = stringResource(R.string.contents),
+                        tint = palette.text,
+                        tiltYDeg = 6f,
+                        onClick = openContents
+                    )
+                    if (!compactDock) {
+                        IridescentPaletteGemButton(
+                            modifier = Modifier.size(48.dp),
+                            palette = palette,
+                            onClick = onOpenPaletteStudio,
+                            showLabel = false,
+                            gemSize = 30.dp,
+                            shaderClock = clock,
+                            parallaxState = parallax
+                        )
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.appearance_tools),
+                            tint = palette.text,
+                            tiltYDeg = 12f,
+                            onClick = onOpenAppearance
+                        )
+                    }
+                }
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.back_to_library),
+                            tint = palette.text,
+                            tiltYDeg = -12f,
+                            onClick = onBack
+                        )
+                        Text(
+                            text = document.metadata.title,
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.text,
+                            maxLines = if (compactHeight) 1 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (compactHeight) headerActions()
+                    }
+                    if (!compactHeight) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(start = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (section.title != document.metadata.title &&
+                                    (windowSize.width >= ReaderWindowWidth.CompactLarge || compactDock && fontScale < 1.5f)
+                                ) {
+                                    Text(
+                                        text = section.title,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        fontSize = 11.sp,
+                                        color = palette.textMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.section_position, playbackState.sectionIndex + 1, document.totalSections),
+                                    fontSize = 11.sp,
+                                    color = palette.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            headerActions()
+                        }
+                    }
+                }
+            }
+
+            // Spring-Sliding 3D Glass Indicator Pill behind PDF View Mode Switcher
+            if (isPdf) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(palette.readerBg)
+                        .background(palette.glassSurface)
+                        .border(1.dp, palette.glassBorder, RoundedCornerShape(15.dp))
+                        .padding(3.dp)
+                ) {
+                    val slotWidth = maxWidth / PdfViewMode.entries.size
+                    val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }
+                    val pillShape = RoundedCornerShape(12.dp)
+
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassCapsulePointerBarrier()
+                    )
+
+                    // Sliding 3D Glass Pill
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .wrapContentWidth(Alignment.Start)
+                            .width(slotWidth)
+                            .graphicsLayer {
+                                translationX = slotWidthPx * pdfModePillSlot.value
+                            }
+                            .clip(pillShape)
+                            .background(palette.accent)
+                            .border(1.dp, Color.White.copy(alpha = 0.30f), pillShape)
+                            .opticalGlassBevel(
+                                palette = palette,
+                                cornerRadius = 12.dp,
+                                timeProvider = clock::timeSeconds,
+                                tiltXProvider = parallax::tiltX,
+                                tiltYProvider = parallax::tiltY
+                            )
+                    )
+
+                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        PdfViewMode.entries.forEach { mode ->
+                            val selected = preferences.pdfViewMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight().heightIn(min = 34.dp)
+                                    .tactile3DPress(
+                                        directionalTiltYDeg = when (mode) {
+                                            PdfViewMode.TEXT -> -10f
+                                            PdfViewMode.SPLIT -> 0f
+                                            PdfViewMode.PAGE -> 10f
+                                        },
+                                        onClick = { onSetPdfViewMode(mode) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (mode) {
+                                        PdfViewMode.TEXT -> stringResource(R.string.action_text)
+                                        PdfViewMode.SPLIT -> stringResource(R.string.split_3d)
+                                        PdfViewMode.PAGE -> stringResource(R.string.visual_page)
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) palette.accentFg else palette.text
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Levitating Banner / Error Strip with pointer barrier & sculpted 3D Configure capsule
+            if (!errorOrBanner.isNullOrBlank()) {
+                val bannerShape = RoundedCornerShape(16.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .clip(bannerShape)
+                        .background(palette.badgeWarnBg.copy(alpha = 0.94f))
+                        .border(1.dp, palette.badgeWarnFg.copy(alpha = 0.36f), bannerShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassCapsulePointerBarrier()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tactile3DPress(onClick = onDismissBanner)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errorOrBanner,
+                            fontSize = 12.sp,
+                            color = palette.badgeWarnFg,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!preferences.canNarrate) {
+                            Spacer(Modifier.width(10.dp))
+                            val configShape = CircleShape
+                            Box(
+                                modifier = Modifier
+                                    .tactile3DPress(
+                                        directionalTiltYDeg = 8f,
+                                        pressedScale = 0.92f,
+                                        onClick = onOpenServerSettings
+                                    )
+                                    .clip(configShape)
+                                    .background(palette.accent)
+                                    .border(1.dp, Color.White.copy(alpha = 0.30f), configShape)
+                                    .opticalGlassBevel(
+                                        palette = palette,
+                                        cornerRadius = 16.dp,
+                                        timeProvider = clock::timeSeconds,
+                                        tiltXProvider = parallax::tiltX,
+                                        tiltYProvider = parallax::tiltY
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.configure),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.accentFg
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dock: @Composable () -> Unit = {
+        // Z-Plane 3: Levitating Bottom 3D Spatial Glass Transport Dock
+        Box(
+            modifier = Modifier
+                .widthIn(max = 820.dp)
+                .fillMaxWidth()
+        ) {
+            if (compactDock) {
+                CompactTransportDock(
+                    section = section,
+                    preferences = preferences,
+                    playbackState = playbackState,
+                    exportState = exportState,
+                    shaderClock = clock,
+                    parallaxState = parallax,
+                    prosodyEnvelope = prosody,
+                    reducedMotion = reducedMotion,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onPreviousSentence = onPreviousSentence,
+                    onNextSentence = onNextSentence,
+                    onPreviousSection = { triggerAnimatedSectionTurn(-1) },
+                    onNextSection = { triggerAnimatedSectionTurn(1) },
+                    onScrubChunk = onScrubChunk,
+                    onOpenToc = openContents,
+                    onOpenBookmarks = openBookmarks,
+                    onOpenSearch = onOpenSearch,
+                    onOpenAppearance = onOpenAppearance,
+                    onOpenPaletteStudio = onOpenPaletteStudio,
+                    onOpenSpeed = onOpenSpeed,
+                    onOpenServerSettings = onOpenServerSettings,
+                    onRequestExportWav = onRequestExportWav
+                )
+            } else {
+                SpatialGlassTransportDock(
+                    section = section,
+                    preferences = preferences,
+                    playbackState = playbackState,
+                    exportState = exportState,
+                    showInlineRotaryDial = showInlineRotaryDial,
+                    onToggleInlineRotaryDial = { showInlineRotaryDial = !showInlineRotaryDial },
+                    shaderClock = clock,
+                    parallaxState = parallax,
+                    prosodyEnvelope = prosody,
+                    reducedMotion = reducedMotion,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onPreviousSentence = onPreviousSentence,
+                    onNextSentence = onNextSentence,
+                    onPreviousSection = { triggerAnimatedSectionTurn(-1) },
+                    onNextSection = { triggerAnimatedSectionTurn(1) },
+                    onSpeedChange = onSpeedChange,
+                    onScrubChunk = onScrubChunk,
+                    onOpenToc = openContents,
+                    onOpenBookmarks = openBookmarks,
+                    onOpenSearch = onOpenSearch,
+                    onOpenAppearance = onOpenAppearance,
+                    onOpenSpeedSheet = onOpenSpeed,
+                    onOpenServerSettings = onOpenServerSettings,
+                    onRequestExportWav = onRequestExportWav
+                )
+            }
+        }
+    }
+
+    ReaderPaneLayout(
+        header = header,
+        dock = dock,
+        navigationPane = {
+            val tab = navigationTab
+            if (expanded && tab != null) {
+                ReaderNavigationPane(
+                    document = document,
+                    bookmarks = bookmarks,
+                    sectionIndex = playbackState.sectionIndex,
+                    chunkIndex = playbackState.chunkIndex,
+                    selectedTab = tab,
+                    onSelectTab = { navigationTab = it },
+                    onCollapse = { navigationTab = null },
+                    onSelectSection = onSelectSection,
+                    onSelectBookmark = onSelectBookmark,
+                    onRemoveBookmark = onRemoveBookmark
+                )
+            }
+        }
+    ) { topOverlayClearance, bottomOverlayClearance ->
         // Z-Plane 0: Full-Height Interactive Dual-Leaf 3D Page-Turn Reading Stage
         Box(
             modifier = Modifier
@@ -497,6 +927,7 @@ fun ReaderScreen(
                         LaunchedEffect(Unit) { isPdfZoomed = false }
                         ReaderTextContent(
                             section = section,
+                            listState = listState,
                             totalSections = document.totalSections,
                             activeChunkIndex = playbackState.chunkIndex,
                             isPlaying = playbackState.isPlaying,
@@ -530,7 +961,7 @@ fun ReaderScreen(
                         )
                     }
                     PdfViewMode.SPLIT -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        val pagePane: @Composable (Modifier) -> Unit = { modifier ->
                             PdfPageCanvas(
                                 bitmap = pdfBitmap,
                                 renderFailed = pdfRenderFailed,
@@ -538,17 +969,17 @@ fun ReaderScreen(
                                 isRunningOcr = isRunningOcr,
                                 shaderClock = clock,
                                 reducedMotion = reducedMotion,
-                                topOverlayPadding = topOverlayClearance,
-                                bottomOverlayPadding = 10.dp,
+                                topOverlayPadding = if (compactHeight) 0.dp else topOverlayClearance,
+                                bottomOverlayPadding = if (compactHeight) 0.dp else 10.dp,
                                 onZoomStateChanged = { zoomed -> isPdfZoomed = zoomed },
                                 onRunOcr = onRunOcr,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(0.46f)
+                                modifier = modifier
                             )
-                            HorizontalDivider(color = palette.border)
+                        }
+                        val textPane: @Composable (Modifier) -> Unit = { modifier ->
                             ReaderTextContent(
                                 section = section,
+                                listState = listState,
                                 totalSections = document.totalSections,
                                 activeChunkIndex = playbackState.chunkIndex,
                                 isPlaying = playbackState.isPlaying,
@@ -560,13 +991,31 @@ fun ReaderScreen(
                                 prosodyEnvelope = prosody,
                                 reducedMotion = reducedMotion,
                                 topOverlayPadding = 12.dp,
-                                bottomOverlayPadding = bottomOverlayClearance,
+                                bottomOverlayPadding = if (compactHeight) 0.dp else bottomOverlayClearance,
                                 onSentenceClick = onSentenceClick,
                                 onRunOcr = onRunOcr,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(0.54f)
+                                modifier = modifier
                             )
+                        }
+                        val splitModifier = Modifier.fillMaxSize().then(
+                            if (compactHeight) {
+                                Modifier.padding(top = topOverlayClearance, bottom = bottomOverlayClearance)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        if (compactHeight && windowSize.width >= ReaderWindowWidth.Medium) {
+                            Row(modifier = splitModifier) {
+                                pagePane(Modifier.weight(0.46f).fillMaxHeight())
+                                VerticalDivider(color = palette.border)
+                                textPane(Modifier.weight(0.54f).fillMaxHeight())
+                            }
+                        } else {
+                            Column(modifier = splitModifier) {
+                                pagePane(Modifier.weight(0.46f).fillMaxWidth())
+                                HorizontalDivider(color = palette.border)
+                                textPane(Modifier.weight(0.54f).fillMaxWidth())
+                            }
                         }
                     }
                 }
@@ -617,8 +1066,8 @@ fun ReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val topH = 98.dp.toPx()
-                    val botH = 148.dp.toPx()
+                    val topH = if (compactHeight) 56.dp.toPx() else 98.dp.toPx()
+                    val botH = if (compactDock) 60.dp.toPx() else 148.dp.toPx()
                     val topPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                         shader = LinearGradient(
                             0f,
@@ -656,344 +1105,6 @@ fun ReaderScreen(
                     }
                 }
         )
-
-        // Z-Plane 2: Levitating Spatial Top Header Capsule + Spring-Sliding 3D PDF Mode Bar + Warning Banner
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .onSizeChanged { topOverlayClearance = with(overlayDensity) { it.height.toDp() } }
-                .widthIn(max = 820.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val headerShape = RoundedCornerShape(22.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawLevitatingCapsuleShadow(
-                        accent = palette.playbackAccent,
-                        isDark = palette.isDark,
-                        cornerRadius = 22.dp
-                    )
-                    .graphicsLayer {
-                        if (!reducedMotion) {
-                            cameraDistance = 16f * density
-                            rotationX = -parallax.tiltY() * 1.8f
-                            rotationY = parallax.tiltX() * 1.8f
-                        }
-                    }
-                    .clip(headerShape)
-                    .background(palette.readerBg)
-                    .background(palette.glassSurface)
-                    .border(1.dp, palette.glassBorder, headerShape)
-                    .opticalGlassBevel(
-                        palette = palette,
-                        cornerRadius = 22.dp,
-                        timeProvider = clock::timeSeconds,
-                        tiltXProvider = parallax::tiltX,
-                        tiltYProvider = parallax::tiltY
-                    )
-            ) {
-                // Pointer-consuming surface barrier behind header buttons so taps/drags on title readout never bleed through
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .glassCapsulePointerBarrier()
-                )
-                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spatial3DHeaderIconButton(
-                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back_to_library),
-                            tint = palette.text,
-                            tiltYDeg = -12f,
-                            onClick = onBack
-                        )
-                        Text(
-                            text = document.metadata.title,
-                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.text,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).padding(start = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (section.title != document.metadata.title) {
-                                Text(
-                                    text = section.title,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                    fontSize = 11.sp,
-                                    color = palette.textMuted,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.section_position, playbackState.sectionIndex + 1, document.totalSections),
-                                fontSize = 11.sp,
-                                color = palette.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spatial3DHeaderIconButton(
-                            icon = Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.action_search),
-                            tint = palette.text,
-                            tiltYDeg = -4f,
-                            onClick = onOpenSearch
-                        )
-                        Box(
-                            modifier = Modifier.graphicsLayer {
-                                val s = bookmarkPop.value
-                                scaleX = s
-                                scaleY = s
-                            }
-                        ) {
-                            Spatial3DHeaderIconButton(
-                                icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                contentDescription = if (isBookmarked) stringResource(R.string.remove_bookmark) else stringResource(R.string.add_bookmark),
-                                tint = if (isBookmarked) palette.playbackAccent else palette.text,
-                                tiltYDeg = 0f,
-                                onClick = {
-                                    if (!reducedMotion) {
-                                        scope.launch {
-                                            bookmarkPop.snapTo(1.32f)
-                                            bookmarkPop.animateTo(
-                                                1f,
-                                                spring(
-                                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                                    stiffness = Spring.StiffnessMedium
-                                                )
-                                            )
-                                        }
-                                    }
-                                    onToggleBookmark()
-                                }
-                            )
-                        }
-                        Spatial3DHeaderIconButton(
-                            icon = Icons.AutoMirrored.Rounded.List,
-                            contentDescription = stringResource(R.string.contents),
-                            tint = palette.text,
-                            tiltYDeg = 6f,
-                            onClick = onOpenToc
-                        )
-                        IridescentPaletteGemButton(
-                            palette = palette,
-                            onClick = onOpenPaletteStudio,
-                            showLabel = false,
-                            gemSize = 30.dp,
-                            shaderClock = clock,
-                            parallaxState = parallax
-                        )
-                        Spatial3DHeaderIconButton(
-                            icon = Icons.Rounded.Tune,
-                            contentDescription = stringResource(R.string.appearance_tools),
-                            tint = palette.text,
-                            tiltYDeg = 12f,
-                            onClick = onOpenAppearance
-                        )
-                    }
-                }
-            }
-
-            // Spring-Sliding 3D Glass Indicator Pill behind PDF View Mode Switcher
-            if (isPdf) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(palette.readerBg)
-                        .background(palette.glassSurface)
-                        .border(1.dp, palette.glassBorder, RoundedCornerShape(15.dp))
-                        .padding(3.dp)
-                ) {
-                    val slotWidth = maxWidth / PdfViewMode.entries.size
-                    val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }
-                    val pillShape = RoundedCornerShape(12.dp)
-
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .glassCapsulePointerBarrier()
-                    )
-
-                    // Sliding 3D Glass Pill
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .wrapContentWidth(Alignment.Start)
-                            .width(slotWidth)
-                            .graphicsLayer {
-                                translationX = slotWidthPx * pdfModePillSlot.value
-                            }
-                            .clip(pillShape)
-                            .background(palette.accent)
-                            .border(1.dp, Color.White.copy(alpha = 0.30f), pillShape)
-                            .opticalGlassBevel(
-                                palette = palette,
-                                cornerRadius = 12.dp,
-                                timeProvider = clock::timeSeconds,
-                                tiltXProvider = parallax::tiltX,
-                                tiltYProvider = parallax::tiltY
-                            )
-                    )
-
-                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                        PdfViewMode.entries.forEach { mode ->
-                            val selected = preferences.pdfViewMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight().heightIn(min = 34.dp)
-                                    .tactile3DPress(
-                                        directionalTiltYDeg = when (mode) {
-                                            PdfViewMode.TEXT -> -10f
-                                            PdfViewMode.SPLIT -> 0f
-                                            PdfViewMode.PAGE -> 10f
-                                        },
-                                        onClick = { onSetPdfViewMode(mode) }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = when (mode) {
-                                        PdfViewMode.TEXT -> stringResource(R.string.action_text)
-                                        PdfViewMode.SPLIT -> stringResource(R.string.split_3d)
-                                        PdfViewMode.PAGE -> stringResource(R.string.visual_page)
-                                    },
-                                    textAlign = TextAlign.Center,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) palette.accentFg else palette.text
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Levitating Banner / Error Strip with pointer barrier & sculpted 3D Configure capsule
-            if (!errorOrBanner.isNullOrBlank()) {
-                val bannerShape = RoundedCornerShape(16.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp)
-                        .clip(bannerShape)
-                        .background(palette.badgeWarnBg.copy(alpha = 0.94f))
-                        .border(1.dp, palette.badgeWarnFg.copy(alpha = 0.36f), bannerShape)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .glassCapsulePointerBarrier()
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tactile3DPress(onClick = onDismissBanner)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = errorOrBanner,
-                            fontSize = 12.sp,
-                            color = palette.badgeWarnFg,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (!preferences.canNarrate) {
-                            Spacer(Modifier.width(10.dp))
-                            val configShape = CircleShape
-                            Box(
-                                modifier = Modifier
-                                    .tactile3DPress(
-                                        directionalTiltYDeg = 8f,
-                                        pressedScale = 0.92f,
-                                        onClick = onOpenServerSettings
-                                    )
-                                    .clip(configShape)
-                                    .background(palette.accent)
-                                    .border(1.dp, Color.White.copy(alpha = 0.30f), configShape)
-                                    .opticalGlassBevel(
-                                        palette = palette,
-                                        cornerRadius = 16.dp,
-                                        timeProvider = clock::timeSeconds,
-                                        tiltXProvider = parallax::tiltX,
-                                        tiltYProvider = parallax::tiltY
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.configure),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.accentFg
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Z-Plane 3: Levitating Bottom 3D Spatial Glass Transport Dock
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .onSizeChanged { bottomOverlayClearance = with(overlayDensity) { it.height.toDp() } }
-                .widthIn(max = 820.dp)
-                .fillMaxWidth()
-        ) {
-            SpatialGlassTransportDock(
-                section = section,
-                preferences = preferences,
-                playbackState = playbackState,
-                exportState = exportState,
-                showInlineRotaryDial = showInlineRotaryDial,
-                onToggleInlineRotaryDial = { showInlineRotaryDial = !showInlineRotaryDial },
-                shaderClock = clock,
-                parallaxState = parallax,
-                prosodyEnvelope = prosody,
-                reducedMotion = reducedMotion,
-                onTogglePlayPause = onTogglePlayPause,
-                onPreviousSentence = onPreviousSentence,
-                onNextSentence = onNextSentence,
-                onPreviousSection = { triggerAnimatedSectionTurn(-1) },
-                onNextSection = { triggerAnimatedSectionTurn(1) },
-                onSpeedChange = onSpeedChange,
-                onScrubChunk = onScrubChunk,
-                onOpenToc = onOpenToc,
-                onOpenBookmarks = onOpenBookmarks,
-                onOpenSearch = onOpenSearch,
-                onOpenAppearance = onOpenAppearance,
-                onOpenSpeedSheet = onOpenSpeed,
-                onOpenServerSettings = onOpenServerSettings,
-                onRequestExportWav = onRequestExportWav
-            )
-        }
     }
 }
 
@@ -1032,9 +1143,9 @@ private fun Spatial3DHeaderIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .tactile3DPress(
+            .readerControlPress(
                 directionalTiltYDeg = tiltYDeg,
                 pressPitchXDeg = 8f,
                 pressedScale = 0.89f,
@@ -1431,6 +1542,7 @@ private fun findVisibleParagraphByKey(items: List<LazyListItemInfo>, targetKey: 
 @Composable
 private fun ReaderTextContent(
     section: DocumentSection,
+    listState: LazyListState,
     totalSections: Int = 1,
     activeChunkIndex: Int,
     isPlaying: Boolean,
@@ -1448,7 +1560,6 @@ private fun ReaderTextContent(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalReaderPalette.current
-    val listState = rememberLazyListState()
     val fontFamily = if (preferences.useSerifFont) FontFamily.Serif else FontFamily.SansSerif
 
     val activeParagraphIndex = remember(section, activeChunkIndex) {
@@ -1469,19 +1580,6 @@ private fun ReaderTextContent(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = 260f)
             )
-        }
-    }
-
-    LaunchedEffect(section.index, activeParagraphIndex) {
-        if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
-            val hasOcrHeader = isPdf && (section.needsOcr || section.chunks.isEmpty())
-            val headerItemCount = 1 + (if (hasOcrHeader) 1 else 0)
-            val targetItem = activeParagraphIndex + headerItemCount
-            if (reducedMotion) {
-                listState.scrollToItem(index = targetItem)
-            } else {
-                listState.animateScrollToItem(index = targetItem)
-            }
         }
     }
 
@@ -1655,7 +1753,7 @@ private fun ReaderTextContent(
                 )
             }
 
-            if (isPdf && (section.needsOcr || section.chunks.isEmpty())) {
+            if (section.hasOcrHeader(isPdf)) {
                 item(key = "ocr-banner-${section.index}", contentType = "ocr_banner") {
                     OcrActionBanner(
                         section = section,
@@ -2310,6 +2408,8 @@ private fun extractSentenceLineBoxes(
  *   smoothly from sentence to sentence inside `drawWithCache` (zero per-frame allocations!),
  *   breathing live with `SpeechProsodyEnvelope`.
  */
+internal val LocalSentenceDrawObserver = staticCompositionLocalOf<((Int) -> Unit)?> { null }
+
 @Composable
 private fun ParagraphSpotlightItem(
     paragraph: ParagraphBlock,
@@ -2364,6 +2464,13 @@ private fun ParagraphSpotlightItem(
 
     val latestSentenceClick by rememberUpdatedState(onSentenceClick)
     val latestReportBounds by rememberUpdatedState(onActiveSentenceBounds)
+    val drawObserver = LocalSentenceDrawObserver.current
+    val observeSentence = if (drawObserver != null && isParagraphActive) {
+        Modifier.drawWithContent {
+            drawContent()
+            drawObserver(activeChunkIndex)
+        }
+    } else Modifier
 
     val (annotated, chunkCharRanges) = remember(
         section,
@@ -2571,6 +2678,7 @@ private fun ParagraphSpotlightItem(
             onTextLayout = { textLayoutResult = it },
             modifier = Modifier
                 .weight(1f)
+                .then(observeSentence)
                 // Spring-Gliding Luminous Sentence Lens + Acoustic Underline Glow (ZERO onDraw allocations!)
                 .drawWithCache {
                     val padX = 5.dp.toPx()
@@ -3204,8 +3312,9 @@ private fun SpatialGlassTransportDock(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(CircleShape)
-                    .tactile3DPress(directionalTiltYDeg = -10f, onClick = onOpenServerSettings)
+                    .readerControlPress(directionalTiltYDeg = -10f, onClick = onOpenServerSettings)
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -3242,7 +3351,8 @@ private fun SpatialGlassTransportDock(
             )
             Box(
                 modifier = Modifier
-                    .tactile3DPress(
+                    .heightIn(min = 48.dp)
+                    .readerControlPress(
                         directionalTiltYDeg = 10f,
                         onClick = onToggleInlineRotaryDial
                     )
@@ -3268,60 +3378,23 @@ private fun SpatialGlassTransportDock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Recessed3DRockerKeycap(
-                icon = Icons.Rounded.FastRewind,
-                contentDescription = stringResource(R.string.previous_chapter),
-                tiltYDeg = -18f,
-                tint = palette.textMuted,
-                keySize = 38.dp,
-                iconSize = 20.dp,
-                onClick = onPreviousSection
-            )
-            Recessed3DRockerKeycap(
-                icon = Icons.Rounded.SkipPrevious,
-                contentDescription = stringResource(R.string.previous_sentence),
-                tiltYDeg = -16f,
-                tint = palette.text,
-                keySize = 42.dp,
-                iconSize = 25.dp,
-                onClick = onPreviousSentence
-            )
-
-            AcousticPlayPauseCore(
-                isPlaying = playbackState.isPlaying,
-                isBuffering = playbackState.isBuffering,
+            DockTransportButtons(
+                playbackState = playbackState,
                 shaderClock = shaderClock,
                 prosodyEnvelope = prosodyEnvelope,
                 reducedMotion = reducedMotion,
-                onClick = onTogglePlayPause
-            )
-
-            Recessed3DRockerKeycap(
-                icon = Icons.Rounded.SkipNext,
-                contentDescription = stringResource(R.string.next_sentence),
-                tiltYDeg = 16f,
-                tint = palette.text,
-                keySize = 42.dp,
-                iconSize = 25.dp,
-                onClick = onNextSentence
-            )
-            Recessed3DRockerKeycap(
-                icon = Icons.Rounded.FastForward,
-                contentDescription = stringResource(R.string.next_chapter),
-                tiltYDeg = 18f,
-                tint = palette.textMuted,
-                keySize = 38.dp,
-                iconSize = 20.dp,
-                onClick = onNextSection
+                onTogglePlayPause = onTogglePlayPause,
+                onPreviousSentence = onPreviousSentence,
+                onNextSentence = onNextSentence,
+                onPreviousSection = onPreviousSection,
+                onNextSection = onNextSection
             )
         }
 
-        // Prefer whole, wrapped actions. Preserve reading space in short windows and split view.
-        val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-        val compactHeight = windowHeight < 640.dp || showInlineRotaryDial
+        // The speed wheel needs the extra vertical space. Otherwise wrap whole actions.
         FlowRow(
             modifier = Modifier.fillMaxWidth().then(
-                if (compactHeight) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                if (showInlineRotaryDial) Modifier.horizontalScroll(rememberScrollState()) else Modifier
             ),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -3562,23 +3635,94 @@ private fun sampleOscilloscopeWaveB(
 }
 
 @Composable
+internal fun DockTransportButtons(
+    playbackState: PlaybackState,
+    shaderClock: ShaderTimeSource,
+    prosodyEnvelope: SpeechProsodyEnvelope,
+    reducedMotion: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onPreviousSentence: () -> Unit,
+    onNextSentence: () -> Unit,
+    onPreviousSection: () -> Unit,
+    onNextSection: () -> Unit,
+    compact: Boolean = false,
+    showChapterButtons: Boolean = true
+) {
+    val palette = LocalReaderPalette.current
+    if (showChapterButtons) {
+        Recessed3DRockerKeycap(
+            icon = Icons.Rounded.FastRewind,
+            contentDescription = stringResource(R.string.previous_chapter),
+            tiltYDeg = -18f,
+            tint = palette.textMuted,
+            keySize = 48.dp,
+            iconSize = 20.dp,
+            onClick = onPreviousSection
+        )
+    }
+    Recessed3DRockerKeycap(
+        icon = Icons.Rounded.SkipPrevious,
+        contentDescription = stringResource(R.string.previous_sentence),
+        tiltYDeg = -16f,
+        tint = palette.text,
+        keySize = 48.dp,
+        iconSize = 25.dp,
+        onClick = onPreviousSentence
+    )
+
+    AcousticPlayPauseCore(
+        isPlaying = playbackState.isPlaying,
+        isBuffering = playbackState.isBuffering,
+        shaderClock = shaderClock,
+        prosodyEnvelope = prosodyEnvelope,
+        reducedMotion = reducedMotion,
+        diameter = if (compact) 48.dp else 72.dp,
+        onClick = onTogglePlayPause
+    )
+
+    Recessed3DRockerKeycap(
+        icon = Icons.Rounded.SkipNext,
+        contentDescription = stringResource(R.string.next_sentence),
+        tiltYDeg = 16f,
+        tint = palette.text,
+        keySize = 48.dp,
+        iconSize = 25.dp,
+        onClick = onNextSentence
+    )
+    if (showChapterButtons) {
+        Recessed3DRockerKeycap(
+            icon = Icons.Rounded.FastForward,
+            contentDescription = stringResource(R.string.next_chapter),
+            tiltYDeg = 18f,
+            tint = palette.textMuted,
+            keySize = 48.dp,
+            iconSize = 20.dp,
+            onClick = onNextSection
+        )
+    }
+}
+
+@Composable
 private fun AcousticPlayPauseCore(
     isPlaying: Boolean,
     isBuffering: Boolean,
     shaderClock: ShaderTimeSource,
     prosodyEnvelope: SpeechProsodyEnvelope,
     reducedMotion: Boolean,
+    diameter: Dp,
     onClick: () -> Unit
 ) {
     val palette = LocalReaderPalette.current
+    val label = stringResource(if (isPlaying || isBuffering) R.string.action_pause else R.string.action_play)
     Box(
         modifier = Modifier
-            .size(72.dp)
-            .tactile3DPress(
+            .size(diameter)
+            .readerControlPress(
                 pressPitchXDeg = 9f,
                 pressedScale = 0.91f,
                 onClick = onClick
             )
+            .semantics { contentDescription = label }
             // Outer Concentric Harmonic Wave Rings driven by living prosody + 600ms ring-down (ZERO allocs!)
             .drawWithCache {
                 val cx = size.width * 0.5f
@@ -3620,7 +3764,7 @@ private fun AcousticPlayPauseCore(
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(diameter - 16.dp)
                 .harmonicAcousticOrb(
                     primaryColor = palette.playbackAccent,
                     secondaryColor = palette.auroraSecondary,
@@ -3645,9 +3789,9 @@ private fun AcousticPlayPauseCore(
             } else {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
+                    contentDescription = null,
                     tint = palette.accentFg,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(if (diameter < 60.dp) 24.dp else 30.dp)
                 )
             }
         }
@@ -3673,7 +3817,7 @@ private fun Recessed3DRockerKeycap(
     Box(
         modifier = Modifier
             .size(keySize)
-            .tactile3DPress(
+            .readerControlPress(
                 directionalTiltYDeg = tiltYDeg,
                 pressPitchXDeg = 8f,
                 pressedScale = 0.89f,
@@ -3749,7 +3893,8 @@ private fun DockQuickPill(
     val palette = LocalReaderPalette.current
     Row(
         modifier = Modifier
-            .tactile3DPress(pressedScale = 0.93f, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .readerControlPress(pressedScale = 0.93f, onClick = onClick)
             .clip(CircleShape)
             .background(if (active) palette.highlightBg else palette.surfaceAlt.copy(alpha = 0.85f))
             .border(
@@ -3890,10 +4035,23 @@ private fun SpatialChapterScrubber(
             }
         }
 
+        val scrubberLabel = stringResource(R.string.reader_go_to_sentence)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(48.dp)
+                .semantics {
+                    if (totalChunks > 1) {
+                        contentDescription = scrubberLabel
+                        val lastChunk = totalChunks - 1
+                        progressBarRangeInfo = ProgressBarRangeInfo(effectiveChunk.toFloat(), 0f..lastChunk.toFloat())
+                        setProgress { target ->
+                            latestOnScrub(target.roundToInt().coerceIn(0, lastChunk))
+                            true
+                        }
+                    }
+                }
+                .focusable(enabled = totalChunks > 1)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(totalChunks) {
                     if (totalChunks <= 1) return@pointerInput
