@@ -1,5 +1,7 @@
 package com.phonon.reader.data
 
+import com.phonon.reader.playback.NarrationEngine
+import com.phonon.reader.playback.NarrationRequest
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -9,6 +11,8 @@ import com.phonon.reader.model.ServerHealth
 import com.phonon.reader.model.SpeechEngineKind
 import com.phonon.reader.model.SpeechModelConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -47,7 +51,15 @@ class SpeechClientException(message: String, cause: Throwable? = null) : Excepti
 class TailscaleSpeechClient(
     private val catalogProvider: () -> Map<String, String>,
     baseClient: OkHttpClient? = null
-) {
+) : NarrationEngine {
+    override suspend fun synthesize(request: NarrationRequest, emit: suspend (ByteArray, Int) -> Unit) {
+        val prefs = request.settings
+        val wav = synthesizeWav(prefs.speechBackendUrl, prefs.speechModel, request.text,
+            prefs.voice, request.language, request.speed)
+        val pcm = WavExporter.parsePcm16Mono(wav)
+        emit(pcm.pcm16Mono, pcm.sampleRate)
+    }
+
     companion object {
         const val DEFAULT_PACKAGE = "gradium_phonon_31m_en_q8_0"
         private val ACTIVE_INSTALL_STATES = setOf("queued", "running", "cancelling")
@@ -669,10 +681,12 @@ class TailscaleSpeechClient(
         try {
             if (managed && (response.code == 400 || response.code == 404)) {
                 val registeredModels = runCatching { listSpeechModels(backend) }.getOrDefault(emptyList())
+                currentCoroutineContext().ensureActive()
                 if (model !in registeredModels) {
                     response.close()
                     // Dynamic registrations clear on homelab server restart; re-register cached package.
                     registerPackage(backend, model)
+                    currentCoroutineContext().ensureActive()
                     response = executePost(backend, "/v1/audio/speech", payload, client = synthesisClient)
                 }
             }

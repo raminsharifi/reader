@@ -14,13 +14,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,12 +31,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Bookmark
@@ -81,6 +85,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -93,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.phonon.reader.R
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.ReaderThemeId
@@ -118,7 +125,6 @@ import com.phonon.reader.ui.theme.LocalReaderPalette
 import com.phonon.reader.ui.theme.ReaderPalette
 import com.phonon.reader.ui.theme.ReaderPalettes
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -145,6 +151,7 @@ internal fun SpatialGlassSheetShell(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        modifier = Modifier.statusBarsPadding(),
         sheetState = sheetState,
         shape = crownShape,
         containerColor = Color.Transparent,
@@ -155,7 +162,7 @@ internal fun SpatialGlassSheetShell(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(crownShape)
-                .background(palette.surface.copy(alpha = if (palette.isDark) 0.95f else 0.97f))
+                .background(palette.surface)
                 .border(1.dp, palette.glassBorder, crownShape)
                 .opticalGlassBevel(
                     palette = palette,
@@ -245,8 +252,8 @@ fun TocAndBookmarksSheet(
             // 3D Spring-Sliding Glass Segmented Capsule (replacing stock Material TabRow)
             Spatial3DSegmentedCapsule(
                 labels = listOf(
-                    "Contents (${flatToc.size})",
-                    "Bookmarks (${bookmarks.size})"
+                    stringResource(R.string.tab_contents, flatToc.size),
+                    stringResource(R.string.tab_bookmarks, bookmarks.size)
                 ),
                 selectedIndex = selectedTab,
                 reducedMotion = reducedMotion,
@@ -330,7 +337,7 @@ fun TocAndBookmarksSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "#${entry.sectionIndex + 1}",
+                                text = stringResource(R.string.section_number, entry.sectionIndex + 1),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isCurrent) palette.playbackAccent else palette.textMuted
@@ -407,7 +414,7 @@ fun TocAndBookmarksSheet(
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete bookmark",
+                                        contentDescription = stringResource(R.string.delete_bookmark),
                                         tint = palette.textMuted,
                                         modifier = Modifier.size(17.dp)
                                     )
@@ -451,7 +458,7 @@ private fun Spatial3DSegmentedCapsule(
 
     BoxWithConstraints(
         modifier = modifier
-            .height(46.dp)
+            .heightIn(min = 46.dp)
             .clip(trackShape)
             .background(palette.bg.copy(alpha = if (palette.isDark) 0.58f else 0.72f))
             .border(1.dp, palette.border, trackShape)
@@ -464,8 +471,9 @@ private fun Spatial3DSegmentedCapsule(
         // Sliding 3D Glass Capsule Pill
         Box(
             modifier = Modifier
+                .matchParentSize()
+                .wrapContentWidth(Alignment.Start)
                 .width(slotW)
-                .fillMaxHeight()
                 .graphicsLayer {
                     translationX = slotWPx * slidePos.value
                 }
@@ -478,13 +486,13 @@ private fun Spatial3DSegmentedCapsule(
                 )
         )
 
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             labels.forEachIndexed { idx, label ->
                 val selected = idx == selectedIndex
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .fillMaxHeight().heightIn(min = 38.dp)
                         .tactile3DPress(
                             directionalTiltYDeg = if (idx == 0) -8f else 8f,
                             pressedScale = 0.95f,
@@ -497,8 +505,8 @@ private fun Spatial3DSegmentedCapsule(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) palette.accentFg else palette.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -586,14 +594,14 @@ private fun Floating3DRibbonBookmarkEmptyCard(
                 }
         )
         Text(
-            text = "No Ribbon Bookmarks Yet",
+            text = stringResource(R.string.no_ribbon_bookmarks_yet),
             fontFamily = FontFamily.Serif,
             fontSize = 16.5.sp,
             fontWeight = FontWeight.Bold,
             color = palette.text
         )
         Text(
-            text = "Tap the ribbon icon in the floating reader header at any sentence to anchor a spatial bookmark.",
+            text = stringResource(R.string.bookmarks_empty_hint),
             fontSize = 12.5.sp,
             lineHeight = 18.sp,
             color = palette.textMuted,
@@ -664,7 +672,7 @@ fun SearchSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Search Edition",
+                text = stringResource(R.string.search_edition),
                 fontFamily = FontFamily.Serif,
                 fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
@@ -674,7 +682,7 @@ fun SearchSheet(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search across all chapters & pages…") },
+                placeholder = { Text(stringResource(R.string.search_hint)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
@@ -685,7 +693,7 @@ fun SearchSheet(
                                 .tactile3DPress(onClick = { onQueryChange("") }),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = palette.textMuted, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Clear, contentDescription = stringResource(R.string.clear_search), tint = palette.textMuted, modifier = Modifier.size(17.dp))
                         }
                     }
                 } else {
@@ -706,21 +714,21 @@ fun SearchSheet(
             when {
                 trimmedQuery.length < 2 -> {
                     Spatial3DOpticalLensStateCard(
-                        title = "Optical Edition Concordance",
-                        subtitle = "Enter 2 or more characters to scan every chapter, OCR page, and sentence with live spotlight highlights.",
+                        title = stringResource(R.string.optical_edition_concordance),
+                        subtitle = stringResource(R.string.search_prompt),
                         reducedMotion = reducedMotion
                     )
                 }
                 !isSearching && hits.isEmpty() -> {
                     Spatial3DOpticalLensStateCard(
-                        title = "No Passages Matched “$trimmedQuery”",
-                        subtitle = "Try a shorter root word, character name, or phrase from another chapter.",
+                        title = stringResource(R.string.search_empty, trimmedQuery),
+                        subtitle = stringResource(R.string.search_empty_hint),
                         reducedMotion = reducedMotion
                     )
                 }
                 else -> {
                     Text(
-                        text = if (isSearching) "Scanning chapters…" else "${hits.size} passage${if (hits.size == 1) "" else "s"} matched",
+                        text = if (isSearching) stringResource(R.string.scanning_chapters) else pluralStringResource(R.plurals.search_matches, hits.size, hits.size),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textMuted
@@ -920,18 +928,16 @@ fun AppearanceAndExportSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Spatial Studio & Typography",
+                        text = stringResource(R.string.spatial_studio_typography),
                         fontFamily = FontFamily.Serif,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text
                     )
                     Text(
-                        text = "${palette.label} · ${palette.tagline}",
+                        text = stringResource(R.string.palette_summary, stringResource(palette.label), stringResource(palette.tagline)),
                         fontSize = 11.5.sp,
-                        color = palette.playbackAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = palette.playbackAccent
                     )
                 }
                 IridescentPaletteGemButton(
@@ -992,9 +998,9 @@ fun AppearanceAndExportSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Font Size", fontSize = 13.sp, color = palette.textMuted)
+                    Text(stringResource(R.string.font_size), fontSize = 13.sp, color = palette.textMuted)
                     Text(
-                        "${preferences.fontSizeSp.roundToInt()} sp",
+                        stringResource(R.string.font_size_value, preferences.fontSizeSp.roundToInt()),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.playbackAccent
@@ -1017,9 +1023,9 @@ fun AppearanceAndExportSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Line Spacing", fontSize = 13.sp, color = palette.textMuted)
+                    Text(stringResource(R.string.line_spacing), fontSize = 13.sp, color = palette.textMuted)
                     Text(
-                        String.format(Locale.US, "%.2f×", preferences.lineHeightMultiplier),
+                        stringResource(R.string.speed_multiplier, preferences.lineHeightMultiplier),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.playbackAccent
@@ -1045,8 +1051,8 @@ fun AppearanceAndExportSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Serif Editorial Font", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text)
-                    Text("Book-grade literary serif typography", fontSize = 11.5.sp, color = palette.textMuted)
+                    Text(stringResource(R.string.serif_editorial_font), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text)
+                    Text(stringResource(R.string.serif_description), fontSize = 11.5.sp, color = palette.textMuted)
                 }
                 Tactile3DMagneticRockerToggle(
                     checked = preferences.useSerifFont,
@@ -1064,8 +1070,8 @@ fun AppearanceAndExportSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Keep Screen On While Reading", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text)
-                    Text("Prevents display sleep on active chapter", fontSize = 11.5.sp, color = palette.textMuted)
+                    Text(stringResource(R.string.keep_screen_on_while_reading), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text)
+                    Text(stringResource(R.string.keep_screen_on_description), fontSize = 11.5.sp, color = palette.textMuted)
                 }
                 Tactile3DMagneticRockerToggle(
                     checked = preferences.keepScreenOn,
@@ -1122,7 +1128,7 @@ fun AppearanceAndExportSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${(wavFraction * 100f).roundToInt()}%",
+                                text = stringResource(R.string.percent, (wavFraction * 100f).roundToInt()),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.text,
@@ -1135,13 +1141,16 @@ fun AppearanceAndExportSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Synthesizing Chapter WAV…",
+                            text = stringResource(R.string.synthesizing_chapter_wav),
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         Text(
-                            text = "Sentence ${exportState.done} of ${exportState.total} via Tailscale homelab",
+                            text = stringResource(
+                                if (exportState.usingFallback) R.string.export_sentence_fallback else R.string.export_sentence,
+                                exportState.done, exportState.total
+                            ),
                             fontSize = 12.sp,
                             color = palette.textMuted
                         )
@@ -1177,7 +1186,7 @@ fun AppearanceAndExportSheet(
                     ) {
                         Icon(Icons.Rounded.Dns, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Homelab TTS", color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.voice_settings), color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
 
                     Row(
@@ -1202,7 +1211,7 @@ fun AppearanceAndExportSheet(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, tint = palette.accentFg, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Export WAV", color = palette.accentFg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.export_wav), color = palette.accentFg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1552,7 +1561,7 @@ private fun Theme3DSelectorCard(
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "Aa",
+                    text = stringResource(R.string.type_sample),
                     fontFamily = FontFamily.Serif,
                     fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -1618,14 +1627,12 @@ private fun Theme3DSelectorCard(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = option.label,
+                text = stringResource(option.label),
                 fontSize = 10.sp,
                 lineHeight = 13.sp,
                 letterSpacing = (-0.1).sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (selected) option.text else option.textMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
         }
@@ -1782,7 +1789,7 @@ fun IridescentPaletteGemButton(
 
         if (showLabel) {
             Text(
-                text = palette.label.substringBefore(" "),
+                text = stringResource(palette.label).substringBefore(" "),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = palette.text,
@@ -1853,7 +1860,7 @@ fun Spatial3DPaletteStudioModal(
                     }
                 }
                 .clip(modalShape)
-                .background(palette.surface.copy(alpha = if (palette.isDark) 0.95f else 0.98f))
+                .background(palette.surface)
                 .border(1.dp, palette.glassBorder, modalShape)
                 .opticalGlassBevel(
                     palette = palette,
@@ -1899,21 +1906,21 @@ fun Spatial3DPaletteStudioModal(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "PALETTE ATELIER · 9 EDITIONS",
+                            text = stringResource(R.string.palette_heading),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.6.sp,
                             color = palette.foilAccent
                         )
                         Text(
-                            text = palette.label,
+                            text = stringResource(palette.label),
                             fontFamily = FontFamily.Serif,
                             fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         Text(
-                            text = palette.tagline,
+                            text = stringResource(palette.tagline),
                             fontSize = 12.sp,
                             color = palette.textMuted
                         )
@@ -1935,7 +1942,7 @@ fun Spatial3DPaletteStudioModal(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = "Next Gem",
+                            text = stringResource(R.string.next_gem),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.accentFg
@@ -1986,7 +1993,7 @@ fun Spatial3DPaletteStudioModal(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Done · Keep ${palette.label}",
+                    text = stringResource(R.string.keep_palette, stringResource(palette.label)),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.text
@@ -2010,6 +2017,7 @@ fun SpeedSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -2019,22 +2027,22 @@ fun SpeedSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = "Narration Speed",
+                        text = stringResource(R.string.narration_speed),
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text
                     )
                     Text(
-                        text = "3D machined flywheel · pitch-preserving 0.05× detents",
+                        text = stringResource(R.string.speed_description),
                         fontSize = 12.sp,
                         color = palette.textMuted
                     )
                 }
                 Text(
-                    text = String.format(Locale.US, "%.2f×", currentSpeed),
+                    text = stringResource(R.string.speed_multiplier, currentSpeed),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.playbackAccent
@@ -2047,16 +2055,17 @@ fun SpeedSheet(
                 dialHeight = 148.dp
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 presets.forEach { speed ->
                     val selected = abs(currentSpeed - speed) < 0.03f
                     val pillShape = RoundedCornerShape(13.dp)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .widthIn(min = 48.dp)
                             .tactile3DPress(
                                 pressedScale = 0.92f,
                                 onClick = { onSpeedChange(speed) }
@@ -2068,11 +2077,11 @@ fun SpeedSheet(
                                 color = if (selected) Color.White.copy(alpha = 0.35f) else palette.border,
                                 shape = pillShape
                             )
-                            .padding(vertical = 10.dp),
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "${speed}×",
+                            text = stringResource(R.string.speed_preset, speed),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selected) palette.accentFg else palette.text
@@ -2157,6 +2166,7 @@ fun QuickReadDialog(
                     }
                 }
                 .clip(modalShape)
+                .background(palette.bg)
                 .background(palette.glassSurface)
                 .border(1.dp, palette.glassBorder, modalShape)
                 .opticalGlassBevel(
@@ -2165,6 +2175,7 @@ fun QuickReadDialog(
                     tiltXProvider = parallax::tiltX,
                     tiltYProvider = parallax::tiltY
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -2196,14 +2207,14 @@ fun QuickReadDialog(
                     }
                     Column {
                         Text(
-                            text = "Manuscript Composer",
+                            text = stringResource(R.string.manuscript_composer),
                             fontFamily = FontFamily.Serif,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         Text(
-                            text = "Instant 3D spatial edition & neural voice",
+                            text = stringResource(R.string.composer_subtitle),
                             fontSize = 11.5.sp,
                             color = palette.textMuted
                         )
@@ -2219,9 +2230,9 @@ fun QuickReadDialog(
                 ) {
                     Text(
                         text = if (stats.wordCount == 0) {
-                            "0 words"
+                            stringResource(R.string.zero_words)
                         } else {
-                            "${stats.wordCount}w · ~${stats.estimatedMinutes}m"
+                            pluralStringResource(R.plurals.composer_stats, stats.wordCount, stats.wordCount, stats.estimatedMinutes)
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -2272,7 +2283,7 @@ fun QuickReadDialog(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "Paste from Clipboard",
+                        text = stringResource(R.string.paste_from_clipboard),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text
@@ -2300,7 +2311,7 @@ fun QuickReadDialog(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Clear",
+                            text = stringResource(R.string.action_clear),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textMuted
@@ -2313,7 +2324,7 @@ fun QuickReadDialog(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Edition Title (optional)") },
+                label = { Text(stringResource(R.string.edition_title_optional)) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = wellColors,
@@ -2322,7 +2333,7 @@ fun QuickReadDialog(
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("Paste article, essay, notes, or passage") },
+                label = { Text(stringResource(R.string.composer_body_hint)) },
                 minLines = 5,
                 maxLines = 9,
                 shape = RoundedCornerShape(16.dp),
@@ -2333,13 +2344,13 @@ fun QuickReadDialog(
             // Bottom Tactile 3D Cancel & Launch Capsules
             val canLaunch = text.isNotBlank()
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .weight(0.85f)
-                        .heightIn(min = 48.dp)
+                        .weight(0.70f)
+                        .fillMaxHeight().heightIn(min = 48.dp)
                         .tactile3DPress(
                             directionalTiltYDeg = -8f,
                             pressedScale = 0.94f,
@@ -2351,7 +2362,9 @@ fun QuickReadDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Cancel",
+                        text = stringResource(R.string.cancel),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        textAlign = TextAlign.Center,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textMuted
@@ -2360,8 +2373,8 @@ fun QuickReadDialog(
 
                 Row(
                     modifier = Modifier
-                        .weight(1.35f)
-                        .heightIn(min = 48.dp)
+                        .weight(1.50f)
+                        .fillMaxHeight().heightIn(min = 48.dp)
                         .tactile3DPress(
                             enabled = canLaunch,
                             directionalTiltYDeg = 8f,
@@ -2375,7 +2388,7 @@ fun QuickReadDialog(
                             color = if (canLaunch) Color.White.copy(alpha = 0.30f) else palette.border,
                             shape = CircleShape
                         )
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
@@ -2387,12 +2400,12 @@ fun QuickReadDialog(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "Open in Spatial Reader",
+                        text = stringResource(R.string.open_in_spatial_reader),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (canLaunch) palette.accentFg else palette.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }

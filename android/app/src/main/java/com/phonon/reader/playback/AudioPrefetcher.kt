@@ -4,6 +4,7 @@ import android.content.Context
 import com.phonon.reader.data.TailscaleSpeechClient
 import com.phonon.reader.model.SpeechModelConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ class AudioPrefetcher(
     // Keep at most 2 concurrent synthesis requests so we don't overload a single GPU worker
     private val concurrencyGate = Semaphore(permits = 2)
     private val inflight = ConcurrentHashMap<String, Deferred<File>>()
+    private var epoch = 0L
     private val maxCachedFiles = 48
 
     data class SynthesisKey(
@@ -54,21 +56,29 @@ class AudioPrefetcher(
             runCatching { cached.setLastModified(System.currentTimeMillis()) }
             return@withContext cached
         }
-        val deferred = getOrStartJob(id, key, cached)
+        val deferred = synchronized(this@AudioPrefetcher) {
+            ensureActive()
+            getOrStartJob(id, key, cached)
+        }
         deferred.await()
     }
 
+    @Synchronized
     fun prefetch(key: SynthesisKey) {
+        val scheduled = epoch
         scope.launch {
             val id = key.cacheId()
             val cached = File(cacheDir, "$id.wav")
             if (cached.exists() && cached.length() >= 44L) return@launch
-            getOrStartJob(id, key, cached)
+            synchronized(this@AudioPrefetcher) {
+                if (scheduled == epoch) getOrStartJob(id, key, cached)
+            }
         }
     }
 
     @Synchronized
     fun cancelInflight() {
+        epoch++
         val jobs = inflight.values.toList()
         inflight.clear()
         for (job in jobs) {
@@ -94,6 +104,7 @@ class AudioPrefetcher(
                     return@withPermit targetFile
                 }
                 // Speed is applied natively on Android with pitch-preserving Media3 PlaybackParameters
+                ensureActive()
                 val wavBytes = speechClient.synthesizeWav(
                     backendUrl = key.backendUrl,
                     model = key.model,

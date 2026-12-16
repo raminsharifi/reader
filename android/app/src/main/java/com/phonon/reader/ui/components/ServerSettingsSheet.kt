@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -64,6 +65,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.phonon.reader.R
 import com.phonon.reader.model.CatalogModel
+import com.phonon.reader.model.NarrationProfile
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
 import com.phonon.reader.ui.motion.spatialStaggeredEntrance
@@ -90,6 +95,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
+@get:StringRes
+internal val NarrationProfile.displayName: Int
+    get() = when (this) {
+        NarrationProfile.STUDIO -> R.string.profile_studio
+        NarrationProfile.BATTERY -> R.string.profile_battery
+        NarrationProfile.HOMELAB -> R.string.profile_server
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerSettingsSheet(
@@ -99,6 +112,8 @@ fun ServerSettingsSheet(
     onRefreshVpn: () -> Unit,
     onTestAndListModels: (String) -> Unit,
     onSelectModel: (url: String, modelId: String) -> Unit,
+    onSelectProfile: (NarrationProfile, String) -> Unit,
+    onFallback: (Boolean) -> Unit,
     onSelectVoice: (String) -> Unit
 ) {
     val palette = LocalReaderPalette.current
@@ -170,6 +185,62 @@ fun ServerSettingsSheet(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
+            item(key = "narration") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.narration), color = palette.text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.offline_voices_hint),
+                        color = palette.textMuted, fontSize = 13.sp)
+                    val busy = serverState.downloadingVoice != null || serverState.isConfiguringModel
+                    @Composable
+                    fun choice(profile: NarrationProfile, voice: String, subtitle: String) {
+                        val server = profile == NarrationProfile.HOMELAB
+                        val installed = server || voice in serverState.installedVoices
+                        val active = installed && preferences.narrationProfile == profile &&
+                            (server || preferences.localVoice == voice)
+                        val action = when {
+                            serverState.downloadingVoice == voice -> stringResource(R.string.percent, serverState.downloadPercent)
+                            active -> stringResource(R.string.narration_selected)
+                            installed -> stringResource(R.string.action_use)
+                            else -> stringResource(R.string.download_use)
+                        }
+                        androidx.compose.material3.Surface(
+                            onClick = { onSelectProfile(profile, voice) },
+                            enabled = !busy && !active,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (active) palette.highlightBg else palette.surfaceAlt,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(profile.displayName), fontWeight = FontWeight.SemiBold, color = palette.text)
+                                    Text(subtitle, fontSize = 12.sp, color = palette.textMuted)
+                                }
+                                Text(action, color = palette.playbackAccent, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    choice(NarrationProfile.STUDIO, "alba", stringResource(R.string.voice_package, stringResource(R.string.voice_alba), 134))
+                    choice(NarrationProfile.STUDIO, "anna", stringResource(R.string.voice_package, stringResource(R.string.voice_anna), 136))
+                    choice(NarrationProfile.BATTERY, "default", stringResource(R.string.voice_package, stringResource(R.string.voice_phonon), 85))
+                    choice(NarrationProfile.HOMELAB, "server", stringResource(R.string.stream_over_tailscale))
+                    serverState.localError?.let { Text(it, color = palette.badgeWarnFg) }
+                    if (preferences.local) {
+                        val target = preferences.speechBackendUrl
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(
+                                checked = preferences.allowFallback,
+                                enabled = target.isNotBlank(),
+                                onCheckedChange = onFallback
+                            )
+                            Text(if (target.isBlank()) stringResource(R.string.fallback_configuration_hint)
+                                else stringResource(R.string.fallback_consent, target),
+                                color = palette.text, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+
             // Header + Live 3D Tailscale VPN Beacon
             item(key = "header", contentType = "server_header") {
                 Row(
@@ -190,14 +261,14 @@ fun ServerSettingsSheet(
                         )
                         Column {
                             Text(
-                                text = "Homelab Speech Server",
+                                text = stringResource(R.string.homelab_speech_server),
                                 fontFamily = FontFamily.Serif,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.text
                             )
                             Text(
-                                text = "Streams audio.cpp GGUF & FastAPI TTS over Tailscale",
+                                text = stringResource(R.string.homelab_description),
                                 fontSize = 12.sp,
                                 color = palette.textMuted
                             )
@@ -236,7 +307,7 @@ fun ServerSettingsSheet(
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = if (serverState.vpnActive) "Tailscale On" else "VPN Off",
+                            text = if (serverState.vpnActive) stringResource(R.string.tailscale_on) else stringResource(R.string.vpn_off),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (serverState.vpnActive) palette.badgeOkFg else palette.badgeWarnFg
@@ -251,8 +322,8 @@ fun ServerSettingsSheet(
                     vpnActive = serverState.vpnActive,
                     serverConfigured = preferences.speechBackendUrl.isNotBlank(),
                     isBusy = serverState.isTesting || serverState.isConfiguringModel,
-                    activeDeviceLabel = preferences.speechModel.device.uppercase().ifBlank { "CUDA · GGUF" },
-                    activeModelLabel = preferences.speechModel.repo.substringAfterLast('/').ifBlank { "audio.cpp" },
+                    activeDeviceLabel = preferences.speechModel.device.uppercase().ifBlank { stringResource(R.string.cuda_gguf) },
+                    activeModelLabel = preferences.speechModel.repo.substringAfterLast('/').ifBlank { stringResource(R.string.audio_cpp) },
                     shaderClock = clock,
                     reducedMotion = reducedMotion
                 )
@@ -264,8 +335,8 @@ fun ServerSettingsSheet(
                     value = urlInput,
                     onValueChange = { urlInput = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Tailscale Homelab URL") },
-                    placeholder = { Text("https://homelab.tailnet.ts.net or http://100.x.y.z:8765") },
+                    label = { Text(stringResource(R.string.tailscale_homelab_url)) },
+                    placeholder = { Text(stringResource(R.string.homelab_url_hint)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
@@ -327,11 +398,11 @@ fun ServerSettingsSheet(
                                 color = fg
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Connecting…", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.connecting), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         } else {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("List Models", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.list_models), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -354,12 +425,11 @@ fun ServerSettingsSheet(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = if (customModelInput.isBlank()) "Use Default" else "Activate Model",
+                            text = if (customModelInput.isBlank()) stringResource(R.string.use_default) else stringResource(R.string.activate_model),
                             color = if (actionsEnabled) palette.text else palette.textMuted,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -442,11 +512,11 @@ fun ServerSettingsSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Active: ${preferences.speechModel.repo}",
+                                text = stringResource(R.string.server_model, preferences.speechModel.repo),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.text,
-                                maxLines = 1,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
@@ -466,7 +536,7 @@ fun ServerSettingsSheet(
 
                         if (preferences.speechModel.voices.size > 1) {
                             Text(
-                                text = "Select Neural Voice (${preferences.speechModel.voices.size} acoustic profiles)",
+                                text = pluralStringResource(R.plurals.select_voice, preferences.speechModel.voices.size, preferences.speechModel.voices.size),
                                 fontSize = 12.sp,
                                 color = palette.textMuted
                             )
@@ -503,7 +573,7 @@ fun ServerSettingsSheet(
                         value = catalogSearch,
                         onValueChange = { catalogSearch = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Filter ${serverState.catalog.size} homelab TTS models…") },
+                        placeholder = { Text(pluralStringResource(R.plurals.filter_models, serverState.catalog.size, serverState.catalog.size)) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -885,41 +955,40 @@ private fun HomelabNeuralGpuTopologyCanvas(
         // Topology Node Legend Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "ANDROID STUDIO",
+                text = stringResource(R.string.android_studio),
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.0.sp,
                 color = palette.accent,
-                maxLines = 1
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
             )
             Text(
                 text = when {
-                    isBusy -> "TAILSCALE · STREAMING…"
-                    linked -> "WIREGUARD · ENCRYPTED"
-                    vpnActive -> "TAILNET READY"
-                    else -> "VPN STANDBY"
+                    isBusy -> stringResource(R.string.tailscale_streaming)
+                    linked -> stringResource(R.string.wireguard_encrypted)
+                    vpnActive -> stringResource(R.string.tailnet_ready)
+                    else -> stringResource(R.string.vpn_standby)
                 },
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp,
                 color = if (vpnActive) palette.foilAccent else palette.badgeWarnFg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "$activeDeviceLabel · ${activeModelLabel.take(12)}",
+                text = stringResource(R.string.server_device_model, activeDeviceLabel, activeModelLabel),
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.8.sp,
                 color = palette.accentSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -1057,7 +1126,7 @@ private fun SpatialHomelabBlueprintCard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "HOMELAB GPU QUICK-START BLUEPRINT",
+            text = stringResource(R.string.homelab_setup_title),
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.4.sp,
@@ -1066,21 +1135,21 @@ private fun SpatialHomelabBlueprintCard(
 
         HomelabBlueprintStepRow(
             stepNumber = "01",
-            title = "Start local neural speech server on your Linux GPU box",
+            title = stringResource(R.string.homelab_start_hint),
             command = "./start-speech-server.sh",
             copyable = true,
             onCopy = { clipboardManager.setText(AnnotatedString("./start-speech-server.sh")) }
         )
         HomelabBlueprintStepRow(
             stepNumber = "02",
-            title = "Expose privately over Tailscale HTTPS tunnel",
+            title = stringResource(R.string.homelab_tunnel_hint),
             command = "tailscale serve --bg http://127.0.0.1:8765",
             copyable = true,
             onCopy = { clipboardManager.setText(AnnotatedString("tailscale serve --bg http://127.0.0.1:8765")) }
         )
         HomelabBlueprintStepRow(
             stepNumber = "03",
-            title = "Paste your Tailnet URL above and tap List Models",
+            title = stringResource(R.string.homelab_url_instructions),
             command = "https://<host>.<tailnet>.ts.net",
             copyable = false,
             onCopy = {}
@@ -1155,15 +1224,14 @@ private fun HomelabBlueprintStepRow(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp,
                     color = palette.playbackAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 16.sp,
                     modifier = Modifier.weight(1f)
                 )
                 if (copyable) {
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy command",
+                        contentDescription = stringResource(R.string.copy_command),
                         tint = palette.textMuted,
                         modifier = Modifier.size(13.dp)
                     )
@@ -1186,12 +1254,12 @@ private fun HolographicInstallRibbonCard(
     val palette = LocalReaderPalette.current
     val label = when (phase) {
         "downloading" -> if (percent in 0..100) {
-            "Downloading GGUF weights on homelab ($percent%)…"
+            stringResource(R.string.model_download_progress, percent)
         } else {
-            "Downloading GGUF model on homelab…"
+            stringResource(R.string.model_downloading)
         }
-        "testing" -> "Verifying homelab neural speech synthesis…"
-        else -> "Loading model into homelab GPU VRAM…"
+        "testing" -> stringResource(R.string.model_testing)
+        else -> stringResource(R.string.model_loading)
     }
 
     Column(
@@ -1311,18 +1379,20 @@ private fun CatalogModelRow(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "${item.runScore}/100",
+                text = stringResource(R.string.model_score, item.runScore),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = scoreFg,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = item.runFitLabel,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = scoreFg,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1335,26 +1405,26 @@ private fun CatalogModelRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Released ${item.releaseDate} · ~${item.sizeMb} MB",
+                text = stringResource(R.string.model_release, item.releaseDate, item.sizeMb),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = palette.textMuted,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = item.id,
                 fontSize = 10.5.sp,
                 color = palette.textMuted,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Text(
             text = when {
-                isActive -> "Active"
-                item.installed -> "Downloaded"
-                else -> "Download"
+                isActive -> stringResource(R.string.active)
+                item.installed -> stringResource(R.string.downloaded)
+                else -> stringResource(R.string.download)
             },
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,

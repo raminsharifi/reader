@@ -1,11 +1,13 @@
 package com.phonon.reader.ui.theme
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -16,6 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.em
+import com.phonon.reader.R
 import com.phonon.reader.model.ReaderThemeId
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
 import com.phonon.reader.ui.shaders.rememberSystemMotionScale
@@ -26,8 +31,8 @@ import kotlin.math.pow
 @Immutable
 data class ReaderPalette(
     val id: ReaderThemeId,
-    val label: String,
-    val tagline: String,
+    @StringRes val label: Int,
+    @StringRes val tagline: Int,
     val isDark: Boolean,
     val bg: Color,
     val surface: Color,
@@ -59,8 +64,8 @@ object ReaderPalettes {
     // 1. DARK ("Obsidian Emerald") — Volcanic slate-ink, mint-jade, electric teal & lagoon aurora
     val Dark = ReaderPalette(
         id = ReaderThemeId.DARK,
-        label = "Obsidian Emerald",
-        tagline = "Volcanic slate · Mint-jade",
+        label = R.string.palette_dark_name,
+        tagline = R.string.palette_dark_description,
         isDark = true,
         bg = Color(0xFF0B1214),
         surface = Color(0xFF131E22),
@@ -91,8 +96,8 @@ object ReaderPalettes {
     // 2. AMOLED ("Abyssal OLED Neon") — True #000000 pitch-black, electric cyan-emerald & neon violet
     val Amoled = ReaderPalette(
         id = ReaderThemeId.AMOLED,
-        label = "Abyssal OLED Neon",
-        tagline = "True zero-black · Neon violet",
+        label = R.string.palette_amoled_name,
+        tagline = R.string.palette_amoled_description,
         isDark = true,
         bg = Color(0xFF000000),
         surface = Color(0xFF090E14),
@@ -123,8 +128,8 @@ object ReaderPalettes {
     // 3. ABYSS ("Bioluminescent Abyss") — Mariana midnight indigo, bioluminescent cyan, orchid & sapphire
     val Abyss = ReaderPalette(
         id = ReaderThemeId.ABYSS,
-        label = "Bioluminescent Abyss",
-        tagline = "Mariana indigo · Orchid & cyan",
+        label = R.string.palette_abyss_name,
+        tagline = R.string.palette_abyss_description,
         isDark = true,
         bg = Color(0xFF060A17),
         surface = Color(0xFF0E162B),
@@ -155,8 +160,8 @@ object ReaderPalettes {
     // 4. SOLARIS ("Solaris Sunset") — Velvet desert-dusk plum-umber, molten coral, desert rose & saffron gold
     val Solaris = ReaderPalette(
         id = ReaderThemeId.SOLARIS,
-        label = "Solaris Sunset",
-        tagline = "Velvet dusk · Coral & saffron",
+        label = R.string.palette_solaris_name,
+        tagline = R.string.palette_solaris_description,
         isDark = true,
         bg = Color(0xFF190C14),
         surface = Color(0xFF26131E),
@@ -187,8 +192,8 @@ object ReaderPalettes {
     // 5. SAKURA ("Cyber-Sakura Dusk") — Tokyo twilight violet, blossom magenta, glacier cyan & lavender
     val Sakura = ReaderPalette(
         id = ReaderThemeId.SAKURA,
-        label = "Cyber-Sakura Dusk",
-        tagline = "Twilight violet · Blossom & cyan",
+        label = R.string.palette_sakura_name,
+        tagline = R.string.palette_sakura_description,
         isDark = true,
         bg = Color(0xFF110E22),
         surface = Color(0xFF1B1633),
@@ -219,8 +224,8 @@ object ReaderPalettes {
     // 6. MATCHA ("Kyoto Moss & Gold") — Ancient cedar-moss, ceremonial matcha-jade & kintsugi gold
     val Matcha = ReaderPalette(
         id = ReaderThemeId.MATCHA,
-        label = "Kyoto Moss & Gold",
-        tagline = "Cedar moss · Matcha & kintsugi",
+        label = R.string.palette_matcha_name,
+        tagline = R.string.palette_matcha_description,
         isDark = true,
         bg = Color(0xFF0C1712),
         surface = Color(0xFF14241D),
@@ -251,8 +256,8 @@ object ReaderPalettes {
     // 7. NORDIC ("Nordic Glacier" — Creative Daylight) — Frosted arctic mist, cerulean, deep fjord-teal & bronze
     val Nordic = ReaderPalette(
         id = ReaderThemeId.NORDIC,
-        label = "Nordic Glacier",
-        tagline = "Arctic mist · Cerulean & emerald",
+        label = R.string.palette_nordic_name,
+        tagline = R.string.palette_nordic_description,
         isDark = false,
         bg = Color(0xFFECF3F9),
         surface = Color(0xFFF8FBFF),
@@ -283,8 +288,8 @@ object ReaderPalettes {
     // 8. SEPIA ("Illuminated Vellum" — Warm Daylight) — Gilded parchment, amber-sienna & burnished antique gold-bronze
     val Sepia = ReaderPalette(
         id = ReaderThemeId.SEPIA,
-        label = "Illuminated Vellum",
-        tagline = "Gilded parchment · Gold-leaf",
+        label = R.string.palette_sepia_name,
+        tagline = R.string.palette_sepia_description,
         isDark = false,
         bg = Color(0xFFF4EAD5),
         surface = Color(0xFFFCF6E8),
@@ -315,8 +320,8 @@ object ReaderPalettes {
     // 9. LIGHT ("Atelier Porcelain" — Crisp Daylight) — Alabaster gallery paper, ultramarine, royal violet & burnished amber
     val Light = ReaderPalette(
         id = ReaderThemeId.LIGHT,
-        label = "Atelier Porcelain",
-        tagline = "Alabaster paper · Ultramarine",
+        label = R.string.palette_light_name,
+        tagline = R.string.palette_light_description,
         isDark = false,
         bg = Color(0xFFF7F8FC),
         surface = Color(0xFFFFFFFF),
@@ -571,9 +576,10 @@ fun PhononReaderTheme(
         LocalReaderPalette provides palette,
         LocalSystemMotionScale provides motionScale
     ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            content = content
-        )
+        MaterialTheme(colorScheme = colorScheme) {
+            // Scale custom labels with their font size. Keep Material typography in sp so
+            // floating text fields can interpolate between their expanded and collapsed styles.
+            ProvideTextStyle(TextStyle(lineHeight = 1.32.em), content = content)
+        }
     }
 }

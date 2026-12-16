@@ -28,6 +28,8 @@ models/
 *.wav
 
 # Android
+android/app/.cxx/
+!android/app/src/main/cpp/vendor/arm64-v8a/libaudiocpp.so
 android/.gradle/
 android/local.properties
 android/build/
@@ -39,5 +41,3 @@ android/.idea/
 # GPUI Rust Workspace
 /gpui/target/
 /gpui/dist/
-
-

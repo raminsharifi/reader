@@ -8,10 +8,23 @@ plugins {
 android {
     namespace = "com.phonon.reader"
     compileSdk = 36
+    ndkVersion = "27.1.12297006"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.phonon.reader"
         minSdk = 29
+        ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+            }
+        }
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
@@ -42,6 +55,7 @@ android {
     }
 
     buildFeatures {
+        prefab = true
         compose = true
         buildConfig = true
     }
@@ -55,9 +69,11 @@ android {
 }
 
 dependencies {
+    implementation("com.google.oboe:oboe:1.11.2")
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

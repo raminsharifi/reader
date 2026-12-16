@@ -1,0 +1,53 @@
+--- a/external/ggml/src/ggml-cpu/optimized_v1/kernels.cpp
++++ b/external/ggml/src/ggml-cpu/optimized_v1/kernels.cpp
+@@ -15,8 +15,8 @@
+ #define OPTIMIZED_V1_AMX
+ #endif
+ 
+-#if defined(__APPLE__) && defined(__aarch64__)
+-#define OPTIMIZED_V1_APPLE_ARM64 1
++#if (defined(__APPLE__) || defined(__ANDROID__)) && defined(__aarch64__)
++#define OPTIMIZED_V1_ARM64 1
+ #endif
+ 
+ #if defined(GGML_CPU_OPTIMIZED_V1_SUPPORTED)
+@@ -71,7 +71,7 @@
+ #ifdef OPTIMIZED_V1_X86
+     __builtin_cpu_init();
+     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+-#elif defined(OPTIMIZED_V1_APPLE_ARM64)
++#elif defined(OPTIMIZED_V1_ARM64)
+     return true;
+ #else
+     return false;
+@@ -108,7 +108,7 @@
+     if (!t->data || t->extra || (t->buffer && !ggml_backend_buffer_is_host(t->buffer))) return false;
+     for (const auto * src : t->src)
+         if (src && (!src->data || src->extra || (src->buffer && !ggml_backend_buffer_is_host(src->buffer)))) return false;
+-#ifdef OPTIMIZED_V1_APPLE_ARM64
++#ifdef OPTIMIZED_V1_ARM64
+     switch (t->op) {
+         case GGML_OP_CONT:
+         case GGML_OP_DUP:
+--- a/external/ggml/src/ggml-cpu/optimized_v1/execution.cpp
++++ b/external/ggml/src/ggml-cpu/optimized_v1/execution.cpp
+@@ -54,8 +54,8 @@
+     bool avx512 = ggml_optimized_v1::has_avx512();
+     bool amx = avx512 && !amx_switched_off() && ggml_optimized_v1::has_amx();
+     if (params && params[0]) {
+-#if defined(__APPLE__) && defined(__aarch64__)
+-        GGML_LOG_ERROR("CPU: optimized_v1 ISA override is unavailable on Apple ARM64\n");
++#if (defined(__APPLE__) || defined(__ANDROID__)) && defined(__aarch64__)
++        GGML_LOG_ERROR("CPU: optimized_v1 ISA override is unavailable on ARM64\n");
+         return nullptr;
+ #else
+         if (strcmp(params, "isa=amx") == 0) {
+@@ -76,7 +76,7 @@
+     auto * impl = new ggml_cpu_optimized;
+     impl->avx512 = avx512;
+     impl->amx = amx;
+-#if defined(__APPLE__) && defined(__aarch64__)
++#if (defined(__APPLE__) || defined(__ANDROID__)) && defined(__aarch64__)
+     GGML_LOG_INFO("CPU: optimized_v1 isa=arm64\n");
+ #else
+     GGML_LOG_INFO("CPU: optimized_v1 isa=%s\n", amx ? "avx512+amx" : avx512 ? "avx512" : "avx2");

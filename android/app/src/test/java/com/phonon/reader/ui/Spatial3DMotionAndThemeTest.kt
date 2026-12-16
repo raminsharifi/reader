@@ -383,7 +383,7 @@ class Spatial3DMotionAndThemeTest {
             assertTrue("${p.label} sentence highlight contrast ($highlightContrast) < 4.5", highlightContrast >= 4.5f)
             assertTrue("${p.label} accent button contrast ($accentButtonContrast) < 4.5", accentButtonContrast >= 4.5f)
             assertTrue("${p.label} playback button contrast ($playbackButtonContrast) < 4.5", playbackButtonContrast >= 4.5f)
-            assertTrue("${p.label} tagline must not be blank", p.tagline.isNotBlank())
+            assertTrue("${p.id} must reference a name and tagline", p.label != 0 && p.tagline != 0)
 
             // WCAG AA (>= 4.6:1, strictly exceeding 4.5:1) matrix for foilAccent & accentSecondary across bg, surface, surfaceAlt
             val foilVsBg = ReaderPalettes.contrastRatio(p.foilAccent, p.bg)

@@ -37,7 +37,7 @@ A **self-contained native EPUB & PDF desktop and mobile reader** powered by an *
 - [gpui/](gpui/) — Rust Cargo workspace (`phonon-engine`, `phonon-cuda-ssh`, `phonon-gpui`) powering the all-in-one Linux/macOS GPUI v0.3.0 app and embedded macOS worker
 - [macos/](macos/) — Native SwiftUI macOS 14+ reader app (`ReaderCore`, `ReaderWorker`, `ReaderAudio`, `ReaderState`, `ReaderText`, `ReaderShellUI`, and `PhononReader`), packaged into `macos/build/phonon-reader.app`
 - [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `gpui/` and `macos/` (`./run_gui.sh --legacy-qt`)
-- [android/](android/) — Native Kotlin / Jetpack Compose 3D spatial Android app (API 29–36 / Galaxy S26 Ultra) with hardware-accelerated AGSL shaders, 3D hardcover & page-turn physics, and Tailscale homelab TTS
+- [android/](android/) — Native Kotlin / Jetpack Compose 3D spatial Android app (API 29–36 / Galaxy S26 Ultra) with hardware-accelerated AGSL shaders, 3D hardcover & page-turn physics, offline audio.cpp voices, and Tailscale homelab TTS
 - [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The native macOS app starts this worker locally over standard input and output.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
@@ -129,9 +129,23 @@ AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh
 | `Cmd+E` | Export current chapter or page audio as `.wav` |
 | `Cmd++` / `Cmd+-` | Increase / Decrease reader font size |
 
-## Android App (Galaxy S26 Ultra + Tailscale Homelab)
+## Android App (Galaxy S26 Ultra)
 
-The native Kotlin / Jetpack Compose Android app in [android/](android/) targets **Android 16 (API 36)** for the **Samsung Galaxy S26 Ultra** (compatible down to Android 10 / API 29) and runs all TTS inference on your homelab server over Tailscale while keeping EPUB/PDF parsing, high-DPI PDF rendering, ML Kit on-device OCR, bookmarks, and library state locally on your phone.
+The [Kotlin and Jetpack Compose app](android/) targets Android 16 (API 36), with a minimum of Android 10 (API 29). This build packages arm64-v8a only. EPUB/PDF parsing, rendering, OCR, bookmarks and the library stay on the phone.
+
+### Choose a voice
+
+Open **Voice settings** from the library or **Voice** in the reader. Existing installations keep **Homelab Server** selected. For offline use, choose **Download & use** once while connected. Files are verified against pinned SHA-256 hashes before installation. Both local models speak English.
+
+| Profile | Voice package | On-device CPU |
+| --- | --- | --- |
+| Local Studio | [PocketTTS 100M Q8_0](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/d10b30545a7488e023baf7e34833c26a431734d7/PocketTTS-GGUF/english) with Alba or Anna, about 134 or 136 MB. Both share the weights. | 4 threads |
+| Local Battery Saver | [Gradium Phonon 31M Q8_0](https://huggingface.co/gradium/phonon-31m-en-audiocpp/tree/2431a0781d54814ea1ddb067849a8c6f24f4aaae) with its default voice, about 85 MB | 3 threads |
+| Homelab Server | Configured Tailscale server with its own model and voice | Remote synthesis |
+
+Local narration and WAV export work in airplane mode after installation. For offline export, choose a local folder in the Android file picker. **Server fallback is off by default**. Enabling it allows sending text to the displayed URL when local synthesis fails before output begins. Changing the server address clears consent. Once playback falls back, automatic sentence advances use the server until you stop or manually navigate. An interrupted sentence or partially generated chapter is never retried on the network.
+
+The app stores packages under `context.filesDir/models/`. PocketTTS uses `pocket_tts/pocket-tts-english-q8_0.gguf` and `pocket_tts/embeddings/{alba,anna}.safetensors`. Gradium uses `gradium_phonon/phonon-31m-en-q8_0.gguf` and `gradium_phonon/default-voice.safetensors`. Opening a book or changing its voice prepares a single cached speaker state with `optimized_v1`. Oboe plays mono 24 kHz PCM through a bounded ring. A separate export session writes a temporary WAV before copying it to your destination, so reserve space for both copies.
 
 ### Build & Install
 
@@ -143,7 +157,25 @@ The native Kotlin / Jetpack Compose Android app in [android/](android/) targets 
 ./build-android.sh install
 ```
 
-The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Use SDK 36, NDK 27.1.12297006, CMake 3.22.1 and JDK 17 or 21. Gradle fetches Oboe 1.11.2 via Prefab. The [native bridge](android/app/src/main/cpp/) links a 16 KB aligned Android build of [audio.cpp](https://github.com/0xShug0/audio.cpp/tree/1148eff2c677c14e81aa8d9e9130ea4cab85c8a1) targeting Armv8.6-A with FP16, dot product and i8mm. The upstream revision restricts ARM64 `optimized_v1` to Apple platforms. The [Android patch](android/native/android-arm64.patch) enables the same restricted set of ARM64 tensor copy and concatenation operations on Android. The JNI bridge also supports the default local CPU implementation if a stock library rejects `optimized_v1`. Both paths use CPU inference.
+
+To reproduce the bundled library, run `android/native/build-audiocpp.sh /path/to/audio.cpp` from the repository root with CMake, Ninja and the NDK installed. The script builds the PocketTTS family, which also provides Gradium Phonon, and replaces the matching header and binary together.
+
+### Verify offline speech
+
+Install the debug app and desired voices before running the Android test APK. The tests skip missing voices. They interrupt a stream, reuse the session and check PCM at three speeds. A separate test plays silence through Oboe and checks gating, pause and drain. Logcat reports time to the first generated frame. For the complete run, select a local voice, disable fallback and add `-e audible true -e sustained true` after `am instrument -w`. This plays short synthetic sentences, tests background Media3 controls and generates at least one minute of audio per model in memory. The Play timing runs from the controller request to the first PCM consumed by Oboe after warm-up. It excludes the speaker or Bluetooth output delay.
+
+```sh
+cd android
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w com.phonon.reader.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s PhononTest
+c++ -std=c++17 -O2 -pthread app/src/test/cpp/PcmRingTest.cpp -o /tmp/phonon-ring-test
+/tmp/phonon-ring-test
+```
+
+With airplane mode on, play a chapter, seek during buffering, adjust speed, pause and resume from the lock screen, then export a page to local storage. Check highlight alignment across sentence boundaries. Repeat with Bluetooth enabled and check that removing the headset pauses speech.
 
 ### Connect to Your Homelab over Tailscale
 
@@ -153,7 +185,7 @@ The built APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
    tailscale serve --bg http://127.0.0.1:8765
    ```
 2. Install and sign in to **Tailscale** on your Galaxy S26 Ultra.
-3. Open **Phonon Reader**, tap **Connect Tailscale Homelab Server**, paste your `https://<host>.<tailnet>.ts.net` URL (or `http://100.x.y.z:8765`), tap **List Models**, and pick any installed or downloadable `audio.cpp` TTS model (downloaded on demand onto the homelab GPU).
+3. Open **Phonon Reader**, tap **Voice settings** and select **Homelab Server**, paste your `https://<host>.<tailnet>.ts.net` URL (or `http://100.x.y.z:8765`), tap **List Models**, and pick any installed or downloadable `audio.cpp` TTS model (downloaded on demand onto the homelab GPU).
 4. Open an `.epub` or `.pdf` from device storage, or share any web article directly to **Phonon Reader**. Playback continues in the background with screen off via Media3 lock screen and Galaxy Buds controls.
 
 ## Running Tests

@@ -24,9 +24,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 @Immutable
 data class PlaybackState(
@@ -34,6 +36,7 @@ data class PlaybackState(
     val isBuffering: Boolean = false,
     val sectionIndex: Int = 0,
     val chunkIndex: Int = 0,
+    val usingFallback: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -44,13 +47,17 @@ data class PlaybackState(
 class PlaybackController(
     private val context: Context,
     private val libraryRepository: LibraryRepository,
-    private val prefetcher: AudioPrefetcher
+    private val prefetcher: AudioPrefetcher,
+    private val localEngine: LocalAudioCppEngine
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val localPlayback = LocalPlayback(localEngine)
+    private var transport: LocalTransport? = null
+    private var warmJob: Job? = null
     private var document: ParsedDocument? = null
     private var attachedPlayer: Player? = null
     private var mediaController: MediaController? = null
@@ -60,19 +67,20 @@ class PlaybackController(
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED && _state.value.isPlaying) {
+            if (transport?.active != true && playbackState == Player.STATE_ENDED && _state.value.isPlaying) {
                 advanceToNextChunk()
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // Keep UI synchronized if paused by audio focus loss or Bluetooth disconnect
-            if (!isPlaying && !_state.value.isBuffering && attachedPlayer?.playbackState == Player.STATE_READY) {
+            if (transport?.active != true && !isPlaying && !_state.value.isBuffering && attachedPlayer?.playbackState == Player.STATE_READY) {
                 _state.update { it.copy(isPlaying = false) }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (transport?.active == true) return
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -83,7 +91,8 @@ class PlaybackController(
         }
     }
 
-    fun attachPlayer(player: Player) {
+    internal fun attachPlayer(player: Player, local: LocalTransport) {
+        transport = local
         attachedPlayer?.removeListener(playerListener)
         attachedPlayer = player
         player.addListener(playerListener)
@@ -92,6 +101,8 @@ class PlaybackController(
     }
 
     fun detachPlayer() {
+        stop()
+        transport = null
         attachedPlayer?.removeListener(playerListener)
         attachedPlayer = null
     }
@@ -99,6 +110,7 @@ class PlaybackController(
     fun bindDocument(doc: ParsedDocument, initialSectionIndex: Int, initialChunkIndex: Int) {
         stop()
         document = doc
+        prepareVoice()
         val clampedSection = initialSectionIndex.coerceIn(0, (doc.totalSections - 1).coerceAtLeast(0))
         val maxChunk = (doc.sections.getOrNull(clampedSection)?.totalChunks?.minus(1) ?: 0).coerceAtLeast(0)
         val clampedChunk = initialChunkIndex.coerceIn(0, maxChunk)
@@ -109,6 +121,31 @@ class PlaybackController(
             chunkIndex = clampedChunk,
             errorMessage = null
         )
+    }
+
+    private fun prepareVoice() {
+        warmJob?.cancel()
+        val prefs = libraryRepository.getPreferences()
+        warmJob = scope.launch {
+            if (document == null || !prefs.local) {
+                localEngine.release()
+            } else {
+                try {
+                    localPlayback.warm(prefs)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retry on Play. Warm-up must never initiate network fallback.
+                }
+            }
+        }
+    }
+
+    fun narrationChanged() {
+        val previous = state.value
+        stop()
+        prepareVoice()
+        if (previous.isPlaying) playFrom(previous.sectionIndex, previous.chunkIndex)
     }
 
     fun updateDocument(doc: ParsedDocument) {
@@ -125,7 +162,7 @@ class PlaybackController(
         if (autoPlay || _state.value.isPlaying) {
             playFrom(sIdx, cIdx)
         } else {
-            attachedPlayer?.stop()
+            stop()
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -147,6 +184,19 @@ class PlaybackController(
     }
 
     fun resumeOrPlay() {
+        if (state.value.isPlaying) return
+        val local = transport
+        if (local != null && local.active) {
+            try {
+                local.resumeSpeech()
+                localPlayback.setPaused(false)
+                _state.update { it.copy(isPlaying = true, isBuffering = local.buffering) }
+            } catch (failure: Exception) {
+                stop()
+                _state.update { it.copy(errorMessage = failure.message) }
+            }
+            return
+        }
         val player = attachedPlayer
         if (player != null && player.playbackState == Player.STATE_READY && !player.isPlaying && !_state.value.isBuffering) {
             applyCurrentSpeed()
@@ -159,6 +209,12 @@ class PlaybackController(
     }
 
     fun pause() {
+        if (transport?.active == true) {
+            localPlayback.setPaused(true)
+            transport?.pauseSpeech()
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            return
+        }
         playGeneration++
         playJob?.cancel()
         attachedPlayer?.pause()
@@ -168,20 +224,22 @@ class PlaybackController(
     fun unbindDocument() {
         stop()
         document = null
+        prepareVoice()
     }
 
     fun stop() {
+        warmJob?.cancel()
         playGeneration++
         playJob?.cancel()
+        endLocal()
         prefetcher.cancelInflight()
         attachedPlayer?.stop()
         attachedPlayer?.clearMediaItems()
-        _state.update { it.copy(isPlaying = false, isBuffering = false, errorMessage = null) }
+        _state.update { it.copy(isPlaying = false, isBuffering = false, usingFallback = false, errorMessage = null) }
     }
 
     fun release() {
-        stop()
-        document = null
+        unbindDocument()
         detachPlayer()
         releaseControllerConnection()
     }
@@ -231,6 +289,7 @@ class PlaybackController(
 
     fun applyCurrentSpeed() {
         val speed = libraryRepository.getPreferences().speed.coerceIn(0.5f, 2.0f)
+        localPlayback.speed = speed
         attachedPlayer?.playbackParameters = PlaybackParameters(speed, 1.0f)
     }
 
@@ -238,15 +297,30 @@ class PlaybackController(
         _state.update { it.copy(errorMessage = null) }
     }
 
-    fun playFrom(sectionIndex: Int, chunkIndex: Int) {
+    private fun endLocal() {
+        localPlayback.stop()
+        transport?.end()
+    }
+
+    fun playFrom(sectionIndex: Int, chunkIndex: Int) =
+        startSentence(sectionIndex, chunkIndex, continuing = false)
+
+    private fun startSentence(sectionIndex: Int, chunkIndex: Int, continuing: Boolean) {
         val doc = document ?: return
         val prefs = libraryRepository.getPreferences()
-        if (prefs.speechBackendUrl.isBlank()) {
+        val stayOnServer = continuing && state.value.usingFallback && prefs.allowFallback
+        val generation = ++playGeneration
+        playJob?.cancel()
+        if (!continuing && transport?.active == true) {
+            if (prefs.local) localPlayback.stop(reuseStream = true) else endLocal()
+        }
+        attachedPlayer?.pause()
+        if (!prefs.canNarrate) {
             _state.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = "Configure your Tailscale homelab speech server first."
+                    errorMessage = "Choose a local voice or configure your homelab server."
                 )
             }
             return
@@ -254,6 +328,7 @@ class PlaybackController(
 
         val resolved = resolveFirstPlayable(doc, sectionIndex, chunkIndex)
         if (resolved == null) {
+            endLocal()
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -268,15 +343,12 @@ class PlaybackController(
         val section = doc.sections[targetSection]
         val chunk = section.chunks[targetChunk]
 
-        val generation = ++playGeneration
-        playJob?.cancel()
-        attachedPlayer?.pause()
-
         libraryRepository.updatePosition(doc.metadata.uriString, targetSection, targetChunk)
         _state.update {
             it.copy(
                 isPlaying = true,
                 isBuffering = true,
+                usingFallback = stayOnServer,
                 sectionIndex = targetSection,
                 chunkIndex = targetChunk,
                 errorMessage = null
@@ -287,39 +359,63 @@ class PlaybackController(
             try {
                 ensureServiceConnected()
                 val player = attachedPlayer ?: throw IllegalStateException("Audio service failed to initialize.")
-                val key = AudioPrefetcher.SynthesisKey(
-                    backendUrl = prefs.speechBackendUrl,
-                    model = prefs.speechModel,
-                    voice = prefs.voice,
-                    lang = doc.metadata.language,
-                    text = chunk.text
-                )
-                // Kick off lookahead prefetching for the next 2 sentences immediately
-                prefetchUpcoming(targetSection, targetChunk)
-
-                val wavFile = prefetcher.getOrSynthesize(key)
-                if (generation != playGeneration) return@launch
-
                 val metadata = MediaMetadata.Builder()
                     .setTitle(doc.metadata.title)
                     .setSubtitle(section.title)
                     .setArtist(doc.metadata.author)
                     .build()
 
-                val mediaItem = MediaItem.Builder()
-                    .setUri(Uri.fromFile(wavFile))
-                    .setMediaMetadata(metadata)
-                    .build()
+                suspend fun playServer(fallback: Boolean) {
+                    if (fallback) state.first { it.isPlaying }
+                    endLocal()
+                    _state.update { it.copy(usingFallback = fallback) }
+                    val key = AudioPrefetcher.SynthesisKey(
+                        backendUrl = prefs.speechBackendUrl,
+                        model = prefs.speechModel,
+                        voice = prefs.voice,
+                        lang = doc.metadata.language,
+                        text = chunk.text
+                    )
+                    if (!fallback) prefetchUpcoming(targetSection, targetChunk)
+                    val wavFile = prefetcher.getOrSynthesize(key)
+                    if (generation != playGeneration) return
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(Uri.fromFile(wavFile))
+                        .setMediaMetadata(metadata)
+                        .build()
+                    applyCurrentSpeed()
+                    player.setMediaItem(mediaItem)
+                    player.prepare()
+                    player.play()
+                    _state.update { it.copy(isPlaying = true, isBuffering = false, errorMessage = null) }
+                }
 
-                player.playbackParameters = PlaybackParameters(prefs.speed.coerceIn(0.5f, 2.0f), 1.0f)
-                player.setMediaItem(mediaItem)
-                player.prepare()
-                player.play()
-                _state.update { it.copy(isPlaying = true, isBuffering = false, errorMessage = null) }
+                if (stayOnServer) {
+                    playServer(true)
+                    return@launch
+                }
+                if (prefs.local) {
+                    player.stop()
+                    player.clearMediaItems()
+                    // Focus failure must not cause a network request.
+                    checkNotNull(transport).begin("$targetSection/$targetChunk", metadata)
+                    applyCurrentSpeed()
+                }
+                routeNarration(prefs, local = { commit ->
+                    val request = NarrationRequest(prefs, chunk.text, doc.metadata.language, prefs.speed)
+                    localPlayback.play(request) {
+                        commit()
+                        transport?.markReady()
+                        _state.update { it.copy(isBuffering = false) }
+                    }
+                    state.first { it.isPlaying }
+                    if (generation == playGeneration) advanceToNextChunk()
+                }, server = { fallback -> playServer(fallback) })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exc: Exception) {
                 if (generation != playGeneration) return@launch
+                endLocal()
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -336,16 +432,16 @@ class PlaybackController(
         val cur = _state.value
         val next = findNextPosition(doc, cur.sectionIndex, cur.chunkIndex)
         if (next == null) {
-            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            stop()
             return
         }
-        playFrom(next.first, next.second)
+        startSentence(next.first, next.second, continuing = true)
     }
 
     private fun prefetchUpcoming(sectionIndex: Int, chunkIndex: Int) {
         val doc = document ?: return
         val prefs = libraryRepository.getPreferences()
-        if (prefs.speechBackendUrl.isBlank()) return
+        if (prefs.local || prefs.speechBackendUrl.isBlank()) return
 
         var cursor = sectionIndex to chunkIndex
         repeat(2) {
@@ -434,7 +530,7 @@ class PlaybackController(
                                 controllerFuture = null
                             }
                             if (cont.isActive) {
-                                cont.cancel(err)
+                                cont.resumeWithException(err)
                             }
                         }
                 },

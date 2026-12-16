@@ -22,6 +22,7 @@ import com.phonon.reader.PhononReaderApp
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var localPlayer: LocalTransport? = null
     private var exoPlayer: ExoPlayer? = null
 
     override fun onCreate() {
@@ -41,7 +42,9 @@ class PlaybackService : MediaSessionService() {
         val app = application as PhononReaderApp
         val controller = app.playbackController
 
-        val forwardingPlayer = object : ForwardingPlayer(player) {
+        // Override sentence transport for both players. A single current item
+        // otherwise makes Media3 suppress Next/Previous at playlist boundaries.
+        fun transport(delegate: Player) = object : ForwardingPlayer(delegate) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -59,6 +62,12 @@ class PlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
                     else -> super.isCommandAvailable(command)
                 }
+            }
+
+            override fun stop() = controller.stop()
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) play() else pause()
             }
 
             override fun play() {
@@ -95,17 +104,24 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        val remote = transport(player)
+        lateinit var local: Player
+        val native = LocalTransport(this, controller) { enabled ->
+            mediaSession?.player = if (enabled) local else remote
+        }
+        localPlayer = native
+        local = transport(native)
+        mediaSession = MediaSession.Builder(this, remote)
             .setSessionActivity(sessionActivityIntent)
             .build()
 
-        controller.attachPlayer(player)
+        controller.attachPlayer(player, native)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = exoPlayer
+        val player = mediaSession?.player
         if (player == null || !player.playWhenReady) {
             stopSelf()
         }
@@ -118,6 +134,8 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        localPlayer?.release()
+        localPlayer = null
         exoPlayer?.run {
             release()
             exoPlayer = null

@@ -15,9 +15,12 @@ import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,6 +75,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,11 +85,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.phonon.reader.R
 import com.phonon.reader.model.DocumentFormat
 import com.phonon.reader.model.LibraryEntry
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.ui.ServerUiState
 import com.phonon.reader.ui.components.IridescentPaletteGemButton
+import com.phonon.reader.ui.components.displayName
 import com.phonon.reader.ui.motion.Book3DCard
 import com.phonon.reader.ui.motion.CoverVisualAsset
 import com.phonon.reader.ui.motion.Spatial3DMath
@@ -220,7 +227,7 @@ fun LibraryScreen(
     )
 
     val serverConfigured = preferences.speechBackendUrl.isNotBlank()
-    val homelabConnected = serverConfigured && serverState.vpnActive
+    val homelabConnected = preferences.local || (serverConfigured && serverState.vpnActive)
 
     removal?.let { entry ->
         Spatial3DConfirmRemovalModal(
@@ -379,14 +386,14 @@ fun LibraryScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Spatial Shelf",
+                                text = stringResource(R.string.spatial_shelf),
                                 fontFamily = FontFamily.Serif,
                                 fontSize = 23.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.text
                             )
                             Text(
-                                text = "Magnetic 3D cover-flow · ${recentEntries.size} ${if (recentEntries.size == 1) "edition" else "editions"}",
+                                text = pluralStringResource(R.plurals.shelf_editions, recentEntries.size, recentEntries.size),
                                 fontSize = 12.sp,
                                 color = palette.textMuted
                             )
@@ -552,7 +559,7 @@ fun LibraryScreen(
                 // 4. Spatial Vault Cards (scroll-reactive 3D vertical perspective list with miniature 3D hardcovers)
                 item(key = "vault-header", contentType = "section_header") {
                     Text(
-                        text = "Reading Vault",
+                        text = stringResource(R.string.reading_vault),
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -627,106 +634,99 @@ private fun FloatingGlassStudioBar(
                 tiltYProvider = parallaxState::tiltY
             )
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "PHONON · SPATIAL STUDIO",
-                        color = palette.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.8.sp
-                    )
-                }
-                Text(
-                    text = "Library",
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.text
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = stringResource(R.string.phonon_spatial_studio),
+                color = palette.accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.8.sp
+            )
+        }
+        Text(
+            text = stringResource(R.string.library_title),
+            fontFamily = FontFamily.Serif,
+            fontSize = 32.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text
+        )
 
-            // Quick-Access 3D Iridescent Palette Gem + Live Tailscale Homelab 3D Status Beacon Orb
-            val beaconPrimary = if (homelabConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
-            val beaconSecondary = if (homelabConnected) Color(0xFF38BDF8) else Color(0xFFFDE68A)
-            val statusLabel = when {
-                !serverConfigured -> "Setup TTS"
-                !vpnActive -> "VPN Idle"
-                else -> preferences.speechModel.repo.substringAfterLast('/').ifBlank { "Homelab Live" }
-            }
+        // Quick-Access 3D Iridescent Palette Gem + Live Tailscale Homelab 3D Status Beacon Orb
+        val beaconPrimary = if (homelabConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
+        val beaconSecondary = if (homelabConnected) Color(0xFF38BDF8) else Color(0xFFFDE68A)
+        val statusLabel = when {
+            preferences.local -> stringResource(preferences.narrationProfile.displayName)
+            !serverConfigured -> stringResource(R.string.setup_tts)
+            !vpnActive -> stringResource(R.string.vpn_idle)
+            else -> preferences.speechModel.repo.substringAfterLast('/').ifBlank { stringResource(R.string.homelab_live) }
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IridescentPaletteGemButton(
+                palette = palette,
+                onClick = onOpenPaletteStudio,
+                showLabel = true,
+                gemSize = 31.dp,
+                shaderClock = shaderClock,
+                parallaxState = parallaxState
+            )
 
             Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.surfaceAlt.copy(alpha = 0.85f))
+                    .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
+                    .tactile3DPress(onClick = onOpenServerSettings)
+                    .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                IridescentPaletteGemButton(
-                    palette = palette,
-                    onClick = onOpenPaletteStudio,
-                    showLabel = true,
-                    gemSize = 31.dp,
-                    shaderClock = shaderClock,
-                    parallaxState = parallaxState
-                )
-
-                Row(
+                Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(palette.surfaceAlt.copy(alpha = 0.85f))
-                        .border(1.dp, beaconPrimary.copy(alpha = 0.45f), CircleShape)
-                        .tactile3DPress(onClick = onOpenServerSettings)
-                        .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(19.dp)
-                            .harmonicAcousticOrb(
-                                primaryColor = beaconPrimary,
-                                secondaryColor = beaconSecondary,
-                                timeProvider = shaderClock::timeSeconds,
-                                speakingEnergyProvider = { if (homelabConnected) 0.72f else 0.25f },
-                                modeProvider = {
-                                    if (homelabConnected) AcousticOrbMode.SPEAKING else AcousticOrbMode.PAUSED
-                                }
-                            )
-                    )
-                    Text(
-                        text = statusLabel,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 98.dp)
-                    )
-                }
+                        .size(19.dp)
+                        .harmonicAcousticOrb(
+                            primaryColor = beaconPrimary,
+                            secondaryColor = beaconSecondary,
+                            timeProvider = shaderClock::timeSeconds,
+                            speakingEnergyProvider = { if (homelabConnected) 0.72f else 0.25f },
+                            modeProvider = {
+                                if (homelabConnected) AcousticOrbMode.SPEAKING else AcousticOrbMode.PAUSED
+                            }
+                        )
+                )
+                Text(
+                    text = statusLabel,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // Tactile 3D Studio Pill Buttons: Open Book, Paste Web/Text, Homelab Server
+        // Tactile 3D Studio Pill Buttons: Open Book, Paste Text, Homelab Server
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Studio3DPillButton(
-                label = "Open Book",
+                label = stringResource(R.string.open_book),
                 icon = Icons.Rounded.FolderOpen,
                 primary = true,
                 tiltDirectionY = -8f,
@@ -734,7 +734,7 @@ private fun FloatingGlassStudioBar(
                 modifier = Modifier.weight(1.08f)
             )
             Studio3DPillButton(
-                label = "Paste Web/Text",
+                label = stringResource(R.string.paste_text),
                 icon = Icons.AutoMirrored.Rounded.Notes,
                 primary = false,
                 tiltDirectionY = 0f,
@@ -742,7 +742,7 @@ private fun FloatingGlassStudioBar(
                 modifier = Modifier.weight(1.18f)
             )
             Studio3DPillButton(
-                label = "Homelab Server",
+                label = stringResource(R.string.voice_settings),
                 icon = Icons.Rounded.Dns,
                 primary = false,
                 tiltDirectionY = 8f,
@@ -764,8 +764,9 @@ private fun Studio3DPillButton(
 ) {
     val palette = LocalReaderPalette.current
     val pillShape = RoundedCornerShape(16.dp)
-    Row(
+    Column(
         modifier = modifier
+            .fillMaxHeight()
             .heightIn(min = 46.dp)
             .tactile3DPress(
                 directionalTiltYDeg = tiltDirectionY,
@@ -780,9 +781,9 @@ private fun Studio3DPillButton(
                 color = if (primary) Color.White.copy(alpha = 0.25f) else palette.glassBorder,
                 shape = pillShape
             )
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .padding(horizontal = 5.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
     ) {
         Icon(
             imageVector = icon,
@@ -790,14 +791,12 @@ private fun Studio3DPillButton(
             tint = if (primary) palette.accentFg else palette.accent,
             modifier = Modifier.size(16.dp)
         )
-        Spacer(Modifier.width(5.dp))
         Text(
             text = label,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (primary) palette.accentFg else palette.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -1046,7 +1045,7 @@ private fun HeroLevitatingResumeStage(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (featured == null) "SPATIAL READING STAGE" else "CONTINUE READING · DRAG BOOK TO ORBIT",
+                text = if (featured == null) stringResource(R.string.spatial_reading_stage) else stringResource(R.string.continue_reading_drag_to_orbit),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.4.sp,
@@ -1068,6 +1067,19 @@ private fun HeroLevitatingResumeStage(
             }
         }
 
+        if (featured != null) {
+            Text(
+                text = featured.title,
+                fontFamily = FontFamily.Serif,
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1085,8 +1097,8 @@ private fun HeroLevitatingResumeStage(
                     }
             ) {
                 Book3DCard(
-                    title = featured?.title ?: "Phonon Spatial Reader",
-                    author = featured?.author ?: "Homelab Neural TTS",
+                    title = featured?.title ?: stringResource(R.string.phonon_spatial_reader),
+                    author = featured?.author ?: stringResource(R.string.neural_tts),
                     format = featured?.format ?: DocumentFormat.EPUB,
                     coverFile = coverFile,
                     shaderClock = shaderClock,
@@ -1106,7 +1118,7 @@ private fun HeroLevitatingResumeStage(
             ) {
                 if (featured == null) {
                     Text(
-                        text = "Hear any book in lifelike neural voice.",
+                        text = stringResource(R.string.welcome_title),
                         fontFamily = FontFamily.Serif,
                         fontSize = 23.sp,
                         lineHeight = 29.sp,
@@ -1114,28 +1126,18 @@ private fun HeroLevitatingResumeStage(
                         color = palette.text
                     )
                     Text(
-                        text = "Open an EPUB or PDF, run offline OCR on scanned pages, and stream neural speech from your Tailscale homelab.",
+                        text = stringResource(R.string.welcome_hint),
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = palette.textMuted
                     )
                 } else {
-                    Text(
-                        text = featured.title,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 21.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
                     if (featured.author.isNotBlank() && featured.author != "Unknown Author") {
                         Text(
                             text = featured.author,
                             fontSize = 13.sp,
                             color = palette.textMuted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1221,28 +1223,26 @@ private fun HeroLevitatingResumeStage(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${(targetProgress * 100f).roundToInt()}%",
+                                text = stringResource(R.string.percent, (targetProgress * 100f).roundToInt()),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.text
                             )
                         }
 
-                        val unit = if (featured.format == DocumentFormat.PDF) "Page" else "Chapter"
-                        Column {
+                        val unit = if (featured.format == DocumentFormat.PDF) stringResource(R.string.page) else stringResource(R.string.chapter)
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = "$unit ${featured.lastSectionIndex + 1} of ${featured.totalSections.coerceAtLeast(1)}",
+                                text = stringResource(R.string.reading_position, unit, featured.lastSectionIndex + 1, featured.totalSections.coerceAtLeast(1)),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.text
                             )
+                            val position = stringResource(R.string.sentence_number, featured.lastChunkIndex + 1)
                             Text(
-                                text = buildString {
-                                    append("Sentence ${featured.lastChunkIndex + 1}")
-                                    if (featured.bookmarks.isNotEmpty()) {
-                                        append(" · ${featured.bookmarks.size} saved")
-                                    }
-                                },
+                                text = if (featured.bookmarks.isNotEmpty()) {
+                                    pluralStringResource(R.plurals.position_with_saved, featured.bookmarks.size, position, featured.bookmarks.size)
+                                } else position,
                                 fontSize = 11.5.sp,
                                 color = palette.textMuted
                             )
@@ -1276,7 +1276,9 @@ private fun HeroLevitatingResumeStage(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (featured == null) "Open First Book" else "Resume Reading",
+                        modifier = Modifier.weight(1f, fill = false),
+                        textAlign = TextAlign.Center,
+                        text = if (featured == null) stringResource(R.string.open_first_book) else stringResource(R.string.resume_reading),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.accentFg
@@ -1309,7 +1311,7 @@ private fun SpatialCapabilities3DTriptych(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Spatial Studio Capabilities",
+            text = stringResource(R.string.spatial_studio_capabilities),
             fontFamily = FontFamily.Serif,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1323,9 +1325,9 @@ private fun SpatialCapabilities3DTriptych(
             verticalAlignment = Alignment.Top
         ) {
             TriptychCapability3DCard(
-                title = "3D EPUB & PDF Editions",
-                subtitle = "Hardcover physics, dual-leaf page curl & serif studio.",
-                actionLabel = "Import Book",
+                title = stringResource(R.string.capability_editions),
+                subtitle = stringResource(R.string.capability_editions_description),
+                actionLabel = stringResource(R.string.import_book),
                 icon = Icons.Rounded.AutoStories,
                 baseYawDeg = 7.5f,
                 elevatedCenter = false,
@@ -1337,9 +1339,9 @@ private fun SpatialCapabilities3DTriptych(
                 modifier = Modifier.weight(1f)
             )
             TriptychCapability3DCard(
-                title = "Offline ML Kit Laser OCR",
-                subtitle = "On-device neural text scan & manuscript composer.",
-                actionLabel = "Compose Text",
+                title = stringResource(R.string.offline_ml_kit_laser_ocr),
+                subtitle = stringResource(R.string.capability_ocr_description),
+                actionLabel = stringResource(R.string.compose_text),
                 icon = Icons.Rounded.DocumentScanner,
                 baseYawDeg = 0f,
                 elevatedCenter = true,
@@ -1351,9 +1353,9 @@ private fun SpatialCapabilities3DTriptych(
                 modifier = Modifier.weight(1f)
             )
             TriptychCapability3DCard(
-                title = "Tailscale Homelab Voice",
-                subtitle = "Stream audio.cpp GGUF speech privately over VPN.",
-                actionLabel = "Link Server",
+                title = stringResource(R.string.narration),
+                subtitle = stringResource(R.string.capability_voice_description),
+                actionLabel = stringResource(R.string.choose_voice),
                 icon = Icons.Rounded.Dns,
                 baseYawDeg = -7.5f,
                 elevatedCenter = false,
@@ -1441,16 +1443,14 @@ private fun TriptychCapability3DCard(
             lineHeight = 16.5.sp,
             fontWeight = FontWeight.Bold,
             color = palette.text,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
         Text(
             text = subtitle,
             fontSize = 11.sp,
             lineHeight = 14.5.sp,
             color = palette.textMuted,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
         Box(
             modifier = Modifier
@@ -1466,8 +1466,7 @@ private fun TriptychCapability3DCard(
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -1559,7 +1558,7 @@ private fun CoverFlow3DShelfItem(
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.text,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
@@ -1648,7 +1647,7 @@ private fun SpatialVaultBookCard(
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
             if (entry.author.isNotBlank() && entry.author != "Unknown Author") {
@@ -1660,17 +1659,14 @@ private fun SpatialVaultBookCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            val unit = if (entry.format == DocumentFormat.PDF) "Page" else "Ch."
+            val unit = if (entry.format == DocumentFormat.PDF) stringResource(R.string.page) else stringResource(R.string.chapter_abbr)
+            val position = if (entry.totalSections > 1) {
+                stringResource(R.string.vault_position, entry.format.name, unit, entry.lastSectionIndex + 1, entry.totalSections)
+            } else entry.format.name
             Text(
-                text = buildString {
-                    append(entry.format.name)
-                    if (entry.totalSections > 1) {
-                        append("  ·  $unit ${entry.lastSectionIndex + 1}/${entry.totalSections}")
-                    }
-                    if (entry.bookmarks.isNotEmpty()) {
-                        append("  ·  ${entry.bookmarks.size} saved")
-                    }
-                },
+                text = if (entry.bookmarks.isNotEmpty()) {
+                    pluralStringResource(R.plurals.position_with_saved, entry.bookmarks.size, position, entry.bookmarks.size)
+                } else position,
                 fontSize = 11.5.sp,
                 color = palette.textMuted
             )
@@ -1711,7 +1707,7 @@ private fun SpatialVaultBookCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "Remove from library",
+                contentDescription = stringResource(R.string.remove_from_library),
                 tint = palette.textMuted,
                 modifier = Modifier.size(19.dp)
             )
@@ -1994,14 +1990,14 @@ private fun Spatial3DConfirmRemovalModal(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Remove from Vault?",
+                        text = stringResource(R.string.remove_from_vault),
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text
                     )
                     Text(
-                        text = "Deletes the cached edition of “${entry.title}”, saved reading position, and ${entry.bookmarks.size} bookmark${if (entry.bookmarks.size == 1) "" else "s"}.",
+                        text = pluralStringResource(R.plurals.remove_book_message, entry.bookmarks.size, entry.title, entry.bookmarks.size),
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         color = palette.textMuted
@@ -2028,7 +2024,7 @@ private fun Spatial3DConfirmRemovalModal(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Keep Book",
+                        text = stringResource(R.string.keep_book),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.text
@@ -2050,7 +2046,7 @@ private fun Spatial3DConfirmRemovalModal(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Remove Edition",
+                        text = stringResource(R.string.remove_edition),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = dangerColor
@@ -2170,14 +2166,14 @@ private fun Spatial3DUnfoldingLoadingModal(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Unfolding 3D Edition…",
+                    text = stringResource(R.string.unfolding_3d_edition),
                     fontFamily = FontFamily.Serif,
                     color = palette.text,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                 )
                 Text(
-                    text = "Binding chapters & neural speech prosody",
+                    text = stringResource(R.string.loading_edition_hint),
                     color = palette.textMuted,
                     fontSize = 12.sp
                 )

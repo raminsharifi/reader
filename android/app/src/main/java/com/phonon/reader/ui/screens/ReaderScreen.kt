@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.items
@@ -105,6 +108,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -118,6 +124,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.phonon.reader.R
 import com.phonon.reader.model.BlockKind
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.DocumentFormat
@@ -130,6 +137,7 @@ import com.phonon.reader.model.SpeechChunk
 import com.phonon.reader.playback.PlaybackState
 import com.phonon.reader.ui.ExportUiState
 import com.phonon.reader.ui.components.IridescentPaletteGemButton
+import com.phonon.reader.ui.components.displayName
 import com.phonon.reader.ui.motion.PageTurnTransform
 import com.phonon.reader.ui.motion.Spatial3DMath
 import com.phonon.reader.ui.motion.SpatialParallaxState
@@ -316,11 +324,10 @@ fun ReaderScreen(
 
     val bookmarkPop = remember { Animatable(1f) }
 
-    // Generous top & bottom scroll padding so full-height Z-stack reading paper glides cleanly under capsules
-    val topOverlayClearance = 82.dp +
-        (if (isPdf) 48.dp else 0.dp) +
-        (if (!errorOrBanner.isNullOrBlank()) 52.dp else 0.dp)
-    val bottomOverlayClearance = 230.dp + (if (showInlineRotaryDial) 128.dp else 0.dp)
+    // Measure the chrome inside the system bars so wrapped labels clear the reading area.
+    val overlayDensity = LocalDensity.current
+    var topOverlayClearance by remember { mutableStateOf(110.dp) }
+    var bottomOverlayClearance by remember { mutableStateOf(260.dp) }
 
     val latestCanPrev by rememberUpdatedState(canGoPrevSection)
     val latestCanNext by rememberUpdatedState(canGoNextSection)
@@ -433,9 +440,9 @@ fun ReaderScreen(
                     AdjacentSectionTypographyPreview(
                         targetSection = nextSection,
                         sectionIndexLabel = if (nextSection != null) {
-                            "${playbackState.sectionIndex + 2} / ${document.totalSections}"
+                            stringResource(R.string.counter, playbackState.sectionIndex + 2, document.totalSections)
                         } else {
-                            "End of Edition"
+                            stringResource(R.string.end_of_edition)
                         },
                         preferences = preferences,
                         topPadding = topOverlayClearance,
@@ -593,9 +600,9 @@ fun ReaderScreen(
                     AdjacentSectionTypographyPreview(
                         targetSection = prevSection,
                         sectionIndexLabel = if (prevSection != null) {
-                            "${playbackState.sectionIndex} / ${document.totalSections}"
+                            stringResource(R.string.counter, playbackState.sectionIndex, document.totalSections)
                         } else {
-                            "Start of Edition"
+                            stringResource(R.string.start_of_edition)
                         },
                         preferences = preferences,
                         topPadding = topOverlayClearance,
@@ -655,6 +662,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
+                .onSizeChanged { topOverlayClearance = with(overlayDensity) { it.height.toDp() } }
                 .widthIn(max = 820.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -677,6 +685,7 @@ fun ReaderScreen(
                         }
                     }
                     .clip(headerShape)
+                    .background(palette.readerBg)
                     .background(palette.glassSurface)
                     .border(1.dp, palette.glassBorder, headerShape)
                     .opticalGlassBevel(
@@ -693,99 +702,115 @@ fun ReaderScreen(
                         .matchParentSize()
                         .glassCapsulePointerBarrier()
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Spatial3DHeaderIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back to library",
-                        tint = palette.text,
-                        tiltYDeg = -12f,
-                        onClick = onBack
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.back_to_library),
+                            tint = palette.text,
+                            tiltYDeg = -12f,
+                            onClick = onBack
+                        )
                         Text(
                             text = document.metadata.title,
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${section.title} · ${playbackState.sectionIndex + 1}/${document.totalSections}",
-                            fontSize = 11.sp,
-                            color = palette.textMuted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spatial3DHeaderIconButton(
-                        icon = Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = palette.text,
-                        tiltYDeg = -4f,
-                        onClick = onOpenSearch
-                    )
-                    Box(
-                        modifier = Modifier.graphicsLayer {
-                            val s = bookmarkPop.value
-                            scaleX = s
-                            scaleY = s
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Spatial3DHeaderIconButton(
-                            icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                            tint = if (isBookmarked) palette.playbackAccent else palette.text,
-                            tiltYDeg = 0f,
-                            onClick = {
-                                if (!reducedMotion) {
-                                    scope.launch {
-                                        bookmarkPop.snapTo(1.32f)
-                                        bookmarkPop.animateTo(
-                                            1f,
-                                            spring(
-                                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                                stiffness = Spring.StiffnessMedium
-                                            )
-                                        )
-                                    }
-                                }
-                                onToggleBookmark()
+                        Row(
+                            modifier = Modifier.weight(1f).padding(start = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (section.title != document.metadata.title) {
+                                Text(
+                                    text = section.title,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    fontSize = 11.sp,
+                                    color = palette.textMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
+                            Text(
+                                text = stringResource(R.string.section_position, playbackState.sectionIndex + 1, document.totalSections),
+                                fontSize = 11.sp,
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.action_search),
+                            tint = palette.text,
+                            tiltYDeg = -4f,
+                            onClick = onOpenSearch
+                        )
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                val s = bookmarkPop.value
+                                scaleX = s
+                                scaleY = s
+                            }
+                        ) {
+                            Spatial3DHeaderIconButton(
+                                icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = if (isBookmarked) stringResource(R.string.remove_bookmark) else stringResource(R.string.add_bookmark),
+                                tint = if (isBookmarked) palette.playbackAccent else palette.text,
+                                tiltYDeg = 0f,
+                                onClick = {
+                                    if (!reducedMotion) {
+                                        scope.launch {
+                                            bookmarkPop.snapTo(1.32f)
+                                            bookmarkPop.animateTo(
+                                                1f,
+                                                spring(
+                                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                                    stiffness = Spring.StiffnessMedium
+                                                )
+                                            )
+                                        }
+                                    }
+                                    onToggleBookmark()
+                                }
+                            )
+                        }
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.AutoMirrored.Rounded.List,
+                            contentDescription = stringResource(R.string.contents),
+                            tint = palette.text,
+                            tiltYDeg = 6f,
+                            onClick = onOpenToc
+                        )
+                        IridescentPaletteGemButton(
+                            palette = palette,
+                            onClick = onOpenPaletteStudio,
+                            showLabel = false,
+                            gemSize = 30.dp,
+                            shaderClock = clock,
+                            parallaxState = parallax
+                        )
+                        Spatial3DHeaderIconButton(
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.appearance_tools),
+                            tint = palette.text,
+                            tiltYDeg = 12f,
+                            onClick = onOpenAppearance
                         )
                     }
-                    Spatial3DHeaderIconButton(
-                        icon = Icons.AutoMirrored.Rounded.List,
-                        contentDescription = "Contents",
-                        tint = palette.text,
-                        tiltYDeg = 6f,
-                        onClick = onOpenToc
-                    )
-                    IridescentPaletteGemButton(
-                        palette = palette,
-                        onClick = onOpenPaletteStudio,
-                        showLabel = false,
-                        gemSize = 30.dp,
-                        shaderClock = clock,
-                        parallaxState = parallax
-                    )
-                    Spatial3DHeaderIconButton(
-                        icon = Icons.Rounded.Tune,
-                        contentDescription = "Appearance & Tools",
-                        tint = palette.text,
-                        tiltYDeg = 12f,
-                        onClick = onOpenAppearance
-                    )
                 }
             }
 
@@ -795,8 +820,9 @@ fun ReaderScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(15.dp))
+                        .background(palette.readerBg)
                         .background(palette.glassSurface)
                         .border(1.dp, palette.glassBorder, RoundedCornerShape(15.dp))
                         .padding(3.dp)
@@ -814,8 +840,9 @@ fun ReaderScreen(
                     // Sliding 3D Glass Pill
                     Box(
                         modifier = Modifier
+                            .matchParentSize()
+                            .wrapContentWidth(Alignment.Start)
                             .width(slotWidth)
-                            .fillMaxHeight()
                             .graphicsLayer {
                                 translationX = slotWidthPx * pdfModePillSlot.value
                             }
@@ -831,13 +858,13 @@ fun ReaderScreen(
                             )
                     )
 
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                         PdfViewMode.entries.forEach { mode ->
                             val selected = preferences.pdfViewMode == mode
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
+                                    .fillMaxHeight().heightIn(min = 34.dp)
                                     .tactile3DPress(
                                         directionalTiltYDeg = when (mode) {
                                             PdfViewMode.TEXT -> -10f
@@ -850,10 +877,11 @@ fun ReaderScreen(
                             ) {
                                 Text(
                                     text = when (mode) {
-                                        PdfViewMode.TEXT -> "Text"
-                                        PdfViewMode.SPLIT -> "Split 3D"
-                                        PdfViewMode.PAGE -> "Visual Page"
+                                        PdfViewMode.TEXT -> stringResource(R.string.action_text)
+                                        PdfViewMode.SPLIT -> stringResource(R.string.split_3d)
+                                        PdfViewMode.PAGE -> stringResource(R.string.visual_page)
                                     },
+                                    textAlign = TextAlign.Center,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) palette.accentFg else palette.text
@@ -894,7 +922,7 @@ fun ReaderScreen(
                             color = palette.badgeWarnFg,
                             modifier = Modifier.weight(1f)
                         )
-                        if (preferences.speechBackendUrl.isBlank()) {
+                        if (!preferences.canNarrate) {
                             Spacer(Modifier.width(10.dp))
                             val configShape = CircleShape
                             Box(
@@ -918,7 +946,7 @@ fun ReaderScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "Configure",
+                                    text = stringResource(R.string.configure),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.accentFg
@@ -935,6 +963,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .onSizeChanged { bottomOverlayClearance = with(overlayDensity) { it.height.toDp() } }
                 .widthIn(max = 820.dp)
                 .fillMaxWidth()
         ) {
@@ -1333,7 +1362,7 @@ private fun AdjacentSectionTypographyPreview(
             color = palette.accent
         )
         Text(
-            text = targetSection?.title ?: "Edition Boundary",
+            text = targetSection?.title ?: stringResource(R.string.edition_boundary),
             fontFamily = FontFamily.Serif,
             fontSize = (preferences.fontSizeSp + 4f).sp,
             lineHeight = ((preferences.fontSizeSp + 4f) * 1.28f).sp,
@@ -1353,9 +1382,9 @@ private fun AdjacentSectionTypographyPreview(
         if (previewParagraphs.isEmpty()) {
             Text(
                 text = if (targetSection?.needsOcr == true) {
-                    "Scanned PDF page — release to open and run offline ML Kit Laser OCR."
+                    stringResource(R.string.page_turn_ocr_hint)
                 } else {
-                    "Release to turn into this section."
+                    stringResource(R.string.page_turn_hint)
                 },
                 fontSize = preferences.fontSizeSp.sp,
                 lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
@@ -1443,16 +1472,15 @@ private fun ReaderTextContent(
         }
     }
 
-    val scrollAnchorOffsetPx = with(LocalDensity.current) { (topOverlayPadding + 28.dp).roundToPx() }
     LaunchedEffect(section.index, activeParagraphIndex) {
         if (section.paragraphs.isNotEmpty() && activeParagraphIndex in section.paragraphs.indices) {
             val hasOcrHeader = isPdf && (section.needsOcr || section.chunks.isEmpty())
             val headerItemCount = 1 + (if (hasOcrHeader) 1 else 0)
             val targetItem = activeParagraphIndex + headerItemCount
             if (reducedMotion) {
-                listState.scrollToItem(index = targetItem, scrollOffset = -scrollAnchorOffsetPx)
+                listState.scrollToItem(index = targetItem)
             } else {
-                listState.animateScrollToItem(index = targetItem, scrollOffset = -scrollAnchorOffsetPx)
+                listState.animateScrollToItem(index = targetItem)
             }
         }
     }
@@ -1533,7 +1561,7 @@ private fun ReaderTextContent(
                         } else {
                             activeItem.offset + activeItem.size * 0.45f
                         }
-                        targetY = rawY.coerceIn(topGuard, botGuard)
+                        targetY = (rawY + topOverlayPadding.toPx() + layoutInfo.beforeContentPadding).coerceIn(topGuard, botGuard)
                         targetSpan = activeSentenceLocalSpan.floatValue.coerceIn(22.dp.toPx(), 78.dp.toPx())
                     } else {
                         val firstVis = listState.firstVisibleItemIndex
@@ -1609,13 +1637,10 @@ private fun ReaderTextContent(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = topOverlayPadding + 10.dp,
-                bottom = bottomOverlayPadding + 16.dp
-            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Editorial Chapter Astrolabe Crest & Ornamental Filigree Rule
@@ -1714,9 +1739,9 @@ private fun EditorialChapterAstrolabeCrest(
 ) {
     val palette = LocalReaderPalette.current
     val unitLabel = if (isPdf) {
-        "PAGE ${section.pageNumber ?: (section.index + 1)} OF ${totalSections.coerceAtLeast(1)}"
+        stringResource(R.string.page_position, section.pageNumber ?: (section.index + 1), totalSections.coerceAtLeast(1))
     } else {
-        "CHAPTER ${section.index + 1} OF ${totalSections.coerceAtLeast(1)}"
+        stringResource(R.string.chapter_position, section.index + 1, totalSections.coerceAtLeast(1))
     }
 
     Column(
@@ -1853,7 +1878,7 @@ private fun EditorialChapterAstrolabeCrest(
         )
 
         Text(
-            text = "$unitLabel · ${section.totalChunks} SENTENCES",
+            text = pluralStringResource(R.plurals.section_sentences, section.totalChunks, unitLabel, section.totalChunks),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.8.sp,
@@ -2147,16 +2172,16 @@ private fun OcrActionBanner(
     ) {
         Text(
             text = if (section.ocrApplied) {
-                "On-device OCR recognized this page."
+                stringResource(R.string.ocr_complete)
             } else {
-                "Scanned or image-only PDF page detected."
+                stringResource(R.string.ocr_scanned_page)
             },
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.text
         )
         Text(
-            text = "Run offline ML Kit text recognition right on your phone so your homelab TTS model can narrate every sentence.",
+            text = stringResource(R.string.ocr_description),
             fontSize = 12.sp,
             lineHeight = 17.sp,
             color = palette.textMuted
@@ -2198,7 +2223,7 @@ private fun OcrActionBanner(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Scanning Page On-Device…",
+                    text = stringResource(R.string.scanning_page_on_device),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = contentTint
@@ -2212,7 +2237,7 @@ private fun OcrActionBanner(
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = "Run On-Device OCR",
+                    text = stringResource(R.string.run_on_device_ocr),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = contentTint
@@ -2894,7 +2919,7 @@ private fun PdfPageCanvas(
             }
         } else if (renderFailed) {
             Text(
-                text = "Couldn’t render visual page. Switch to Text view.",
+                text = stringResource(R.string.pdf_render_failure),
                 modifier = Modifier.padding(20.dp),
                 color = palette.text
             )
@@ -2908,6 +2933,7 @@ private fun PdfPageCanvas(
                 .align(Alignment.BottomStart)
                 .padding(start = 14.dp, bottom = bottomOverlayPadding + 10.dp)
                 .clip(CircleShape)
+                .background(palette.readerBg)
                 .background(palette.glassSurface)
                 .border(1.dp, palette.glassBorder, CircleShape)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -2924,7 +2950,7 @@ private fun PdfPageCanvas(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Remove, "Zoom out", tint = palette.text, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Remove, stringResource(R.string.zoom_out), tint = palette.text, modifier = Modifier.size(16.dp))
             }
             PdfZoomPercentReadout(
                 zoomScaleProvider = { zoomScale.value },
@@ -2941,7 +2967,7 @@ private fun PdfPageCanvas(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Add, "Zoom in", tint = palette.text, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Add, stringResource(R.string.zoom_in), tint = palette.text, modifier = Modifier.size(16.dp))
             }
         }
 
@@ -2951,6 +2977,7 @@ private fun PdfPageCanvas(
                     .align(Alignment.TopCenter)
                     .padding(top = topOverlayPadding + 12.dp)
                     .clip(CircleShape)
+                    .background(palette.readerBg)
                     .background(palette.glassSurface)
                     .border(1.dp, palette.playbackAccent, CircleShape)
                     .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -2963,7 +2990,7 @@ private fun PdfPageCanvas(
                     color = palette.playbackAccent
                 )
                 Text(
-                    text = "ML Kit Horizon Laser OCR…",
+                    text = stringResource(R.string.ml_kit_horizon_laser_ocr),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.text
@@ -2983,7 +3010,7 @@ private fun PdfPageCanvas(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = palette.accentFg, modifier = Modifier.size(16.dp))
-                Text("OCR Page", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentFg)
+                Text(stringResource(R.string.ocr_page), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.accentFg)
             }
         }
     }
@@ -2999,7 +3026,7 @@ private fun PdfZoomPercentReadout(
         derivedStateOf { (zoomScaleProvider() * 100f).roundToInt() }
     }
     Text(
-        text = "$zoomPercent%",
+        text = stringResource(R.string.percent, zoomPercent),
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         color = accent,
@@ -3085,6 +3112,7 @@ private fun SpatialGlassTransportDock(
                 }
             }
             .clip(dockShape)
+            .background(palette.readerBg)
             .background(palette.glassSurface)
             .border(1.dp, palette.glassBorder, dockShape)
             .opticalGlassBevel(
@@ -3167,11 +3195,11 @@ private fun SpatialGlassTransportDock(
             }
         )
 
-        // Main Transport Row: Recessed 3D Rocker Keycaps + Prosody Acoustic Orb Core + Flywheel Trigger
+        // Keep the speed and count at their natural widths, independent of the five transport keys.
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -3184,130 +3212,130 @@ private fun SpatialGlassTransportDock(
             ) {
                 Icon(
                     Icons.Rounded.Dns,
-                    contentDescription = "Homelab voice",
+                    contentDescription = stringResource(R.string.narration_settings),
                     tint = palette.accent,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (preferences.speechBackendUrl.isBlank()) {
-                        "Setup TTS"
+                    text = if (playbackState.usingFallback) {
+                        stringResource(R.string.homelab_fallback)
+                    } else if (preferences.local) {
+                        stringResource(preferences.narrationProfile.displayName)
+                    } else if (!preferences.canNarrate) {
+                        stringResource(R.string.setup_tts)
                     } else {
                         preferences.speechModel.repo.substringAfterLast('/').ifBlank { preferences.voice }
                     },
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Sculpted Recessed 3D Optical Glass Rocker Keycaps + Acoustic Play/Pause Core
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Recessed3DRockerKeycap(
-                    icon = Icons.Rounded.FastRewind,
-                    contentDescription = "Previous chapter",
-                    tiltYDeg = -18f,
-                    tint = palette.textMuted,
-                    keySize = 38.dp,
-                    iconSize = 20.dp,
-                    onClick = onPreviousSection
-                )
-                Recessed3DRockerKeycap(
-                    icon = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous sentence",
-                    tiltYDeg = -16f,
-                    tint = palette.text,
-                    keySize = 42.dp,
-                    iconSize = 25.dp,
-                    onClick = onPreviousSentence
-                )
-
-                AcousticPlayPauseCore(
-                    isPlaying = playbackState.isPlaying,
-                    isBuffering = playbackState.isBuffering,
-                    shaderClock = shaderClock,
-                    prosodyEnvelope = prosodyEnvelope,
-                    reducedMotion = reducedMotion,
-                    onClick = onTogglePlayPause
-                )
-
-                Recessed3DRockerKeycap(
-                    icon = Icons.Rounded.SkipNext,
-                    contentDescription = "Next sentence",
-                    tiltYDeg = 16f,
-                    tint = palette.text,
-                    keySize = 42.dp,
-                    iconSize = 25.dp,
-                    onClick = onNextSentence
-                )
-                Recessed3DRockerKeycap(
-                    icon = Icons.Rounded.FastForward,
-                    contentDescription = "Next chapter",
-                    tiltYDeg = 18f,
-                    tint = palette.textMuted,
-                    keySize = 38.dp,
-                    iconSize = 20.dp,
-                    onClick = onNextSection
-                )
-            }
-
-            // Rotary Speed Flywheel Toggle Pill + Sentence Counter
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.End
-            ) {
-                Box(
-                    modifier = Modifier
-                        .tactile3DPress(
-                            directionalTiltYDeg = 10f,
-                            onClick = onToggleInlineRotaryDial
-                        )
-                        .clip(CircleShape)
-                        .background(
-                            if (showInlineRotaryDial) palette.playbackAccent else palette.surfaceAlt
-                        )
-                        .border(1.dp, palette.glassBorder, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.2f×", preferences.speed),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (showInlineRotaryDial) palette.accentFg else palette.accent
+            Text(
+                text = if (total == 0) stringResource(R.string.no_text) else stringResource(R.string.counter, current, total),
+                fontSize = 10.5.sp,
+                color = palette.textMuted,
+                modifier = Modifier.padding(top = 2.dp, end = 4.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .tactile3DPress(
+                        directionalTiltYDeg = 10f,
+                        onClick = onToggleInlineRotaryDial
                     )
-                }
+                    .clip(CircleShape)
+                    .background(
+                        if (showInlineRotaryDial) palette.playbackAccent else palette.surfaceAlt
+                    )
+                    .border(1.dp, palette.glassBorder, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = if (total == 0) "No text" else "$current / $total",
-                    fontSize = 10.5.sp,
-                    color = palette.textMuted,
-                    modifier = Modifier.padding(top = 2.dp, end = 4.dp)
+                    text = stringResource(R.string.speed_multiplier, preferences.speed),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (showInlineRotaryDial) palette.accentFg else palette.accent
                 )
             }
         }
 
-        // Quick Spatial Utility Pills
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            DockQuickPill("TOC", Icons.AutoMirrored.Rounded.List, onClick = onOpenToc)
-            DockQuickPill("Bookmarks", Icons.Rounded.Bookmarks, onClick = onOpenBookmarks)
-            DockQuickPill("Search", Icons.Rounded.Search, onClick = onOpenSearch)
-            DockQuickPill("Theme · Aa", Icons.Rounded.Tune, onClick = onOpenAppearance)
-            DockQuickPill("Speed Dial", Icons.Rounded.Speed, active = showInlineRotaryDial, onClick = onOpenSpeedSheet)
-            DockQuickPill("Voice", Icons.Rounded.Dns, onClick = onOpenServerSettings)
+            Recessed3DRockerKeycap(
+                icon = Icons.Rounded.FastRewind,
+                contentDescription = stringResource(R.string.previous_chapter),
+                tiltYDeg = -18f,
+                tint = palette.textMuted,
+                keySize = 38.dp,
+                iconSize = 20.dp,
+                onClick = onPreviousSection
+            )
+            Recessed3DRockerKeycap(
+                icon = Icons.Rounded.SkipPrevious,
+                contentDescription = stringResource(R.string.previous_sentence),
+                tiltYDeg = -16f,
+                tint = palette.text,
+                keySize = 42.dp,
+                iconSize = 25.dp,
+                onClick = onPreviousSentence
+            )
+
+            AcousticPlayPauseCore(
+                isPlaying = playbackState.isPlaying,
+                isBuffering = playbackState.isBuffering,
+                shaderClock = shaderClock,
+                prosodyEnvelope = prosodyEnvelope,
+                reducedMotion = reducedMotion,
+                onClick = onTogglePlayPause
+            )
+
+            Recessed3DRockerKeycap(
+                icon = Icons.Rounded.SkipNext,
+                contentDescription = stringResource(R.string.next_sentence),
+                tiltYDeg = 16f,
+                tint = palette.text,
+                keySize = 42.dp,
+                iconSize = 25.dp,
+                onClick = onNextSentence
+            )
+            Recessed3DRockerKeycap(
+                icon = Icons.Rounded.FastForward,
+                contentDescription = stringResource(R.string.next_chapter),
+                tiltYDeg = 18f,
+                tint = palette.textMuted,
+                keySize = 38.dp,
+                iconSize = 20.dp,
+                onClick = onNextSection
+            )
+        }
+
+        // Prefer whole, wrapped actions. Preserve reading space in short windows and split view.
+        val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+        val compactHeight = windowHeight < 640.dp || showInlineRotaryDial
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().then(
+                if (compactHeight) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            ),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DockQuickPill(stringResource(R.string.toc), Icons.AutoMirrored.Rounded.List, onClick = onOpenToc)
+            DockQuickPill(stringResource(R.string.bookmarks), Icons.Rounded.Bookmarks, onClick = onOpenBookmarks)
+            DockQuickPill(stringResource(R.string.action_search), Icons.Rounded.Search, onClick = onOpenSearch)
+            DockQuickPill(stringResource(R.string.theme), Icons.Rounded.Tune, onClick = onOpenAppearance)
+            DockQuickPill(stringResource(R.string.speed_dial), Icons.Rounded.Speed, active = showInlineRotaryDial, onClick = onOpenSpeedSheet)
+            DockQuickPill(stringResource(R.string.voice), Icons.Rounded.Dns, onClick = onOpenServerSettings)
             val wavLabel = if (exportState.isExporting && exportState.total > 0) {
-                "WAV ${(exportState.done * 100 / exportState.total)}%"
+                stringResource(R.string.wav_progress, exportState.done * 100 / exportState.total)
             } else {
-                "WAV Export"
+                stringResource(R.string.wav_export)
             }
             DockQuickPill(
                 label = wavLabel,
@@ -3617,7 +3645,7 @@ private fun AcousticPlayPauseCore(
             } else {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    contentDescription = if (isPlaying) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
                     tint = palette.accentFg,
                     modifier = Modifier.size(30.dp)
                 )
@@ -3729,9 +3757,9 @@ private fun DockQuickPill(
                 color = if (active) palette.playbackAccent else palette.border,
                 shape = CircleShape
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 7.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -3844,7 +3872,7 @@ private fun SpatialChapterScrubber(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "SENTENCE ${previewIdx + 1} OF $totalChunks",
+                    text = stringResource(R.string.scrub_sentence, previewIdx + 1, totalChunks),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp,
@@ -4256,7 +4284,7 @@ fun TactileRotarySpeedArcDial(
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Text(
-            text = "0.5×",
+            text = stringResource(R.string.speed_min),
             fontSize = 10.5.sp,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.BottomStart)
@@ -4266,13 +4294,13 @@ fun TactileRotarySpeedArcDial(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = String.format(Locale.US, "%.2f×", currentSpeed),
+                text = stringResource(R.string.speed_multiplier, currentSpeed),
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = palette.text
             )
             Text(
-                text = "FLYWHEEL ROTOR",
+                text = stringResource(R.string.flywheel_rotor),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.2.sp,
@@ -4286,7 +4314,7 @@ fun TactileRotarySpeedArcDial(
         ) {
             if (onOpenFullSheet != null) {
                 Text(
-                    text = "Presets",
+                    text = stringResource(R.string.presets),
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.accent,
@@ -4297,7 +4325,7 @@ fun TactileRotarySpeedArcDial(
                 )
             }
             Text(
-                text = "2.0×",
+                text = stringResource(R.string.speed_max),
                 fontSize = 10.5.sp,
                 color = palette.textMuted
             )

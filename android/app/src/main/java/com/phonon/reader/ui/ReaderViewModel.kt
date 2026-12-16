@@ -8,6 +8,7 @@ import androidx.compose.runtime.Stable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.phonon.reader.PhononReaderApp
+import com.phonon.reader.R
 import com.phonon.reader.data.OnDeviceOcr
 import com.phonon.reader.data.PdfDocumentParser
 import com.phonon.reader.data.TailscaleSpeechClient
@@ -17,22 +18,25 @@ import com.phonon.reader.model.CatalogModel
 import com.phonon.reader.model.DocumentFormat
 import com.phonon.reader.model.LibraryEntry
 import com.phonon.reader.model.ModelInstallProgress
+import com.phonon.reader.model.NarrationProfile
 import com.phonon.reader.model.ParsedDocument
 import com.phonon.reader.model.PdfViewMode
 import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.ReaderThemeId
 import com.phonon.reader.model.SearchHit
 import com.phonon.reader.model.ServerHealth
+import com.phonon.reader.playback.NarrationEngine
 import com.phonon.reader.playback.PlaybackState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +44,10 @@ import java.io.File
 
 @Immutable
 data class ServerUiState(
+    val installedVoices: Set<String> = emptySet(),
+    val downloadingVoice: String? = null,
+    val downloadPercent: Int = 0,
+    val localError: String? = null,
     val isTesting: Boolean = false,
     val isConfiguringModel: Boolean = false,
     val installProgress: ModelInstallProgress? = null,
@@ -53,6 +61,7 @@ data class ServerUiState(
 @Immutable
 data class ExportUiState(
     val isExporting: Boolean = false,
+    val usingFallback: Boolean = false,
     val done: Int = 0,
     val total: Int = 0
 )
@@ -79,7 +88,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     val libraryRepository = app.libraryRepository
     private val documentLoader = app.documentLoader
     private val speechClient = app.speechClient
-    private val prefetcher = app.audioPrefetcher
     val playbackController = app.playbackController
 
     val preferences: StateFlow<ReaderPreferences> = libraryRepository.preferences
@@ -92,6 +100,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var cachedDocumentFile: File? = null
 
     init {
+        viewModelScope.launch {
+            val installed = withContext(Dispatchers.IO) {
+                setOf("alba", "anna", "default").filter { voice ->
+                    val profile = if (voice == "default") NarrationProfile.BATTERY else NarrationProfile.STUDIO
+                    app.localVoices.installed(profile, voice)
+                }.toSet()
+            }
+            _uiState.update { it.copy(serverState = it.serverState.copy(
+                installedVoices = it.serverState.installedVoices + installed)) }
+        }
         refreshVpnStatus()
         viewModelScope.launch {
             combine(_uiState, playbackState, preferences) { ui, playback, prefs ->
@@ -126,7 +144,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isLoadingDocument = false,
-                        bannerMessage = exc.message ?: "Failed to open document."
+                        bannerMessage = exc.message ?: app.getString(R.string.failed_to_open_document)
                     )
                 }
             }
@@ -143,7 +161,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isLoadingDocument = false,
-                        bannerMessage = exc.message ?: "Failed to reopen document."
+                        bannerMessage = exc.message ?: app.getString(R.string.failed_to_reopen_document)
                     )
                 }
             }
@@ -156,14 +174,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val loaded = documentLoader.createQuickReadDocument(title, rawText)
                 activateLoadedDocument(loaded.document, loaded.cachedFile)
-                if (autoPlay && preferences.value.speechBackendUrl.isNotBlank()) {
+                if (autoPlay && preferences.value.canNarrate) {
                     playbackController.playFrom(0, 0)
                 }
             } catch (exc: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoadingDocument = false,
-                        bannerMessage = exc.message ?: "Could not open text."
+                        bannerMessage = exc.message ?: app.getString(R.string.could_not_open_text)
                     )
                 }
             }
@@ -229,9 +247,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         document = updatedDoc,
                         isRunningOcr = false,
                         bannerMessage = if (updatedSection.chunks.isNotEmpty()) {
-                            "OCR extracted ${updatedSection.chunks.size} sentences on-device."
+                            app.resources.getQuantityString(R.plurals.ocr_count, updatedSection.chunks.size, updatedSection.chunks.size)
                         } else {
-                            "No readable text was detected on this page."
+                            app.getString(R.string.ocr_empty)
                         }
                     )
                 }
@@ -240,7 +258,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isRunningOcr = false,
-                        bannerMessage = "OCR failed: ${exc.message ?: exc.javaClass.simpleName}"
+                        bannerMessage = app.getString(R.string.ocr_error, exc.message ?: exc.javaClass.simpleName)
                     )
                 }
             }
@@ -265,7 +283,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 bookmarks = updated,
-                bannerMessage = if (existing) "Bookmark removed." else "Passage bookmarked."
+                bannerMessage = if (existing) app.getString(R.string.bookmark_removed) else app.getString(R.string.passage_bookmarked)
             )
         }
     }
@@ -322,7 +340,41 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setVoice(voice: String) {
         libraryRepository.updatePreferences { it.copy(voice = voice) }
-        prefetcher.cancelInflight()
+        if (!preferences.value.local || playbackState.value.usingFallback) playbackController.narrationChanged()
+    }
+
+    fun selectProfile(profile: NarrationProfile, voice: String) {
+        val state = _uiState.value.serverState
+        if (state.downloadingVoice != null || state.isConfiguringModel) return
+        viewModelScope.launch {
+            val local = profile != NarrationProfile.HOMELAB
+            _uiState.update { it.copy(serverState = it.serverState.copy(
+                downloadingVoice = voice.takeIf { local }, downloadPercent = 0, localError = null)) }
+            try {
+                if (local) app.localVoices.install(profile, voice) { percent ->
+                    _uiState.update { it.copy(serverState = it.serverState.copy(downloadPercent = percent)) }
+                }
+                libraryRepository.updatePreferences {
+                    it.copy(narrationProfile = profile,
+                        studioVoice = if (profile == NarrationProfile.STUDIO) voice else it.studioVoice)
+                }
+                if (local) _uiState.update { it.copy(serverState = it.serverState.copy(
+                    installedVoices = it.serverState.installedVoices + voice)) }
+                playbackController.narrationChanged()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _uiState.update { it.copy(serverState = it.serverState.copy(
+                    localError = error.message ?: app.getString(R.string.could_not_install_this_voice))) }
+            } finally {
+                _uiState.update { it.copy(serverState = it.serverState.copy(downloadingVoice = null)) }
+            }
+        }
+    }
+
+    fun setFallback(enabled: Boolean) {
+        libraryRepository.updatePreferences { it.copy(fallbackServer = if (enabled) it.speechBackendUrl else "") }
+        if (!enabled) playbackController.narrationChanged()
     }
 
     // ---- Tailscale Homelab Server & Model Manager ----
@@ -335,7 +387,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     serverState = it.serverState.copy(
                         isTesting = true,
                         errorMessage = null,
-                        statusMessage = "Connecting over Tailscale…"
+                        statusMessage = app.getString(R.string.connecting_over_tailscale)
                     )
                 )
             }
@@ -351,7 +403,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     speechClient.listSpeechCatalog(normalized)
                 }
 
-                libraryRepository.updatePreferences { it.copy(speechBackendUrl = normalized) }
+                val changed = preferences.value.speechBackendUrl != normalized
+                libraryRepository.updatePreferences { it.copy(speechBackendUrl = normalized,
+                    fallbackServer = if (changed) "" else it.fallbackServer) }
+                if (changed) playbackController.narrationChanged()
 
                 _uiState.update {
                     it.copy(
@@ -359,21 +414,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             isTesting = false,
                             serverHealth = health,
                             catalog = catalog,
-                            statusMessage = "Connected (${health.backend.uppercase()}${if (health.version.isNotBlank()) " · ${health.version}" else ""}) — ${catalog.size} TTS model${if (catalog.size == 1) "" else "s"} found.",
+                            statusMessage = app.resources.getQuantityString(R.plurals.server_connected, catalog.size,
+                                if (health.version.isBlank()) health.backend.uppercase()
+                                else app.getString(R.string.server_backend_version, health.backend.uppercase(), health.version),
+                                catalog.size),
                             errorMessage = null
                         )
                     )
                 }
             } catch (exc: Exception) {
-                val vpnHint = if (!TailscaleSpeechClient.isVpnActive(app)) {
-                    "\nTip: Make sure the Tailscale app is connected on your S26 Ultra."
-                } else ""
+                val message = exc.message ?: app.getString(R.string.connection_failed)
+                val error = if (TailscaleSpeechClient.isVpnActive(app)) message
+                    else app.getString(R.string.connection_vpn_hint, message)
                 _uiState.update {
                     it.copy(
                         serverState = it.serverState.copy(
                             isTesting = false,
                             statusMessage = null,
-                            errorMessage = (exc.message ?: "Connection failed.") + vpnHint
+                            errorMessage = error
                         )
                     )
                 }
@@ -382,6 +440,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectAndConfigureModel(rawUrl: String, requestedRepo: String) {
+        if (_uiState.value.serverState.downloadingVoice != null) return
         refreshVpnStatus()
         viewModelScope.launch {
             _uiState.update {
@@ -390,7 +449,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         isConfiguringModel = true,
                         installProgress = ModelInstallProgress("loading", -1),
                         errorMessage = null,
-                        statusMessage = "Configuring model on homelab…"
+                        statusMessage = app.getString(R.string.configuring_model_on_homelab)
                     )
                 )
             }
@@ -412,12 +471,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 libraryRepository.updatePreferences { prefs ->
                     prefs.copy(
                         speechBackendUrl = normalized,
+                        fallbackServer = if (normalized == prefs.speechBackendUrl) prefs.fallbackServer else "",
                         speechModel = config,
                         voice = if (prefs.voice in config.voices) prefs.voice else "default"
                     )
                 }
-                prefetcher.cancelInflight()
-                playbackController.clearError()
+                playbackController.narrationChanged()
 
                 _uiState.update {
                     it.copy(
@@ -426,23 +485,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             installProgress = null,
                             serverHealth = health ?: it.serverState.serverHealth,
                             catalog = catalog ?: it.serverState.catalog,
-                            statusMessage = "Ready: ${config.repo} on ${config.device.uppercase()} (${config.voices.size} voice${if (config.voices.size == 1) "" else "s"})",
+                            statusMessage = app.resources.getQuantityString(R.plurals.server_ready, config.voices.size, config.repo, config.device.uppercase(), config.voices.size),
                             errorMessage = null
                         ),
-                        bannerMessage = "Switched homelab model to ${config.repo} (${config.device})."
+                        bannerMessage = app.getString(R.string.model_switched, config.repo, config.device)
                     )
                 }
             } catch (exc: Exception) {
-                val vpnHint = if (!TailscaleSpeechClient.isVpnActive(app)) {
-                    "\nTip: Make sure Tailscale VPN is connected on your phone."
-                } else ""
+                val message = exc.message ?: app.getString(R.string.model_configuration_failed)
+                val error = if (TailscaleSpeechClient.isVpnActive(app)) message
+                    else app.getString(R.string.connection_vpn_hint, message)
                 _uiState.update {
                     it.copy(
                         serverState = it.serverState.copy(
                             isConfiguringModel = false,
                             installProgress = null,
                             statusMessage = null,
-                            errorMessage = (exc.message ?: "Model configuration failed.") + vpnHint
+                            errorMessage = error
                         )
                     )
                 }
@@ -458,11 +517,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val section = doc.sections.getOrNull(playbackState.value.sectionIndex) ?: return
         val texts = section.chunks.map { it.text }
         if (texts.isEmpty()) {
-            _uiState.update { it.copy(bannerMessage = "No text in this section to export.") }
+            _uiState.update { it.copy(bannerMessage = app.getString(R.string.export_empty_error)) }
             return
         }
-        if (prefs.speechBackendUrl.isBlank()) {
-            _uiState.update { it.copy(bannerMessage = "Configure your Tailscale homelab server first.") }
+        if (_uiState.value.exportState.isExporting) return
+        if (!prefs.canNarrate) {
+            _uiState.update { it.copy(bannerMessage = app.getString(R.string.export_setup_hint)) }
             return
         }
 
@@ -475,29 +535,39 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     context = app,
                     outputUri = destinationUri,
                     texts = texts,
-                    speechClient = speechClient,
-                    backendUrl = prefs.speechBackendUrl,
-                    model = prefs.speechModel,
-                    voice = prefs.voice,
+                    speechClient = NarrationEngine { request, emit ->
+                        // Re-check consent at each sentence, including after a
+                        // lengthy local load failure or a server URL change.
+                        val current = preferences.value
+                        check(current.speechBackendUrl == prefs.speechBackendUrl &&
+                            (!current.local || current.allowFallback)) {
+                            "Speech server access changed during export."
+                        }
+                        if (prefs.local) _uiState.update {
+                            it.copy(exportState = it.exportState.copy(usingFallback = true))
+                        }
+                        speechClient.synthesize(request, emit)
+                    },
+                    prefs = prefs,
+                    voices = app.localVoices,
                     lang = doc.metadata.language,
-                    speed = prefs.speed,
                     onProgress = { done, total ->
                         _uiState.update {
-                            it.copy(exportState = ExportUiState(isExporting = true, done = done, total = total))
+                            it.copy(exportState = it.exportState.copy(done = done, total = total))
                         }
                     }
                 )
                 _uiState.update {
                     it.copy(
                         exportState = ExportUiState(isExporting = false),
-                        bannerMessage = "Exported \"${section.title}\" WAV audio."
+                        bannerMessage = app.getString(R.string.export_done, section.title)
                     )
                 }
             } catch (exc: Exception) {
                 _uiState.update {
                     it.copy(
                         exportState = ExportUiState(isExporting = false),
-                        bannerMessage = "WAV export failed: ${exc.message ?: exc.javaClass.simpleName}"
+                        bannerMessage = app.getString(R.string.export_error, exc.message ?: exc.javaClass.simpleName)
                     )
                 }
             }

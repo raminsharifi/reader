@@ -44,6 +44,8 @@ import com.phonon.reader.model.DocumentFormat
 import com.phonon.reader.model.ParsedDocument
 import com.phonon.reader.playback.AudioPrefetcher
 import com.phonon.reader.playback.PlaybackController
+import com.phonon.reader.playback.LocalAudioCppEngine
+import com.phonon.reader.data.LocalVoices
 import com.phonon.reader.ui.ReaderViewModel
 import com.phonon.reader.ui.components.AppearanceAndExportSheet
 import com.phonon.reader.ui.components.QuickReadDialog
@@ -82,6 +84,7 @@ class PhononReaderApp : Application() {
         private set
     lateinit var audioPrefetcher: AudioPrefetcher
         private set
+    val localVoices by lazy { LocalVoices(filesDir) }
     lateinit var playbackController: PlaybackController
         private set
 
@@ -93,7 +96,7 @@ class PhononReaderApp : Application() {
         documentLoader = DocumentLoader(applicationContext)
         speechClient = TailscaleSpeechClient.fromContext(applicationContext)
         audioPrefetcher = AudioPrefetcher(applicationContext, speechClient)
-        playbackController = PlaybackController(applicationContext, libraryRepository, audioPrefetcher)
+        playbackController = PlaybackController(applicationContext, libraryRepository, audioPrefetcher, LocalAudioCppEngine(localVoices))
     }
 }
 
@@ -198,6 +201,7 @@ fun PhononSpatialAppRoot(
             uiState.isRunningOcr ||
             uiState.exportState.isExporting ||
             uiState.serverState.isTesting ||
+            uiState.serverState.downloadingVoice != null ||
             uiState.serverState.isConfiguringModel ||
             uiState.serverState.installProgress != null
         )
@@ -490,6 +494,8 @@ fun PhononSpatialAppRoot(
             onRefreshVpn = viewModel::refreshVpnStatus,
             onTestAndListModels = viewModel::testAndLoadServerModels,
             onSelectModel = viewModel::selectAndConfigureModel,
+            onSelectProfile = viewModel::selectProfile,
+            onFallback = viewModel::setFallback,
             onSelectVoice = viewModel::setVoice
         )
     }

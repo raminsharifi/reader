@@ -97,6 +97,13 @@ data class ModelInstallProgress(
     val percent: Int   // -1 when indeterminate, 0..100 when downloading
 )
 
+@Serializable
+enum class NarrationProfile(val label: String) {
+    STUDIO("Local Studio"),
+    BATTERY("Local Battery Saver"),
+    HOMELAB("Homelab Server")
+}
+
 @Immutable
 @Serializable
 data class ReaderPreferences(
@@ -109,8 +116,16 @@ data class ReaderPreferences(
     val lineHeightMultiplier: Float = 1.55f,
     val useSerifFont: Boolean = false,
     val keepScreenOn: Boolean = true,
-    val pdfViewMode: PdfViewMode = PdfViewMode.TEXT
-)
+    val pdfViewMode: PdfViewMode = PdfViewMode.TEXT,
+    val narrationProfile: NarrationProfile = NarrationProfile.HOMELAB,
+    val studioVoice: String = "alba",
+    val fallbackServer: String = ""
+) {
+    val local get() = narrationProfile != NarrationProfile.HOMELAB
+    val canNarrate get() = local || speechBackendUrl.isNotBlank()
+    val allowFallback get() = local && fallbackServer.isNotBlank() && fallbackServer == speechBackendUrl
+    val localVoice get() = if (narrationProfile == NarrationProfile.STUDIO) studioVoice else "default"
+}
 
 @Immutable
 @Serializable
