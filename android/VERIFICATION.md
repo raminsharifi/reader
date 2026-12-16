@@ -1,4 +1,16 @@
-# Android adaptive verification
+# Android verification
+
+## Android 1.0.0 Debug 1
+
+The [published prerelease](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) was built from [`8d21fa3`](https://github.com/raminsharifi/reader/commit/8d21fa32a26dc0f406c06ecb02a07ec0a5939965). The final run passed lint, 50 host tests, 33 screenshot comparisons and 4 device UI tests on a Samsung SM-S948W with Android 17. The two keyboard tests failed on an earlier run and passed when the full suite was repeated. The performance measurements below predate the progress fix.
+
+To verify the published APK, download the APK and its `.sha256` file into the same directory. Run this command from that directory on macOS.
+
+```sh
+shasum -a 256 -c Phonon-Reader-1.0.0-debug-arm64-v8a.apk.sha256
+```
+
+## Build environment
 
 Use JDK 17 and the Android SDK, including platform 36, NDK 27.1.12297006 and CMake 3.22.1. Run commands from `android/`. The following environment setup assumes macOS.
 
@@ -23,7 +35,11 @@ Run the following on an unlocked ARM64 phone running Android 10 or later.
   -Pandroid.testInstrumentationRunnerArguments.class=com.phonon.reader.ui.AdaptiveDeviceTest
 ```
 
-The runner targets `com.phonon.reader.uitest`. The tests use real touch events and the device's keyboard. The two settings tests read the focused Android window's IME insets and check that the focused field and submission action are reachable. The reader test exercises activity recreation and rotation on synthetic shared text while Media3 plays a silent WAV served by a test fixture bound to the phone's loopback interface. It also checks paused playback and the exact saved scroll position. The Compose test dependency pins Espresso 3.7.0 for input injection on Android 17. [AndroidX Test issue 2507](https://github.com/android/android-test/issues/2507)
+The runner targets `com.phonon.reader.uitest` so the installed reader and its library remain intact. The Compose test dependency pins Espresso 3.7.0 for input injection on Android 17. [AndroidX Test issue 2507](https://github.com/android/android-test/issues/2507)
+
+- The two settings tests use the device keyboard and check that the focused field and submission action remain reachable.
+- The reader test checks rotation, activity recreation, sentence highlighting, paused playback and the exact saved scroll position. Media3 plays a silent WAV from a test server on the phone's loopback interface.
+- The [library progress test](app/src/androidTest/java/com/phonon/reader/ui/AdaptiveDeviceTest.kt) opens a seven-chapter fixture with ten sentences. It checks the dial at 0%, 10%, 40%, 30% after rewinding and 90% at the last sentence. It waits for silent playback to finish before checking 100%, then verifies that reopening preserves completion and seeking back resets progress.
 
 ## Offline Macrobenchmark
 
@@ -59,11 +75,11 @@ The loaded-reader benchmark taps Next and Previous alternately, changes the high
 
 All 33 screenshot scenarios were visually reviewed against the original layouts. The compact library stacks actions with large text, the reader provides more space for text in short windows and gets a navigation pane at expanded width, and the settings layouts reflow the long and translated labels. The matrix includes the 320 dp layouts, large fonts, German and Arabic RTL, landscape, and tablet layouts. The regenerated references matched all 33 approved PNGs byte for byte.
 
-## Samsung SM-S948W results
+## Samsung SM-S948W benchmark results
 
 The December 15, 2026 run used Android 17 (API 37), an ARM64 Samsung SM-S948W over USB, and the pinned Gradium Battery Saver assets. The benchmark completed five cold starts and five loaded-reader iterations in portrait.
 
-The debug APK and test APK built successfully, lint passed, and all 46 host tests and 33 screenshot tests passed. All three adaptive UI tests passed on the phone. Three additional device smoke tests passed on the isolated UI package with the copied Battery Saver model. They covered real synthesis and session reuse, silent Oboe gating, and offline WAV export.
+At the time of the benchmark, the debug APK and test APK built successfully, lint passed, and all 46 host tests, 33 screenshot tests and three adaptive UI tests passed. Three additional device smoke tests passed on the isolated UI package with the copied Battery Saver model. They covered real synthesis and session reuse, silent Oboe gating, and offline WAV export.
 
 | Measurement | Result |
 | --- | --- |

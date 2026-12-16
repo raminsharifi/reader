@@ -1,6 +1,10 @@
-# Phonon Document Reader — All-in-One Offline EPUB & PDF Desktop & Mobile Reader
+# Phonon Reader
 
-A **self-contained native EPUB & PDF desktop and mobile reader** powered by an **embedded Rust backend (`phonon-engine` + `phonon-cuda-ssh`)**, a **GPU-accelerated Linux & macOS GPUI v0.3.0 app (`gpui/`)**, a **native SwiftUI macOS 14+ app (`macos/`)**, and a **3D spatial & AGSL-accelerated Android 16 app (`android/`)**.
+Read EPUBs and PDFs with sentence highlighting, bookmarks, OCR and offline narration. Phonon runs on [Android](android/), [macOS](macos/) and [Linux](gpui/).
+
+**[Download the Android APK](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.1/Phonon-Reader-1.0.0-debug-arm64-v8a.apk)** · [Release notes and checksum](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) · [Android setup](#android-app)
+
+Version 1.0.0 Debug 1 is a debug-signed prerelease for ARM64 devices running Android 10 or later. Download a voice once before using offline narration.
 
 ## Features
 
@@ -37,19 +41,19 @@ A **self-contained native EPUB & PDF desktop and mobile reader** powered by an *
 - [gpui/](gpui/) — Rust Cargo workspace (`phonon-engine`, `phonon-cuda-ssh`, `phonon-gpui`) powering the all-in-one Linux/macOS GPUI v0.3.0 app and embedded macOS worker
 - [macos/](macos/) — Native SwiftUI macOS 14+ reader app (`ReaderCore`, `ReaderWorker`, `ReaderAudio`, `ReaderState`, `ReaderText`, `ReaderShellUI`, and `PhononReader`), packaged into `macos/build/phonon-reader.app`
 - [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `gpui/` and `macos/` (`./run_gui.sh --legacy-qt`)
-- [android/](android/) — Native Kotlin / Jetpack Compose 3D spatial Android app (API 29–36 / Galaxy S26 Ultra) with hardware-accelerated AGSL shaders, 3D hardcover & page-turn physics, offline audio.cpp voices, and Tailscale homelab TTS
-- [backend/desktop_reader/](backend/desktop_reader/) — Headless document parsing, OCR, speech synthesis, WAV export, and library persistence. The native macOS app starts this worker locally over standard input and output.
+- [android/](android/) — Native Kotlin and Jetpack Compose app for Android 10+ with adaptive layouts, offline audio.cpp voices and optional Tailscale homelab narration
+- [backend/desktop_reader/](backend/desktop_reader/) — Python worker for headless document parsing, OCR, speech synthesis, WAV export and library persistence. The packaged macOS app uses the bundled Rust worker by default.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
 ## Quickstart (macOS)
 
 ### 1. Set up while online
 
-Install Apple's Xcode Command Line Tools (for the Swift 6 toolchain) and `uv`, then run setup:
+Install Apple's Xcode Command Line Tools for Swift 6, Rust with Cargo for the bundled worker, and `uv` for the Python backend.
 
 ```bash
 xcode-select --install
-brew install uv
+brew install rust uv
 ./setup.sh
 ```
 
@@ -129,13 +133,27 @@ AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh
 | `Cmd+E` | Export current chapter or page audio as `.wav` |
 | `Cmd++` / `Cmd+-` | Increase / Decrease reader font size |
 
-## Android App (Galaxy S26 Ultra)
+<a id="android-app-galaxy-s26-ultra"></a>
 
-The [Kotlin and Jetpack Compose app](android/) targets Android 16 (API 36), with a minimum of Android 10 (API 29). This build packages arm64-v8a only. EPUB/PDF parsing, rendering, OCR, bookmarks and the library stay on the phone.
+## Android app
+
+The [Kotlin and Jetpack Compose app](android/) targets Android 16 (API 36) and requires Android 10 (API 29) or later. The APK includes only `arm64-v8a` libraries. Local speech also requires FP16, dot product and i8mm CPU instructions. The [device tests](android/VERIFICATION.md) ran on a Galaxy S26 Ultra with Android 17. EPUB/PDF parsing, rendering, OCR, bookmarks and the library stay on the phone.
+
+### Install the prerelease
+
+1. Open [Android 1.0.0 Debug 1](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) and download the APK under **Assets**. The release also includes a [SHA-256 checksum](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.1/Phonon-Reader-1.0.0-debug-arm64-v8a.apk.sha256).
+2. Open the APK on your phone to install it. Android can update an existing installation in place only if the signing keys match. Uninstalling the app deletes its local library, positions and downloaded voices.
+3. Open **Voice settings**, choose a local profile and tap **Download & use** while connected. You can then read and narrate offline.
+
+### Reading progress
+
+The library dial and book progress bars follow the selected or narrated sentence. Scrolling to preview another passage keeps your place. EPUBs and pasted text count sentences across the document. PDFs give each page equal weight and track sentences within the page, so OCR on another page does not shift your position.
+
+A new book starts at 0%. Finishing narration of the final sentence brings it to 100%. For books saved by older versions, the library estimates progress from the start of the saved chapter or page until you reopen the book.
 
 ### Choose a voice
 
-Open **Voice settings** from the library or **Voice** in the reader. Existing installations keep **Homelab Server** selected. For offline use, choose **Download & use** once while connected. Files are verified against pinned SHA-256 hashes before installation. Both local models speak English.
+Open **Voice settings** from the library or **Voice** in the reader. The default profile is **Homelab Server**. The app verifies downloaded files against pinned SHA-256 hashes before installation. Both local models speak English.
 
 | Profile | Voice package | On-device CPU |
 | --- | --- | --- |
