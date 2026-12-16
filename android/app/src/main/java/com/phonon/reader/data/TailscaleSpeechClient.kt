@@ -233,7 +233,10 @@ class TailscaleSpeechClient(
 
         val registered = linkedMapOf<String, CatalogModel>()
         for (modelId in rawRegisteredIds) {
-            val displayName = catalogNames[modelId] ?: modelId
+            val displayName = when (modelId) {
+                "naklecha/caramel-2" -> "Caramel 2 · English (MLX)"
+                else -> catalogNames[modelId] ?: modelId
+            }
             registered[modelId] = buildScoredCatalogModel(
                 id = modelId,
                 name = displayName,
@@ -373,6 +376,7 @@ class TailscaleSpeechClient(
     }
 
     private fun estimateCatalogModelSizeMb(lowerId: String, lowerName: String): Int {
+        if (lowerId == "naklecha/caramel-2") return 2280
         val combined = "$lowerId $lowerName"
         val paramsM = when {
             combined.contains("294k") -> 0.3f
@@ -418,6 +422,7 @@ class TailscaleSpeechClient(
     }
 
     private fun resolveCatalogModelReleaseDate(lowerId: String, lowerName: String): String {
+        if (lowerId == "naklecha/caramel-2") return "Dec 2026"
         val monthNames = arrayOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
         val ymRegex = Regex("""\b(202\d)-?(0[1-9]|1[0-2])""")
         val embedded = ymRegex.find(lowerId) ?: ymRegex.find(lowerName)

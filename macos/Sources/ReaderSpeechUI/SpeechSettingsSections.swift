@@ -699,6 +699,12 @@ struct LocalMacModelsQuickSectionView: View {
         let folder = "models--" + repo.replacingOccurrences(of: "/", with: "--")
         let snapshotsPath = ((hubPath as NSString).appendingPathComponent(folder) as NSString)
             .appendingPathComponent("snapshots")
+        if repo == "naklecha/caramel-2" {
+            let snapshot = URL(fileURLWithPath: snapshotsPath)
+                .appendingPathComponent("c9d3330b16626cbbf49339387c67386326aed792")
+            return ["config.json", "tokenizer.json", "model.safetensors", "vocoder.safetensors", "voices.safetensors"]
+                .allSatisfy { FileManager.default.isReadableFile(atPath: snapshot.appendingPathComponent($0).path) }
+        }
         guard let children = try? FileManager.default.contentsOfDirectory(atPath: snapshotsPath) else {
             return false
         }
@@ -732,6 +738,16 @@ struct LocalMacModelsQuickSectionView: View {
                 sizeMB: 168
             ),
         ]
+
+        #if arch(arm64)
+        candidates.append(SpeechCatalogEntry(
+            id: "naklecha/caramel-2",
+            name: "Caramel 2 · English (MLX)",
+            isInstalled: Self.isHuggingFaceRepoCached("naklecha/caramel-2"),
+            releaseDate: "Dec 2026",
+            sizeMB: 2280
+        ))
+        #endif
 
         if !settings.activeTarget.isRemote,
            let customModel = settings.activeTarget.model,

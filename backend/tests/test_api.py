@@ -217,6 +217,46 @@ def test_voices_endpoint(client: TestClient) -> None:
     assert "Easton" in voice_ids
 
 
+def test_extension_model_catalog_and_explicit_synthesis(client: TestClient, tmp_path) -> None:
+    cache = tmp_path / "empty-hf-cache"
+    repo = cache / "models--example--local-speech"
+    revision = "a" * 40
+    snapshot = repo / "snapshots" / revision
+    snapshot.mkdir(parents=True)
+    (repo / "refs").mkdir()
+    (repo / "refs/main").write_text(revision)
+    (snapshot / "config.json").write_text('{"model_type":"gradium_phonon_tts"}')
+    voices = cache / "models--gradium--phonon-voices/snapshots/pinned"
+    voices.mkdir(parents=True)
+    (voices / "voices.jsonl").write_text(
+        '{"name":"Easton","filename":"one.safetensors"}\n{"name":"Missing","filename":"missing.safetensors"}'
+    )
+    (voices / "one.safetensors").touch()
+    initial = client.get("/api/voices").json()["models"]
+    assert len(initial) == 1
+    assert initial[0]["voices"] == ["Easton", "default"]
+    (snapshot / "model.q8.gguf").touch()
+    models = client.get("/api/voices").json()["models"]
+    assert [m["id"] for m in models] == ["gradium/phonon-31m-en", "example/local-speech"]
+    assert all("path" not in item for item in models)
+    body = {"model": models[1]["id"], "text": "A short paragraph.", "voice": "custom"}
+    with patch("app.main.synthesize_cached", return_value=b"audio") as render:
+        assert client.post("/api/tts", json=body).content == b"audio"
+        assert render.call_args.args[:4] == ("A short paragraph.", "custom", "en", 1.0)
+        assert render.call_args.args[4].repo == body["model"]
+
+
+def test_extension_unknown_model_never_falls_back_or_downloads(client: TestClient) -> None:
+    with patch("app.main.synthesize_wav") as default, patch("app.speech_models.prepare_model") as prepare:
+        for model in ("unknown/missing", "../private", "https://example.org/model"):
+            assert client.post("/api/tts", json={"text": "Private", "model": model}).status_code == 404
+        default.assert_not_called()
+        prepare.assert_not_called()
+    assert "access-control-allow-origin" not in client.get(
+        "/api/voices", headers={"Origin": "https://example.org"}
+    ).headers
+
+
 # ---------------------------------------------------------------------------
 # Text Chunker & Prepare Reading
 # ---------------------------------------------------------------------------

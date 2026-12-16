@@ -26,6 +26,9 @@ struct SpeechSettingsHostedTests {
         #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.settingsSheetRoot) != nil)
         #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.statusBadge) != nil)
         #expect(fixture.accessibilityElement(identifier: SpeechAccessibilityID.voicePicker) != nil)
+        #if arch(arm64)
+        #expect(fixture.accessibilityElement(identifier: "reader.speech.localCatalog.row.naklecha/caramel-2") != nil)
+        #endif
 
         // Active privacy notice clearly communicates local processing on this Mac.
         let privacyElement = fixture.accessibilityElement(identifier: SpeechAccessibilityID.privacyNoticeBanner)

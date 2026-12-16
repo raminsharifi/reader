@@ -1,8 +1,8 @@
 (() => {
-  if (window.__browserReaderContentLoaded) {
+  if (window.__phononReaderLoaded) {
     return;
   }
-  window.__browserReaderContentLoaded = true;
+  window.__phononReaderLoaded = true;
 
   const SKIP_TAGS = new Set([
     "SCRIPT",
@@ -21,39 +21,11 @@
     "EMBED"
   ]);
 
-  const NOISE_TAGS = new Set(["NAV", "FOOTER", "HEADER", "ASIDE", "MENU", "DIALOG"]);
-
-  const BLOCK_SELECTOR = [
-    "p",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "li",
-    "blockquote",
-    "pre",
-    "figcaption",
-    "dt",
-    "dd",
-    "td",
-    "th",
-    "summary",
-    "article",
-    "section"
-  ].join(",");
-
   let pickerActive = false;
   let pickerMode = "from-here";
   let hoveredElement = null;
   let highlightBox = null;
   let floatingBadge = null;
-  let blockIdCounter = 0;
-
-  function normalizeText(text) {
-    return (text || "").replace(/\s+/g, " ").trim();
-  }
 
   function isElementVisible(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) {
@@ -195,294 +167,6 @@
     floatingBadge = null;
   }
 
-  function getOrAssignBlockId(el) {
-    if (!el.dataset.brBlockId) {
-      blockIdCounter += 1;
-      el.dataset.brBlockId = `br-b-${blockIdCounter}`;
-    }
-    return el.dataset.brBlockId;
-  }
-
-  function findBestContainer(startEl) {
-    const preferred = startEl.closest("article, main, [role='main']");
-    if (preferred && normalizeText(preferred.innerText).length >= 80) {
-      return preferred;
-    }
-    return document.body || document.documentElement;
-  }
-
-  function isInsideNoise(el, startEl) {
-    let curr = el;
-    while (curr && curr !== document.body) {
-      if (NOISE_TAGS.has(curr.tagName)) {
-        if (curr.contains(startEl)) {
-          return false;
-        }
-        return true;
-      }
-      curr = curr.parentElement;
-    }
-    return false;
-  }
-
-  function serializeImage(img) {
-    const rect = img.getBoundingClientRect();
-    const alt = normalizeText(img.getAttribute("alt") || img.getAttribute("aria-label") || img.title || "");
-    const src = img.currentSrc || img.src || "";
-    return {
-      src,
-      alt,
-      has_alt: Boolean(alt),
-      width: Math.round(rect.width || img.naturalWidth || 0),
-      height: Math.round(rect.height || img.naturalHeight || 0),
-      rect: {
-        top: Math.round(rect.top),
-        left: Math.round(rect.left),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height)
-      }
-    };
-  }
-
-  function collectImagesFromElements(elements, seenSrcs) {
-    const images = [];
-    for (const el of elements) {
-      if (!el || el.nodeType !== Node.ELEMENT_NODE) {
-        continue;
-      }
-      const candidates = el.tagName === "IMG" ? [el] : Array.from(el.querySelectorAll("img"));
-      for (const img of candidates) {
-        if (!isElementVisible(img)) {
-          continue;
-        }
-        const rect = img.getBoundingClientRect();
-        if (rect.width < 24 && rect.height < 24) {
-          continue;
-        }
-        const info = serializeImage(img);
-        const key = info.src || `${info.alt}:${info.rect.top}:${info.rect.left}`;
-        if (!key || seenSrcs.has(key)) {
-          continue;
-        }
-        seenSrcs.add(key);
-        images.push(info);
-      }
-    }
-    return images;
-  }
-
-  function isAtOrAfter(node, startEl) {
-    if (node === startEl || startEl.contains(node)) {
-      return true;
-    }
-    const pos = startEl.compareDocumentPosition(node);
-    return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING);
-  }
-
-  function extractFromElement(startEl, mode) {
-    const blocks = [];
-    const seenTexts = new Set();
-    const seenImgKeys = new Set();
-    const images = [];
-
-    if (mode === "block-only") {
-      const text = normalizeText(startEl.innerText || startEl.textContent || "");
-      const blockId = getOrAssignBlockId(startEl);
-      if (text) {
-        blocks.push({ id: blockId, text });
-      }
-      images.push(...collectImagesFromElements([startEl], seenImgKeys));
-      return {
-        mode,
-        url: window.location.href,
-        title: document.title || "",
-        text,
-        blocks,
-        images
-      };
-    }
-
-    const container = findBestContainer(startEl);
-    const allCandidates = Array.from(container.querySelectorAll(BLOCK_SELECTOR));
-
-    const leafBlocks = [];
-    const visitedElements = new Set();
-
-    const addCandidate = (el) => {
-      if (!el || visitedElements.has(el) || !isElementVisible(el)) {
-        return;
-      }
-      if (isInsideNoise(el, startEl)) {
-        return;
-      }
-
-      // Avoid container wrappers (article/section/li) that contain nested readable children
-      if (el !== startEl && (el.tagName === "ARTICLE" || el.tagName === "SECTION")) {
-        const hasChildBlocks = el.querySelector("p, h1, h2, h3, h4, h5, h6, li, blockquote, pre");
-        if (hasChildBlocks) {
-          return;
-        }
-      }
-
-      const text = normalizeText(el.innerText || el.textContent || "");
-      if (!text || text.length < 2) {
-        return;
-      }
-
-      // Skip if an already-collected ancestor fully covers this element
-      for (const prev of leafBlocks) {
-        if (prev.contains(el)) {
-          return;
-        }
-      }
-
-      // If this element contains already-added children, skip wrapper
-      if (leafBlocks.some((prev) => el.contains(prev))) {
-        return;
-      }
-
-      visitedElements.add(el);
-      leafBlocks.push(el);
-    };
-
-    // Ensure the clicked element itself is represented if it isn't a container of block children
-    const startHasBlockChildren =
-      startEl.matches("article, section, main, div") &&
-      Boolean(startEl.querySelector("p, h1, h2, h3, h4, h5, h6, li, blockquote"));
-    if (!startHasBlockChildren) {
-      addCandidate(startEl);
-    }
-
-    for (const candidate of allCandidates) {
-      if (!isAtOrAfter(candidate, startEl)) {
-        continue;
-      }
-      // If startEl contains candidate, include it; if candidate contains startEl, skip wrapper
-      if (candidate !== startEl && candidate.contains(startEl)) {
-        continue;
-      }
-      addCandidate(candidate);
-    }
-
-    // Fallback if page uses nested <div>s without semantic tags
-    if (leafBlocks.length === 0) {
-      const startText = normalizeText(startEl.innerText || startEl.textContent || "");
-      if (startText) {
-        leafBlocks.push(startEl);
-      }
-    }
-
-    for (const el of leafBlocks) {
-      const text = normalizeText(el.innerText || el.textContent || "");
-      if (!text || seenTexts.has(text)) {
-        continue;
-      }
-      seenTexts.add(text);
-      const id = getOrAssignBlockId(el);
-      blocks.push({ id, text });
-    }
-
-    // Detect images starting from startEl onward inside container
-    const allImgs = Array.from(container.querySelectorAll("img"));
-    const imgsInRange = allImgs.filter((img) => {
-      if (!isElementVisible(img) || isInsideNoise(img, startEl)) {
-        return false;
-      }
-      return isAtOrAfter(img, startEl);
-    });
-    images.push(...collectImagesFromElements(imgsInRange, seenImgKeys));
-
-    const combinedText = blocks.map((b) => b.text).join("\n\n");
-    return {
-      mode,
-      url: window.location.href,
-      title: document.title || "",
-      text: combinedText,
-      blocks,
-      images
-    };
-  }
-
-  function extractSelection() {
-    const selection = window.getSelection();
-    const text = normalizeText(selection ? selection.toString() : "");
-    const images = [];
-    const seenImgKeys = new Set();
-
-    if (selection && selection.rangeCount > 0 && text) {
-      const range = selection.getRangeAt(0);
-      const common = range.commonAncestorContainer;
-      const rootEl = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
-      if (rootEl) {
-        const imgs = Array.from(rootEl.querySelectorAll("img"));
-        for (const img of imgs) {
-          try {
-            if (range.intersectsNode(img) && isElementVisible(img)) {
-              images.push(...collectImagesFromElements([img], seenImgKeys));
-            }
-          } catch (_err) {
-            // Ignore cross-boundary range errors
-          }
-        }
-      }
-    }
-
-    return {
-      url: window.location.href,
-      title: document.title || "",
-      text,
-      images
-    };
-  }
-
-  function clearLiveHighlights() {
-    const active = document.querySelectorAll(".br-reading-active");
-    for (const el of active) {
-      el.classList.remove("br-reading-active");
-    }
-  }
-
-  function scrollIntoViewIfNeeded(el) {
-    const rect = el.getBoundingClientRect();
-    const inView = rect.top >= 40 && rect.bottom <= window.innerHeight - 40;
-    if (!inView) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }
-
-  function highlightChunk(blockId, chunkText) {
-    clearLiveHighlights();
-
-    let target = null;
-    if (blockId) {
-      target = document.querySelector(`[data-br-block-id="${CSS.escape(blockId)}"]`);
-    }
-
-    if (!target && chunkText) {
-      const snippet = normalizeText(chunkText).slice(0, 48).toLowerCase();
-      if (snippet.length >= 12) {
-        const candidates = document.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption, td, dd");
-        for (const el of candidates) {
-          if (!isElementVisible(el)) {
-            continue;
-          }
-          const txt = normalizeText(el.innerText || el.textContent || "").toLowerCase();
-          if (txt.includes(snippet)) {
-            target = el;
-            break;
-          }
-        }
-      }
-    }
-
-    if (target) {
-      target.classList.add("br-reading-active");
-      scrollIntoViewIfNeeded(target);
-      return true;
-    }
-    return false;
-  }
-
   function handleMouseMove(event) {
     if (!pickerActive) {
       return;
@@ -497,64 +181,6 @@
   function handleScrollOrResize() {
     if (pickerActive && hoveredElement) {
       updateOverlayForElement(hoveredElement);
-    }
-  }
-
-  async function handlePickerClick(event) {
-    if (!pickerActive) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-
-    const target = resolveReadableTarget(event.target) || hoveredElement;
-    const activeMode = pickerMode;
-    stopPicker();
-
-    if (!target) {
-      try {
-        await chrome.runtime.sendMessage({ type: "PICKER_CANCELLED" });
-      } catch (_err) {
-        // Side panel may have closed
-      }
-      return;
-    }
-
-    const payload = extractFromElement(target, activeMode);
-    try {
-      await chrome.runtime.sendMessage({ type: "PICKER_RESULT", payload });
-    } catch (_err) {
-      // Side panel may have closed
-    }
-  }
-
-  async function handleKeyDown(event) {
-    if (!pickerActive) {
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      stopPicker();
-      try {
-        await chrome.runtime.sendMessage({ type: "PICKER_CANCELLED" });
-      } catch (_err) {
-        // Side panel may have closed
-      }
-    }
-  }
-
-  async function handleContextMenu(event) {
-    if (!pickerActive) {
-      return;
-    }
-    event.preventDefault();
-    stopPicker();
-    try {
-      await chrome.runtime.sendMessage({ type: "PICKER_CANCELLED" });
-    } catch (_err) {
-      // Side panel may have closed
     }
   }
 
@@ -589,66 +215,171 @@
     removePickerOverlay();
   }
 
-  async function handleMessage(message) {
-    if (!message || !message.type) {
-      return { ok: false, error: "Invalid message" };
+  const ignore = [
+    "script", "style", "noscript", "template", "svg", "canvas", "audio", "video", "iframe",
+    "button", "input", "textarea", "select", "dialog", "[hidden]", "[inert]", "[aria-hidden=true]",
+    "[role=button]", "[role=menu]", "[role=toolbar]", "[contenteditable]:not([contenteditable=false])",
+    "#br-picker-badge", "#br-picker-highlight"
+  ].join(",");
+  const chromeSelector = "nav,aside,footer,menu,[role=navigation],[role=banner],[role=complementary],[role=contentinfo],body > header";
+  const highlightName = "phonon-current-sentence";
+  let ranges = [];
+  let owner;
+  let includeImages = false;
+
+  function articleRoot() {
+    const main = [...document.querySelectorAll("main,[role=main]")].find(isElementVisible);
+    const candidates = [...(main || document).querySelectorAll("article,[role=article]")]
+      .filter(el => !el.closest(ignore + "," + chromeSelector) && isElementVisible(el));
+    // A feed of sibling articles should be read as a list.
+    return candidates.length === 1 && candidates[0].innerText.trim().length >= 80
+      ? candidates[0] : main || document.body;
+  }
+
+  // Collect visible text once, preserving block order and original UTF-16 positions,
+  // including sentences split across links, inline styling or repeated paragraphs.
+  function extract({selection, start, blockOnly} = {}) {
+    const root = selection ? document.body : start
+      ? (blockOnly ? start : start.closest("article,main,[role=main]") || document.body)
+      : articleRoot();
+    const lang = document.documentElement.lang || "en";
+    const sentences = [];
+    ranges = [];
+    let reached = !start;
+    let raw = "";
+    let pieces = [];
+    function flush() {
+      let i = 0;
+      for (const item of phononSentences(raw, lang)) {
+        while (pieces[i].end <= item.start) i++;
+        const first = pieces[i];
+        while (pieces[i].end < item.end) i++;
+        const last = pieces[i];
+        const range = document.createRange();
+        range.setStart(first.node, item.start - first.base);
+        range.setEnd(last.node, item.end - last.base);
+        ranges.push(range);
+        sentences.push(item.text);
+      }
+      raw = "";
+      pieces = [];
     }
-
-    switch (message.type) {
-      case "PING":
-        return { ok: true, loaded: true };
-
-      case "START_PICKER":
-        startPicker(message.mode);
-        return { ok: true, mode: pickerMode };
-
-      case "STOP_PICKER":
-        stopPicker();
-        return { ok: true };
-
-      case "GET_SELECTION": {
-        const result = extractSelection();
-        return { ok: true, payload: result };
+    function visit(node) {
+      if (selection && !selection.intersectsNode(node)) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!reached || !node.length) return;
+        const begin = node === selection?.startContainer ? selection.startOffset : 0;
+        const end = node === selection?.endContainer ? selection.endOffset : node.length;
+        if (begin >= end) return;
+        const base = raw.length - begin;
+        raw += node.data.slice(begin, end);
+        pieces.push({node, base, end: raw.length});
+        return;
       }
-
-      case "HIGHLIGHT_CHUNK": {
-        const highlighted = highlightChunk(message.blockId || null, message.text || "");
-        return { ok: true, highlighted };
-      }
-
-      case "CLEAR_HIGHLIGHT":
-        clearLiveHighlights();
-        return { ok: true };
-
-      case "GET_PAGE_INFO": {
-        const imgCount = document.querySelectorAll("img").length;
-        return {
-          ok: true,
-          payload: {
-            url: window.location.href,
-            title: document.title || "",
-            imageCount: imgCount
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(ignore)) return;
+      if (!selection && node.matches(chromeSelector) && !(start && node.contains(start))) return;
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0" ||
+          style.contentVisibility === "hidden") return;
+      if (node === start) reached = true;
+      if (node.tagName === "BR") return flush();
+      if (node.tagName === "IMG") {
+        if (reached && includeImages && node.alt.trim() && isElementVisible(node)) {
+          flush();
+          for (const item of phononSentences(node.alt, lang)) {
+            const range = document.createRange();
+            range.selectNode(node);
+            ranges.push(range);
+            sentences.push(item.text);
           }
-        };
+        }
+        return;
       }
+      const block = !["inline", "contents", "inline-block", "inline-flex", "inline-grid"].includes(style.display);
+      if (block) flush();
+      for (const child of node.childNodes) visit(child);
+      if (block) flush();
+    }
+    if (root) visit(root);
+    flush();
+    return {sentences, title: document.title, url: location.href, lang};
+  }
 
-      default:
-        return { ok: false, error: `Unknown message type: ${message.type}` };
+  function showSentence(index, follow) {
+    CSS.highlights.delete(highlightName);
+    const range = ranges[index];
+    if (!range || !range.startContainer.isConnected || range.collapsed) return;
+    CSS.highlights.set(highlightName, new Highlight(range));
+    const rect = range.getBoundingClientRect();
+    if (follow && (rect.top < 48 || rect.bottom > innerHeight - 44)) {
+      const element = range.startContainer.parentElement;
+      const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+      element?.scrollIntoView({block: "center", behavior});
+      if (element?.getBoundingClientRect().height > innerHeight) {
+        window.scrollBy({top: rect.top - innerHeight / 3, behavior});
+      }
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    (async () => {
-      try {
-        const response = await handleMessage(message);
-        sendResponse(response);
-      } catch (error) {
-        sendResponse({
-          ok: false,
-          error: error instanceof Error ? error.message : String(error)
-        });
+  function handlePickerClick(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const start = resolveReadableTarget(event.target) || hoveredElement;
+    stopPicker();
+    if (!start) return owner.postMessage({cancelled: true});
+    sendReading({start, blockOnly: pickerMode === "block-only"});
+  }
+
+  function handleKeyDown(event) {
+    if (event.key === "Escape") handleContextMenu(event);
+  }
+
+  function handleContextMenu(event) {
+    event.preventDefault();
+    stopPicker();
+    owner.postMessage({cancelled: true});
+  }
+
+  function sendReading(options) {
+    try {
+      owner.postMessage(extract(options));
+    } catch (error) {
+      owner.postMessage({error: error.message});
+    }
+  }
+
+  function release() {
+    stopPicker();
+    CSS.highlights.delete(highlightName);
+    ranges = [];
+    owner = null;
+  }
+
+  chrome.runtime.onConnect.addListener(port => {
+    if (port.name !== "phonon-reading") return;
+    if (owner) {
+      owner.disconnect();
+      release();
+    }
+    owner = port;
+    port.onDisconnect.addListener(() => { if (port === owner) release(); });
+    port.onMessage.addListener(message => {
+      if (port !== owner) return;
+      if (message.type === "highlight") return showSentence(message.index, message.follow);
+      if (message.url !== location.href) return port.postMessage({error: "The page changed. Read the tab again."});
+      includeImages = message.includeImages;
+      if (message.type === "pick") return startPicker(message.mode);
+      if (message.type === "selection") {
+        const sel = window.getSelection();
+        if (!sel?.rangeCount || sel.isCollapsed) {
+          return port.postMessage({error: "Select text on the page first."});
+        }
+        return sendReading({selection: sel.getRangeAt(0)});
       }
-    })();
-    return true;
+      if (message.type === "tab") sendReading();
+    });
+  });
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message.type === "PHONON_PING") reply(true);
   });
 })();

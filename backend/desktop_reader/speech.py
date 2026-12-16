@@ -146,6 +146,8 @@ _EMBEDDED_YM_RE = re.compile(r"\b(202\d)-?(0[1-9]|1[0-2])")
 def resolve_model_release_date(model_id: str, display_name: str = "") -> str:
     """Resolve human-readable release date (e.g. 'Nov 2025', 'Mar 2026') for a TTS model."""
     lower_id = model_id.strip().lower()
+    if lower_id == "naklecha/caramel-2":
+        return "Dec 2026"
     lower_name = display_name.strip().lower()
     match = _EMBEDDED_YM_RE.search(lower_id) or _EMBEDDED_YM_RE.search(lower_name)
     if match:
@@ -189,6 +191,8 @@ def estimate_model_size_mb(model_id: str, display_name: str = "", reported_bytes
 
     lower_id = model_id.strip().lower()
     combined = f"{lower_id} {display_name.strip().lower()}"
+    if lower_id == "naklecha/caramel-2":
+        return 2280
     if "294k" in combined:
         params_m = 0.3
     elif lower_id.startswith("sanotts_") or any(t in combined for t in ("1.40m", "1.46m", "1.50m", "1.56m", "1.57m", "1.83m", "2.27m")):

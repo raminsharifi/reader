@@ -86,6 +86,18 @@ Open **Model…** in the desktop reader and paste a Hugging Face model ID such a
 
 The picker supports Phonon checkpoints and standard Transformers text-to-speech checkpoints with safetensors that can synthesize using their default settings. Model repositories that require custom code or additional inputs such as a speaker recording may fail the test. If a repository is gated, accept its terms on Hugging Face and authenticate on the machine that runs the model.
 
+## Caramel 2 on Apple Silicon
+
+[Caramel 2](https://huggingface.co/naklecha/caramel-2) by [Cloudy](https://cloudy.so) runs locally on Apple Silicon using MLX and Metal. The first setup needs about 2.4 GB of model downloads. The reader uses a pinned snapshot and includes the [adapted inference code and license](backend/app/caramel2/). Subsequent narration works offline.
+
+1. Run `(cd backend && uv sync --locked --inexact)` and launch `./run_gui.sh`.
+2. Choose **Use Mac Hardware**, open speech settings and select **Caramel 2 · English (MLX)** under **Local Mac Models**. The reader verifies the installation by synthesizing a short sentence.
+3. Choose `caramel-2-female` (the default) or `caramel-2-male`.
+
+For the browser extension, run `./start.sh` and refresh the local Phonon model list after installation. To install without opening the desktop app, run `(cd backend && uv run --locked --inexact python -m app.speech_models naklecha/caramel-2)`.
+
+For Android, run `./start-speech-server.sh --caramel` on the Mac. This verifies Caramel 2 and serves it on `127.0.0.1:8766`. Share that port privately with trusted devices using Tailscale Serve, then select **Homelab Server** in Android, enter the Mac's private HTTPS URL and refresh the list. The phone sends narration text to the Mac, which must remain reachable. The Android offline profiles and the Linux audio.cpp server use separate runtimes.
+
 ## Run the native speech server over Tailscale
 
 The speech server runs [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8) and uses its native inference engine. The desktop sends the selected text to the server for playback or WAV export. Documents, previews, OCR, and bookmarks stay on the Mac.
@@ -244,4 +256,29 @@ uv run --directory backend --locked --extra dev pytest -v
 
 ## Chrome Extension
 
-The existing Chrome extension runs with the local backend started by `./start.sh`. Enable Developer mode at `chrome://extensions`, choose **Load unpacked**, and select [extension/](extension/). For optional Firecrawl OCR, set `FIRECRAWL_API_KEY` in `backend/.env` or in the extension settings.
+1. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [extension/](extension/). If you already loaded the folder, click **Reload** on Phonon Reader.
+2. Pin Phonon and open its side panel on a webpage. Click the voice at the bottom to choose a source, model and voice. Choose **Use voice** to save them.
+3. Click **Read tab** to narrate the main article. **Selection** reads highlighted text. **Start here** lets you click a paragraph to read from there. You can also right-click a page or selection and choose **Read with Phonon**.
+
+| Source | Setup |
+| --- | --- |
+| Phonon backend | Run `./start.sh` from the repository root and keep it running. The default address is `http://127.0.0.1:8765`. For a first-time setup, run `uv sync --directory backend --locked` followed by `uv run --directory backend python scripts/prefetch_model.py` while online. The picker also discovers compatible cached Phonon and VITS models. VITS needs `uv sync --directory backend --locked --extra hf-tts`. |
+| audio.cpp server | Enter a reachable, trusted base URL and click **Refresh**. Choose a registered offline TTS model. The extension uses the server's `/v1/models`, `/v1/audio/voices` and `/v1/audio/speech` endpoints. It does not open the desktop app's SSH tunnel or install models. |
+| On-device voices | Choose a local system voice exposed by Chrome. No backend is required. |
+
+Click a sentence to jump, use the speed menu for 0.5×–2× playback, or use the left and right arrows in the panel to step between sentences. Escape stops reading. Closing the panel stops audio. **Read tab** resumes at the saved sentence in the same tab if the extracted text is unchanged. Use **More reading options** to start over, read a single block, include image descriptions or run OCR.
+
+The extension extracts text only when requested. Server narration sends the current sentence and up to one lookahead sentence to the selected address. It never switches providers on failure. Visible-tab OCR sends a screenshot to the configured Phonon backend. Firecrawl is optional and sends the page URL to Firecrawl. Set `FIRECRAWL_API_KEY` in `backend/.env` or enter a key in the panel to enable it. Chrome blocks page access on internal pages and some protected sites.
+
+### Extension checks
+
+Run the browser tests with Node 22 and Playwright in an isolated Chromium profile.
+
+```sh
+cd extension-tests
+npm ci
+npx playwright install chromium
+npm test
+```
+
+With `./start.sh` running and both `gradium/phonon-31m-en` and `facebook/mms-tts-eng` cached, use `PHONON_LIVE=1 npm test` to exercise real synthesis and model switching. Run the backend suite from the repository root with `uv run --directory backend --locked --inexact --extra dev pytest -q`.

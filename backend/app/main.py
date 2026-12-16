@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import AliasChoices, BaseModel, Field
 
 from app.config import get_settings
+from app.speech_models import SpeechModelError, cached_reader_models, synthesize_cached
 from app.firecrawl_ocr import (
     FirecrawlAPIError,
     FirecrawlConfigError,
@@ -22,6 +23,7 @@ from app.tts_engine import (
     MAX_SPEED,
     MIN_SPEED,
     TTSUnavailableError,
+    cached_voice_names,
     get_voices_payload,
     synthesize_wav,
     tts_engine,
@@ -36,7 +38,6 @@ app = FastAPI(
 # Allow Chrome extension origins and localhost development clients.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
     allow_origin_regex=r"^(chrome-extension://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$",
     allow_credentials=False,
     allow_methods=["*"],
@@ -46,6 +47,7 @@ app.add_middleware(
 
 class TTSRequest(BaseModel):
     text: str = Field(..., description="Text to synthesize into WAV audio.")
+    model: str | None = Field(default=None, description="Installed model ID from /api/voices.")
     voice: str | None = Field(
         default=None,
         description="Phonon voice name or custom voice ID (defaults to Easton).",
@@ -148,8 +150,24 @@ async def health() -> dict[str, Any]:
 
 @app.get("/api/voices")
 async def voices() -> dict[str, Any]:
-    """Return recommended Phonon voices and default voice."""
-    return get_voices_payload()
+    """Retain the legacy voice list and advertise only locally addressable models."""
+    payload = get_voices_payload()
+    cached = await asyncio.to_thread(cached_reader_models)
+    settings = get_settings()
+    choices = await asyncio.to_thread(cached_voice_names) if settings.phonon_offline else payload["voices"]
+    payload["models"] = [{
+        "id": settings.hf_repo_id,
+        "voices": choices,
+        "default_voice": payload["default_voice"],
+        "allow_custom": payload["allow_custom"],
+    }]
+    payload["models"].extend({
+        "id": repo,
+        "voices": list(model.voices),
+        "default_voice": model.voices[0] if model.voices else "default",
+        "allow_custom": model.engine == "phonon",
+    } for repo, model in cached.items())
+    return payload
 
 
 @app.post(
@@ -158,24 +176,31 @@ async def voices() -> dict[str, Any]:
     responses={200: {"content": {"audio/wav": {}}}},
 )
 async def text_to_speech(request: TTSRequest) -> Response:
-    """Synthesize speech with Phonon TTS and return a 24kHz mono 16-bit WAV file."""
+    """Render one utterance with the requested local model at its native sample rate."""
     cleaned = request.text.strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="Text must not be empty.")
 
     settings = get_settings()
-    voice = (request.voice or settings.phonon_voice or "Easton").strip() or "Easton"
+    selected = None
+    if request.model and request.model != settings.hf_repo_id:
+        selected = (await asyncio.to_thread(cached_reader_models, request.model)).get(request.model)
+        if selected is None:
+            raise HTTPException(status_code=404, detail="Model unavailable. Refresh the model list and choose again.")
+    default_voice = settings.phonon_voice or "Easton"
+    if selected:
+        default_voice = selected.voices[0] if selected.voices else "default"
+    voice = (request.voice or default_voice).strip() or default_voice
+    if any(ord(c) < 32 or ord(c) == 127 for c in voice):
+        raise HTTPException(status_code=400, detail="Invalid voice name.")
     lang = (request.lang or settings.phonon_lang or "en").strip() or "en"
 
     try:
-        wav_bytes = await asyncio.to_thread(
-            synthesize_wav,
-            cleaned,
-            voice,
-            lang,
-            request.speed,
-        )
-    except TTSUnavailableError as exc:
+        if selected:
+            wav_bytes = await asyncio.to_thread(synthesize_cached, cleaned, voice, lang, request.speed, selected)
+        else:
+            wav_bytes = await asyncio.to_thread(synthesize_wav, cleaned, voice, lang, request.speed)
+    except (TTSUnavailableError, SpeechModelError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"TTS synthesis failed: {exc}") from exc
@@ -185,7 +210,7 @@ async def text_to_speech(request: TTSRequest) -> Response:
         media_type="audio/wav",
         headers={
             "Cache-Control": "no-store",
-            "X-TTS-Voice": voice,
+            "X-TTS-Voice": voice.encode("ascii", "replace").decode(),
         },
     )
 

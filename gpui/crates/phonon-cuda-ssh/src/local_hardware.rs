@@ -589,6 +589,11 @@ impl LocalHardwareEngine {
             &self.config,
             self.python_backend_override.as_deref(),
         ) else {
+            if repo.trim() == "naklecha/caramel-2" {
+                return Err(LocalSpeechError::SidecarFailed(
+                    "Caramel 2 requires the Python backend with MLX on Apple Silicon.".into(),
+                ));
+            }
             return Ok(None);
         };
         let (reply, _) = self.request_neural_sidecar(
@@ -613,7 +618,7 @@ impl LocalHardwareEngine {
     }
 
     /// Synthesize speech on local Mac or Linux hardware, optionally targeting an explicit local
-    /// Hugging Face `SpeechModel` descriptor (`engine: "phonon" | "transformers"`).
+    /// Hugging Face `SpeechModel` descriptor (`engine: "phonon" | "transformers" | "mlx"`).
     pub fn synthesize_with_model(
         &self,
         text: &str,
@@ -671,6 +676,12 @@ impl LocalHardwareEngine {
                 Err(err) if explicit_model.is_some() => return Err(err),
                 Err(_) => {}
             }
+        }
+
+        if explicit_model.and_then(|m| m["engine"].as_str()) == Some("mlx") {
+            return Err(LocalSpeechError::SidecarFailed(
+                "Cannot run the selected MLX model without the Python backend.".into(),
+            ));
         }
 
         // Tier 2 (macOS): Native macOS hardware speech synthesizer (`/usr/bin/say`).

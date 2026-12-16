@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import importlib
 import importlib.util
+import json
 import os
 import struct
 import sys
@@ -777,6 +778,27 @@ def encode_pcm_to_wav(audio: np.ndarray, *, sample_rate: int = SAMPLE_RATE) -> b
 
 # Module-level singleton instance and convenience functions.
 tts_engine = PhononTTSEngine()
+
+
+def cached_voice_names() -> list[str]:
+    """List locally installed Phonon voice files, even with a pinned Hub revision."""
+    names = {"default"}
+    snapshots = _hf_hub_cache_dir() / "models--gradium--phonon-voices" / "snapshots"
+    for catalog in snapshots.glob("*/voices.jsonl"):
+        try:
+            for line in catalog.read_text(encoding="utf-8").splitlines():
+                try:
+                    voice = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(voice, dict):
+                    continue
+                name, filename = voice.get("name"), voice.get("filename")
+                if isinstance(name, str) and isinstance(filename, str) and (catalog.parent / filename).is_file():
+                    names.add(name)
+        except OSError:
+            continue
+    return sorted(names)
 
 
 def get_voices_payload() -> dict[str, Any]:

@@ -2,6 +2,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ $# -eq 1 && "$1" == --caramel ]]; then
+  cd "$root/backend"
+  exec uv run --locked --inexact uvicorn app.speech_server:caramel_server --factory \
+    --host 127.0.0.1 --port "${PORT:-8766}"
+fi
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/reader/audio.cpp"
 runtime="${AUDIOCPP_HOME:-$cache/v0.9.8/runtime}"
 if [[ ! -d "$runtime/model_specs" ]]; then
@@ -17,7 +22,7 @@ if [[ "${1:-}" == --list-models ]]; then
   exit
 fi
 if [[ $# -ne 0 ]]; then
-  printf 'Usage: %s [--list-models]\n' "$0" >&2
+  printf 'Usage: %s [--list-models|--caramel]\n' "$0" >&2
   exit 2
 fi
 server="$runtime/audiocpp_server"

@@ -130,14 +130,6 @@ impl EmbeddedPhononBackend {
         player.set_volume(if muted { 0.88 } else { volume });
         player.set_muted(muted);
 
-        let voices = default_voices();
-        let raw_voice = prefs.active_voice().to_ascii_lowercase();
-        let active_voice_id = if voices.iter().any(|v| v.id == raw_voice) {
-            raw_voice
-        } else {
-            "easton".to_string()
-        };
-
         let mut backend_url = prefs.speech_backend.clone().unwrap_or_default();
         let saved_local_model = prefs.speech_model.as_ref().and_then(|v| {
             let obj = v.as_object()?;
@@ -221,6 +213,7 @@ impl EmbeddedPhononBackend {
                 saved_local_model,
             )
         };
+        let (voices, active_voice_id) = voices_for_model(&model_id, &prefs.active_voice().to_ascii_lowercase());
         let catalog = default_model_catalog(&model_id);
 
         Self {
@@ -1014,7 +1007,7 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
     }
 
     fn set_voice(&self, voice_id: &str) -> Result<PlaybackSnapshot> {
-        let (snapshot, display_name) = {
+        let (snapshot, display_name, is_caramel) = {
             let mut guard = self
                 .state
                 .lock()
@@ -1023,11 +1016,12 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
                 guard.playback.active_voice_id = found.id.clone();
             }
             let name = Self::active_voice_display_name(&guard);
-            (guard.playback.clone(), name)
+            (guard.playback.clone(), name, guard.model_settings.model_id == "naklecha/caramel-2")
         };
 
         let mut patch = serde_json::Map::new();
-        patch.insert("voice".into(), Value::String(display_name));
+        let key = if is_caramel { "speech_model_voice" } else { "voice" };
+        patch.insert(key.into(), Value::String(display_name));
         let _ = self.service.update_preferences(&patch);
         Ok(snapshot)
     }
@@ -1134,6 +1128,8 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             }
         }
         sort_model_catalog_downloaded_first(&mut guard.catalog);
+        (guard.voices, guard.playback.active_voice_id) =
+            voices_for_model(&settings.model_id, &guard.playback.active_voice_id);
         guard.model_settings = settings.clone();
         guard.local_speech_model = prepared_local_model;
         if settings.backend_url.is_empty() {
@@ -1157,6 +1153,8 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
         }
         sort_model_catalog_downloaded_first(&mut guard.catalog);
         guard.model_settings = defaults.clone();
+        (guard.voices, guard.playback.active_voice_id) =
+            voices_for_model(&defaults.model_id, &guard.playback.active_voice_id);
         Ok(defaults)
     }
 
@@ -1234,6 +1232,12 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             .lock()
             .map_err(|_| anyhow!("embedded state mutex poisoned"))?;
         if matches!(self.router.active_target(), ComputeTarget::LocalHardware) {
+            if trimmed == "naklecha/caramel-2" || guard.model_settings.model_id == "naklecha/caramel-2" {
+                let mut patch = serde_json::Map::new();
+                patch.insert("speech_backend".into(), Value::String(String::new()));
+                patch.insert("speech_model".into(), prepared_local.clone().unwrap_or_else(|| json!({})));
+                self.service.update_preferences(&patch)?;
+            }
             guard.local_speech_model = prepared_local;
         }
         let mut selected = None;
@@ -1248,6 +1252,8 @@ impl ReaderBackendHandle for EmbeddedPhononBackend {
             }
         }
 
+        (guard.voices, guard.playback.active_voice_id) =
+            voices_for_model(trimmed, &guard.playback.active_voice_id);
         guard.model_settings.model_id = trimmed.to_string();
         if let Some(found) = selected {
             sort_model_catalog_downloaded_first(&mut guard.catalog);
@@ -1845,6 +1851,23 @@ fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
     safe_resolve_path(a) == safe_resolve_path(b)
 }
 
+fn voices_for_model(model: &str, current: &str) -> (Vec<VoiceOption>, String) {
+    let voices = if model == "naklecha/caramel-2" {
+        ["caramel-2-female", "caramel-2-male"]
+            .into_iter()
+            .map(|name| VoiceOption {
+                id: name.into(),
+                name: name.into(),
+                description: "Caramel 2 English (48 kHz)".into(),
+            })
+            .collect()
+    } else {
+        default_voices()
+    };
+    let selected = voices.iter().find(|v| v.id == current).unwrap_or(&voices[0]).id.clone();
+    (voices, selected)
+}
+
 fn default_voices() -> Vec<VoiceOption> {
     vec![
         VoiceOption {
@@ -1884,6 +1907,12 @@ fn is_hf_repo_cached_locally(repo_id: &str) -> bool {
     };
     let folder = format!("models--{}", repo_id.replace('/', "--"));
     let snapshots = hub.join(folder).join("snapshots");
+    if repo_id == "naklecha/caramel-2" {
+        let path = snapshots.join("c9d3330b16626cbbf49339387c67386326aed792");
+        return ["config.json", "tokenizer.json", "voices.safetensors", "vocoder.safetensors", "model.safetensors"]
+            .iter()
+            .all(|name| path.join(name).is_file());
+    }
     fs::read_dir(snapshots)
         .ok()
         .is_some_and(|mut it| it.any(|e| e.ok().is_some_and(|d| d.path().is_dir())))
@@ -1918,6 +1947,13 @@ fn default_model_catalog(active_id: &str) -> Vec<ModelCatalogEntry> {
             "Phonon 31m English Q8_0 GGUF",
             "audio.cpp v0.9.8",
             true,
+        ),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        make_entry(
+            "naklecha/caramel-2",
+            "Caramel 2 · English",
+            "Apple Silicon MLX",
+            is_hf_repo_cached_locally("naklecha/caramel-2"),
         ),
         make_entry(
             "facebook/mms-tts-eng",

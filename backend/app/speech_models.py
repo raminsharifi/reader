@@ -11,15 +11,22 @@ import shutil
 import subprocess
 import sys
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import numpy as np
 
+from app import caramel2
 from app.config import BACKEND_ROOT, get_settings
-from app.tts_engine import PhononTTSEngine, adjust_speed_wsola, encode_pcm_to_wav, synthesize_wav
+from app.tts_engine import (
+    PhononTTSEngine,
+    _hf_hub_cache_dir,
+    adjust_speed_wsola,
+    encode_pcm_to_wav,
+    synthesize_wav,
+)
 
 _REPO_PART = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9_])?")
 _SAMPLE = "This is a short test of the selected reading voice."
@@ -79,6 +86,11 @@ class SpeechModel:
 
     def available(self) -> bool:
         snapshot = Path(self.path)
+        if self.engine == "mlx":
+            return (
+                self.repo == caramel2.REPO and self.revision == caramel2.REVISION
+                and caramel2.supported() and caramel2.complete(snapshot)
+            )
         if not (snapshot / "config.json").is_file():
             return False
         if self.engine == "transformers":
@@ -88,6 +100,68 @@ class SpeechModel:
                 and _has_safetensors(snapshot)
             )
         return any(path.is_file() for path in snapshot.glob("*.gguf")) or _has_safetensors(snapshot)
+
+
+def _caramel_model() -> SpeechModel:
+    snapshot = _hf_hub_cache_dir() / "models--naklecha--caramel-2" / "snapshots" / caramel2.REVISION
+    return SpeechModel(caramel2.REPO, "mlx", str(snapshot), "metal", caramel2.REVISION, ("en",), caramel2.VOICES)
+
+
+def cached_reader_models(requested: str | None = None) -> dict[str, SpeechModel]:
+    """Discover local TTS snapshots without installing runtimes or contacting the Hub."""
+    result = {}
+    default = get_settings().hf_repo_id
+    for directory in sorted(_hf_hub_cache_dir().glob("models--*--*")):
+        try:
+            repo = normalize_repo(directory.name.removeprefix("models--").replace("--", "/"))
+            if repo == default or (requested is not None and requested != repo):
+                continue
+            if repo == caramel2.REPO:
+                # Revision-pinned downloads do not create a refs/main file.
+                model = _caramel_model()
+                if get_settings().reader_tts_device in ("auto", "metal", "mps") and model.available():
+                    result[repo] = model
+                continue
+            revision = (directory / "refs/main").read_text().strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                continue
+            snapshot = directory / "snapshots" / revision
+            config = json.loads((snapshot / "config.json").read_text())
+            if not isinstance(config, dict):
+                continue
+            if config.get("model_type") == "vits" and (snapshot / "vocab.json").is_file():
+                engine = "transformers"
+            elif config.get("model_type") == "gradium_phonon_tts" or {"flow_lm", "mimi"} <= config.keys():
+                engine = "phonon"
+            else:
+                continue
+            langs = config.get("languages")
+            languages = tuple(lang for lang in langs if isinstance(lang, str)) if isinstance(langs, list) else ()
+            model = SpeechModel(repo, engine, str(snapshot), "auto", revision, languages)
+            if model.available():
+                result[repo] = model
+        except (OSError, ValueError):
+            continue  # A partial download must not break the rest of the catalog.
+    return result
+
+
+def synthesize_cached(text: str, voice: str, lang: str, speed: float, model: SpeechModel) -> bytes:
+    # Resolve hardware on first use, keeping the catalog independent of torch initialization.
+    if model.engine == "mlx":
+        return synthesize_model(text, voice, lang, speed, model)
+    if model.engine == "transformers":
+        import torch
+
+        mps = getattr(torch.backends, "mps", None)
+        device = _device(torch.cuda.is_available(), engine="PyTorch",
+                         metal_device="mps" if mps and mps.is_available() else None)
+    else:
+        import ptts
+
+        devices = [str(d).lower() for d in getattr(ptts, "available_devices", lambda: ())()]
+        device = _device(any(d.startswith("cuda") for d in devices), engine="Phonon",
+                         metal_device="metal" if any(d.startswith("metal") for d in devices) else None)
+    return synthesize_model(text, voice, lang, speed, replace(model, device=device))
 
 
 def prepare_model(value: str) -> SpeechModel:
@@ -212,14 +286,21 @@ def synthesize_model(text: str, voice: str, lang: str, speed: float, model: Spee
         if model.languages and lang not in model.languages:
             lang = model.languages[0]
         return _phonon_engine(model).synthesize_wav(text, voice or "default", lang, speed, model=model.path)
-    if model.engine != "transformers":
+    if model.engine == "mlx":
+        try:
+            audio = caramel2.synthesize(Path(model.path), text, voice)
+        except (ValueError, RuntimeError, OSError, ImportError) as exc:
+            raise SpeechModelError(str(exc)) from exc
+        sample_rate = caramel2.SAMPLE_RATE
+    elif model.engine == "transformers":
+        with _transformers_lock:
+            result = _transformers_pipeline(model.path, model.device)(text)
+        sample_rate = int(result["sampling_rate"])
+        audio = np.asarray(result["audio"], dtype=np.float32).squeeze()
+        if audio.ndim == 2:
+            audio = audio.mean(axis=0)
+    else:
         raise SpeechModelError("Unknown speech engine.")
-    with _transformers_lock:
-        result = _transformers_pipeline(model.path, model.device)(text)
-    sample_rate = int(result["sampling_rate"])
-    audio = np.asarray(result["audio"], dtype=np.float32).squeeze()
-    if audio.ndim == 2:
-        audio = audio.mean(axis=0)
     if sample_rate <= 0 or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
         raise SpeechModelError("The model did not return playable speech audio.")
     if speed != 1.0:
@@ -302,7 +383,25 @@ def _prepare_transformers(repo: str, snapshot: Path) -> SpeechModel:
     return model
 
 
+def prepare_caramel() -> SpeechModel:
+    if not caramel2.supported() or get_settings().reader_tts_device not in ("auto", "metal", "mps"):
+        raise SpeechModelError("Caramel 2 requires Apple Silicon, MLX and the auto or Metal device setting.")
+    model = _caramel_model()
+    if not model.available():
+        from huggingface_hub import snapshot_download
+
+        snapshot_download(
+            repo_id=model.repo, revision=model.revision, cache_dir=_hf_hub_cache_dir(),
+            allow_patterns=[*caramel2.ASSETS, "LICENSE", "NOTICE"],
+        )
+    synthesize_model(_SAMPLE, "default", "en", 1.0, model)
+    return model
+
+
 def _download_and_check(repo: str) -> SpeechModel:
+    if repo == caramel2.REPO:
+        return prepare_caramel()
+
     import ptts
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import LocalEntryNotFoundError

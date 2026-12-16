@@ -67,6 +67,35 @@ class TailscaleSpeechClientTest {
     }
 
     @Test
+    fun caramelServerListsInstalledModelAndUsesNativeRateWav() = runTest {
+        val client = TailscaleSpeechClient(catalogProvider = { emptyMap() })
+        val repo = "naklecha/caramel-2"
+        val wav = validWavBytes()
+        ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN).putInt(24, 48000).putInt(28, 96000)
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"$repo","task":"tts","mode":"offline"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"backend":"metal","version":"caramel-2","ui_management":false}"""))
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setBody(
+            """{"repo":"$repo","engine":"mlx","device":"metal","voices":["caramel-2-female","caramel-2-male"]}"""
+        ))
+        server.enqueue(MockResponse().setBody(Buffer().write(wav)))
+        val url = server.url("").toString().trimEnd('/')
+        val item = client.listSpeechCatalog(url).single()
+        assertTrue(item.installed)
+        assertEquals("Caramel 2 · English (MLX)", item.name)
+        assertEquals("Dec 2026", item.releaseDate)
+        assertEquals(2280, item.sizeMb)
+        val model = client.configureSpeech(url, item.id)
+        assertEquals(SpeechEngineKind.FASTAPI, model.engine)
+        assertEquals(listOf("caramel-2-female", "caramel-2-male"), model.voices)
+        assertTrue(client.synthesizeWav(url, model, "Hello.", model.voices.last()).contentEquals(wav))
+        repeat(4) { server.takeRequest() }
+        val request = server.takeRequest()
+        assertEquals("/api/speech/tts", request.path)
+        assertTrue(request.body.readUtf8().contains("caramel-2-male"))
+    }
+
+    @Test
     fun configuresNativeAudioCppServerAndListsCatalog() = runTest {
         val wav = validWavBytes()
         server.dispatcher = object : Dispatcher() {

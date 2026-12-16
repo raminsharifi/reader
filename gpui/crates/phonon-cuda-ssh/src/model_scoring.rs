@@ -354,6 +354,9 @@ pub fn compare_catalog_entries(
 
 /// Estimate download / weight footprint in MiB from model ID and display title.
 pub fn estimate_model_size_mb(lower_id: &str, lower_name: &str) -> u32 {
+    if lower_id == "naklecha/caramel-2" {
+        return 2280;
+    }
     let combined = format!("{lower_id} {lower_name}");
 
     // Detect billions/millions parameter count from ID/title or known model family architecture.
@@ -456,6 +459,9 @@ pub fn estimate_model_size_mb(lower_id: &str, lower_name: &str) -> u32 {
 
 /// Resolve `(iso_date, human_release_date)` for any `audio.cpp` package ID or Hugging Face repo.
 pub fn resolve_model_release_date(lower_id: &str, lower_name: &str) -> (String, String) {
+    if lower_id == "naklecha/caramel-2" {
+        return format_year_month(2026, 12);
+    }
     // 1. Check explicit embedded YYYYMMDD or YYYY-MM-DD in checkpoint ID/name (e.g. `kitten_tts2_20261021`).
     if let Some((y, m)) = extract_embedded_year_month(lower_id).or_else(|| extract_embedded_year_month(lower_name)) {
         return format_year_month(y, m);

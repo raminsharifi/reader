@@ -8,7 +8,9 @@ from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.speech_models import SpeechModel, SpeechModelError, normalize_repo, prepare_model, synthesize_model
+from app.speech_models import (
+    SpeechModel, SpeechModelError, normalize_repo, prepare_caramel, prepare_model, synthesize_model,
+)
 from app.tts_engine import MAX_SPEED, MIN_SPEED, singleflight_lru
 
 app = FastAPI(title="Phonon Reader Speech Server")
@@ -70,9 +72,14 @@ async def load_model(request: ModelRequest) -> dict:
 
 @app.post("/api/speech/tts", responses={200: {"content": {"audio/wav": {}}}})
 async def speech(request: SpeechRequest) -> Response:
+    return await _render(request)
+
+
+async def _render(request: SpeechRequest, model: SpeechModel | None = None) -> Response:
     if not (text := request.text.strip()):
         raise HTTPException(status_code=400, detail="Text must not be empty.")
-    model = await selected_model(request.repo)
+    if model is None:
+        model = await selected_model(request.repo)
     try:
         get_settings().apply_offline_env()
         audio = await asyncio.to_thread(_wave, text, request.voice, request.lang, request.speed, model)
@@ -82,3 +89,33 @@ async def speech(request: SpeechRequest) -> Response:
         audio, media_type="audio/wav",
         headers={"Cache-Control": "no-store", "X-TTS-Model": model.repo, "X-TTS-Device": model.device},
     )
+
+
+def caramel_server() -> FastAPI:
+    """Serve a single verified model to existing Phonon clients, without remote installation."""
+    model = prepare_caramel()
+    server = FastAPI(title="Phonon Reader · Caramel 2")
+
+    @server.get("/health")
+    async def health() -> dict:
+        return {"backend": model.device, "version": "caramel-2", "ui_management": False}
+
+    @server.get("/v1/models")
+    async def catalog() -> dict:
+        return {"data": [{"id": model.repo, "task": "tts", "mode": "offline"}]}
+
+    @server.post("/api/speech/model")
+    async def select(request: ModelRequest) -> dict:
+        try:
+            if request.repo and normalize_repo(request.repo) != model.repo:
+                raise ValueError(f"This server provides only {model.repo}.")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return model.public_info()
+
+    @server.post("/api/speech/tts")
+    async def synthesize(request: SpeechRequest) -> Response:
+        await select(request)
+        return await _render(request, model)
+
+    return server

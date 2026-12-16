@@ -15,7 +15,7 @@ echo "==> Starting Browser Reader backend (offline Mac mode) at http://$HOST:$PO
 cd "$BACKEND_DIR"
 
 if [ -d ".venv" ]; then
-  exec uv run --offline uvicorn app.main:app --host "$HOST" --port "$PORT"
+  exec uv run --offline --inexact uvicorn app.main:app --host "$HOST" --port "$PORT"
 else
   exec uv run uvicorn app.main:app --host "$HOST" --port "$PORT"
 fi

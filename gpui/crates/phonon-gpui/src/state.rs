@@ -644,23 +644,23 @@ impl ReaderController {
             backend_url,
             model_id,
         })?;
-        self.model_catalog = self
-            .backend
-            .list_server_models(&self.model_settings.backend_url)?;
-        Ok(())
+        self.refresh_model_options()
     }
 
     pub fn select_catalog_model(&mut self, model_id: &str) -> Result<()> {
         let _ = self.backend.install_or_select_model(model_id)?;
         self.model_settings = self.backend.model_settings();
-        self.model_catalog = self
-            .backend
-            .list_server_models(&self.model_settings.backend_url)?;
-        Ok(())
+        self.refresh_model_options()
     }
 
     pub fn reset_model_default(&mut self) -> Result<()> {
         self.model_settings = self.backend.reset_model_to_local_default()?;
+        self.refresh_model_options()
+    }
+
+    fn refresh_model_options(&mut self) -> Result<()> {
+        self.voices = self.backend.list_voices();
+        self.playback = self.backend.playback_snapshot();
         self.model_catalog = self
             .backend
             .list_server_models(&self.model_settings.backend_url)?;
