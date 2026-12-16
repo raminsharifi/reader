@@ -324,6 +324,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         libraryRepository.updatePreferences { it.copy(useSerifFont = useSerif) }
     }
 
+    fun setPlaybackPanelMinimized(minimized: Boolean) {
+        libraryRepository.updatePreferences { it.copy(playbackPanelMinimized = minimized) }
+    }
+
     fun setKeepScreenOn(keepOn: Boolean) {
         libraryRepository.updatePreferences { it.copy(keepScreenOn = keepOn) }
     }

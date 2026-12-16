@@ -1,5 +1,11 @@
 # Android verification
 
+## Android 1.0.0 Debug 2
+
+[Debug 2](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) uses version code 2. The new host checks compare the rendered highlight on repeated sentences, follow a long paragraph in both directions and exercise the minimized playback panel. The screenshot fixtures use the app’s sentence splitter and include a compact panel during playback.
+
+The four device UI tests passed together on a fresh Android 12 (API 31) ARM64 emulator. The reader test uses silent WAVs from a loopback server. It lets the first sentence finish, checks the second highlight and exercises panel changes, activity recreation and rotation during playback. The Settings keyboard test timed out on an earlier run. These checks do not measure on-device speech synthesis.
+
 ## Android 1.0.0 Debug 1
 
 The [published prerelease](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) was built from [`8d21fa3`](https://github.com/raminsharifi/reader/commit/8d21fa32a26dc0f406c06ecb02a07ec0a5939965). The final run passed lint, 50 host tests, 33 screenshot comparisons and 4 device UI tests on a Samsung SM-S948W with Android 17. The two keyboard tests failed on an earlier run and passed when the full suite was repeated. The performance measurements below predate the progress fix.

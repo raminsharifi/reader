@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -244,12 +245,15 @@ class AdaptiveDeviceTest {
         }
         val repository = app.libraryRepository
         val originalPreferences = repository.getPreferences()
+        val introWav = silentWav(2)
         val silentWav = silentWav()
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse =
                     if (request.path == "/v1/audio/speech") {
-                        MockResponse().setHeader("Content-Type", "audio/wav").setBody(Buffer().write(silentWav))
+                        // Prefetch can arrive before the current sentence.
+                        val audio = if (request.body.clone().readUtf8().contains(first)) introWav else silentWav
+                        MockResponse().setHeader("Content-Type", "audio/wav").setBody(Buffer().write(audio))
                     } else {
                         MockResponse().setResponseCode(404)
                     }
@@ -320,17 +324,43 @@ class AdaptiveDeviceTest {
 
         assertReadingState(playing = false)
         assertHighlight()
+        previous.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(0, app.playbackController.state.value.chunkIndex) }
         // Speaking intentionally runs the shader clock continuously. Step it at each assertion.
         compose.mainClock.autoAdvance = false
         play.performTouchInput { click() }
-        compose.waitUntil(6_000) { app.playbackController.state.value.let { it.isPlaying && !it.isBuffering } }
-        compose.mainClock.advanceTimeByFrame()
-        compose.mainClock.advanceTimeByFrame()
+        compose.waitUntil(6_000) {
+            app.playbackController.state.value.let { it.chunkIndex == 0 && it.isPlaying && !it.isBuffering }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        // Let the first WAV finish naturally. No seek or button press moves the highlight.
+        compose.waitUntil(10_000) {
+            app.playbackController.state.value.let { it.chunkIndex == 1 && it.isPlaying && !it.isBuffering }
+        }
+        compose.mainClock.advanceTimeBy(500)
         assertReadingState(playing = true)
+        assertHighlight()
+        val minimize = compose.onNodeWithContentDescription(string(R.string.reader_minimize_playback))
+        val expand = compose.onNodeWithContentDescription(string(R.string.reader_expand_playback))
+        val canMinimize = minimize.isDisplayed()
+        if (canMinimize) {
+            minimize.assertTouchTarget().performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(500)
+            expand.assertTouchTarget()
+            assertReadingState(playing = true)
+            assertHighlight()
+        }
         scenario.recreate()
         compose.mainClock.advanceTimeBy(500)
         assertReadingState(playing = true)
         assertHighlight()
+        if (canMinimize) {
+            expand.assertTouchTarget().performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(500)
+            minimize.assertTouchTarget()
+            assertReadingState(playing = true)
+            assertHighlight()
+        }
         var originalOrientation = Configuration.ORIENTATION_UNDEFINED
         scenario.onActivity { activity ->
             originalOrientation = activity.resources.configuration.orientation
@@ -349,7 +379,10 @@ class AdaptiveDeviceTest {
         pause.performTouchInput { click() }
         compose.mainClock.autoAdvance = true
         assertReadingState(playing = false)
-        compose.onNode(hasScrollAction() and hasScrollToIndexAction()).performScrollToIndex(8)
+        // Expanded windows also have a scrollable chapter list.
+        compose.onNode(
+            hasScrollAction() and hasScrollToIndexAction() and hasAnyDescendant(hasText(selected, substring = true))
+        ).performScrollToIndex(8)
         val scrolledParagraph = compose.onNodeWithText(scrolledText, substring = true)
         val scrolledTop = scrolledParagraph.assertIsDisplayed().getUnclippedBoundsInRoot().top
         scenario.recreate()

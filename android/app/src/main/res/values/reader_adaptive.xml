@@ -4,4 +4,6 @@
     <string name="reader_more_controls">More reader controls</string>
     <string name="reader_go_to_sentence">Go to sentence</string>
     <string name="reader_palette_studio">Palette Studio</string>
+    <string name="reader_minimize_playback">Minimize playback controls</string>
+    <string name="reader_expand_playback">Expand playback controls</string>
 </resources>

@@ -119,7 +119,8 @@ data class ReaderPreferences(
     val pdfViewMode: PdfViewMode = PdfViewMode.TEXT,
     val narrationProfile: NarrationProfile = NarrationProfile.HOMELAB,
     val studioVoice: String = "alba",
-    val fallbackServer: String = ""
+    val fallbackServer: String = "",
+    val playbackPanelMinimized: Boolean = false
 ) {
     val local get() = narrationProfile != NarrationProfile.HOMELAB
     val canNarrate get() = local || speechBackendUrl.isNotBlank()

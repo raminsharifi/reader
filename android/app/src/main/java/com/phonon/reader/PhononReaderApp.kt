@@ -433,6 +433,7 @@ fun PhononSpatialAppRoot(
             ) {
                 ReaderScreen(
                     document = displayDoc,
+                    onPanelMinimizedChange = viewModel::setPlaybackPanelMinimized,
                     preferences = preferences,
                     playbackState = playbackState,
                     bookmarks = uiState.bookmarks,

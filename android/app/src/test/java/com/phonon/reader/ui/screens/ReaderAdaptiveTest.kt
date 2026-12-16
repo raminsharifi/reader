@@ -1,6 +1,7 @@
 package com.phonon.reader.ui.screens
 
 import android.app.Application
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -10,9 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
@@ -25,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.drawToBitmap
 import androidx.window.core.layout.WindowHeightSizeClass
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.DocumentFormat
@@ -40,7 +46,10 @@ import com.phonon.reader.ui.adaptive.LocalReaderWindowSize
 import com.phonon.reader.ui.adaptive.ReaderWindowSize
 import com.phonon.reader.ui.adaptive.ReaderWindowWidth
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.ui.shaders.ShaderTimeSource
 import com.phonon.reader.ui.theme.PhononReaderTheme
+import com.phonon.reader.ui.theme.ReaderPalettes
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -50,6 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], application = Application::class, qualifiers = "en-rUS-w900dp-h700dp-land")
@@ -201,10 +211,127 @@ class ReaderAdaptiveTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun playingAdvancesThePaintedHighlightWithinOneParagraph() {
+        // Identical sentences keep the same layout even when the active link changes.
+        val passage = "Stay here. Stay here."
+        val section = DocumentSection(
+            0, "Repeat",
+            paragraphs = listOf(ParagraphBlock(0, passage, chunkIndices = listOf(0, 1))),
+            chunks = List(2) { SpeechChunk(it, "Stay here.", 0) }
+        )
+        val book = document.copy(sections = listOf(section))
+        val active = mutableIntStateOf(0)
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            TestReader(
+                window = ReaderWindowSize(ReaderWindowWidth.CompactLarge, WindowHeightSizeClass.COMPACT),
+                modifier = Modifier.size(480.dp, 360.dp),
+                book = book,
+                playback = PlaybackState(isPlaying = true, chunkIndex = active.intValue),
+                motion = 1f
+            )
+        }
+
+        fun highlightCenter(): Float {
+            val bounds = compose.onNodeWithText(passage, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val pixels = compose.runOnIdle { view.drawToBitmap().asImageBitmap().toPixelMap() }
+            val fill = ReaderPalettes.Dark.highlightBg
+            var sum = 0L
+            var count = 0
+            for (y in bounds.top.toInt() until bounds.bottom.toInt()) for (x in bounds.left.toInt() until bounds.right.toInt()) {
+                val pixel = pixels[x, y]
+                if (abs(pixel.green - fill.green) < 0.03f &&
+                    abs(pixel.red - fill.red) < 0.03f &&
+                    abs(pixel.blue - fill.blue) < 0.03f) {
+                    sum += x - bounds.left.toInt()
+                    count++
+                }
+            }
+            assertTrue("No sentence background painted", count > 50)
+            return sum.toFloat() / count
+        }
+
+        val first = highlightCenter()
+        compose.runOnIdle { active.intValue = 1 }
+        val second = highlightCenter()
+        assertTrue("Highlight stayed at $first instead of moving right ($second)", second > first * 2f)
+        compose.runOnIdle { active.intValue = 0 }
+        assertEquals(first, highlightCenter(), 2f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun followsLaterSentencesWithinALongParagraphInBothDirections() {
+        val lines = List(14) { "Field note $it describes the changing tides." }
+        val section = DocumentSection(
+            0, "Field notes",
+            paragraphs = listOf(ParagraphBlock(0, lines.joinToString(" "), chunkIndices = lines.indices.toList())),
+            chunks = lines.mapIndexed { index, line -> SpeechChunk(index, line, 0) }
+        )
+        val book = document.copy(sections = listOf(section))
+        val active = mutableIntStateOf(0)
+        compose.setContent {
+            TestReader(
+                window = ReaderWindowSize(ReaderWindowWidth.CompactMedium, WindowHeightSizeClass.COMPACT),
+                modifier = Modifier.size(360.dp, 360.dp),
+                book = book,
+                playback = PlaybackState(isPlaying = true, chunkIndex = active.intValue)
+            )
+        }
+        val paragraph = compose.onNode(hasText(lines.last(), substring = true), useUnmergedTree = true)
+        val viewport = compose.onNode(hasScrollAction()).getUnclippedBoundsInRoot()
+        val start = paragraph.getUnclippedBoundsInRoot()
+        assertTrue("Expected tall paragraph $start in $viewport", start.bottom > viewport.bottom)
+        compose.runOnIdle { active.intValue = lines.lastIndex }
+        assertTrue("Last sentence below the dock", paragraph.getUnclippedBoundsInRoot().bottom <= viewport.bottom)
+        compose.runOnIdle { active.intValue = 0 }
+        assertTrue("First sentence above the header", paragraph.getUnclippedBoundsInRoot().top >= viewport.top)
+    }
+
+    @Test
+    fun minimizeAndExpandWhileSpeakingKeepsTransportAvailableAndRestoresTheChoice() {
+        val minimized = mutableStateOf(false)
+        val restoration = StateRestorationTester(compose)
+        var playClicks = 0
+        restoration.setContent {
+            TestReader(
+                window = ReaderWindowSize(ReaderWindowWidth.CompactMedium, WindowHeightSizeClass.EXPANDED),
+                modifier = Modifier.size(360.dp, 700.dp),
+                playback = PlaybackState(isPlaying = true, chunkIndex = 4),
+                onPlay = { playClicks++ },
+                minimized = minimized.value,
+                onPanelChange = { minimized.value = it }
+            )
+        }
+        val text = compose.onNode(hasScrollAction())
+        val fullHeight = text.fetchSemanticsNode().boundsInRoot.height
+        compose.onNodeWithContentDescription("Minimize playback controls").assertIsDisplayed().performClick()
+        assertTrue(text.fetchSemanticsNode().boundsInRoot.height > fullHeight + with(compose.density) { 100.dp.toPx() })
+        restoration.emulateSavedInstanceStateRestore()
+        val buttons = listOf("Previous sentence", "Pause", "Next sentence", "More reader controls", "Expand playback controls")
+        val bounds = buttons.map { compose.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        val minimum = with(compose.density) { 48.dp.roundToPx() }
+        assertTrue(bounds.all { it.width >= minimum && it.height >= minimum })
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.right <= b.left })
+        compose.onNodeWithContentDescription("Expand playback controls").performClick()
+        assertEquals(fullHeight, text.fetchSemanticsNode().boundsInRoot.height, 1f)
+        assertEquals(0, playClicks)
+        compose.onNodeWithContentDescription("Pause").performClick()
+        assertEquals(1, playClicks)
+    }
+
     @Composable
     private fun TestReader(
         window: ReaderWindowSize,
         modifier: Modifier,
+        book: ParsedDocument = document,
+        playback: PlaybackState = PlaybackState(),
+        motion: Float = 0f,
+        minimized: Boolean = false,
+        onPanelChange: (Boolean) -> Unit = {},
         onPlay: () -> Unit = {},
         onSpeed: () -> Unit = {},
         onOpenContents: () -> Unit = {},
@@ -213,12 +340,14 @@ class ReaderAdaptiveTest {
         onRemoveBookmark: (BookmarkEntry) -> Unit = {}
     ) {
         PhononReaderTheme(preferences.theme) {
-            CompositionLocalProvider(LocalReaderWindowSize provides window, LocalSystemMotionScale provides 0f) {
+            CompositionLocalProvider(LocalReaderWindowSize provides window, LocalSystemMotionScale provides motion) {
                 Box(modifier) {
                     ReaderScreen(
-                        document = document,
-                        preferences = preferences,
-                        playbackState = PlaybackState(),
+                        document = book,
+                        shaderClock = remember { ShaderTimeSource() },
+                        preferences = preferences.copy(playbackPanelMinimized = minimized),
+                        onPanelMinimizedChange = onPanelChange,
+                        playbackState = playback,
                         bookmarks = listOf(bookmark),
                         pdfBitmap = null,
                         pdfRenderFailed = false,

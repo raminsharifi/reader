@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,7 +58,22 @@ import com.phonon.reader.ui.theme.LocalReaderPalette
 import kotlin.math.roundToInt
 
 @Composable
+internal fun PlaybackPanelToggle(minimized: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            if (minimized) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = stringResource(
+                if (minimized) R.string.reader_expand_playback else R.string.reader_minimize_playback
+            ),
+            tint = LocalReaderPalette.current.playbackAccent,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+@Composable
 internal fun CompactTransportDock(
+    onExpand: (() -> Unit)?,
     section: DocumentSection,
     preferences: ReaderPreferences,
     playbackState: PlaybackState,
@@ -106,7 +123,7 @@ internal fun CompactTransportDock(
                     tiltYProvider = parallaxState::tiltY
                 )
         ) {
-            val showChapterButtons = maxWidth >= 288.dp
+            val showChapterButtons = maxWidth >= (if (onExpand == null) 288.dp else 336.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -181,6 +198,7 @@ internal fun CompactTransportDock(
                         )
                     }
                 }
+                if (onExpand != null) PlaybackPanelToggle(minimized = true, onClick = onExpand)
             }
         }
     }

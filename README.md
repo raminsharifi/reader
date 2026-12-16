@@ -2,9 +2,9 @@
 
 Read EPUBs and PDFs with sentence highlighting, bookmarks, OCR and offline narration. Phonon runs on [Android](android/), [macOS](macos/) and [Linux](gpui/).
 
-**[Download the Android APK](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.1/Phonon-Reader-1.0.0-debug-arm64-v8a.apk)** · [Release notes and checksum](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) · [Android setup](#android-app)
+**[Download the Android APK](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.2/Phonon-Reader-1.0.0-debug-arm64-v8a.apk)** · [Release notes and checksum](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) · [Android setup](#android-app)
 
-Version 1.0.0 Debug 1 is a debug-signed prerelease for ARM64 devices running Android 10 or later. Download a voice once before using offline narration.
+Version 1.0.0 Debug 2 is a debug-signed prerelease for ARM64 devices running Android 10 or later. Download a voice once before using offline narration.
 
 ## Features
 
@@ -141,9 +141,15 @@ The [Kotlin and Jetpack Compose app](android/) targets Android 16 (API 36) and r
 
 ### Install the prerelease
 
-1. Open [Android 1.0.0 Debug 1](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.1) and download the APK under **Assets**. The release also includes a [SHA-256 checksum](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.1/Phonon-Reader-1.0.0-debug-arm64-v8a.apk.sha256).
+1. Open [Android 1.0.0 Debug 2](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) and download the APK under **Assets**. The release also includes a [SHA-256 checksum](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.2/Phonon-Reader-1.0.0-debug-arm64-v8a.apk.sha256).
 2. Open the APK on your phone to install it. Android can update an existing installation in place only if the signing keys match. Uninstalling the app deletes its local library, positions and downloaded voices.
 3. Open **Voice settings**, choose a local profile and tap **Download & use** while connected. You can then read and narrate offline.
+
+### Playback controls and highlighting
+
+Tap the down arrow beside the waveform to minimize the playback panel. Tap the up arrow to expand it. Phonon remembers your choice. In short windows or at large text sizes the compact controls appear automatically. Use **More** for additional actions.
+
+The highlight follows the spoken sentence within each paragraph, scrolling when the next sentence would be outside the reading area.
 
 ### Reading progress
 

@@ -2,6 +2,7 @@ package com.phonon.reader.visual
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
+import com.phonon.reader.data.TextChunker
 import com.phonon.reader.model.BlockKind
 import com.phonon.reader.model.BookmarkEntry
 import com.phonon.reader.model.CatalogModel
@@ -29,7 +30,7 @@ internal object PhononVisualFixtures {
         vpnActive = true,
         catalog = listOf(CatalogModel(id = "fixture/voice", name = "Studio Voice", installed = true))
     )
-    val playback = PlaybackState(sectionIndex = 1, chunkIndex = 1)
+    val playback = PlaybackState(sectionIndex = 1, chunkIndex = 2)
 
     private val english = EditionCopy(
         title = "A Field Guide to the Night Sky",
@@ -84,7 +85,7 @@ internal data class EditionCopy(
     val secondBook: String,
     val thirdBook: String
 ) {
-    val bookmarks = listOf(BookmarkEntry(sectionIndex = 1, chunkIndex = 1, label = passage))
+    val bookmarks = listOf(BookmarkEntry(sectionIndex = 1, chunkIndex = 2, label = passage))
     private val uri = "content://com.phonon.reader.fixture/sky"
 
     val document = ParsedDocument(
@@ -99,24 +100,27 @@ internal data class EditionCopy(
 
     val library = listOf(
         LibraryEntry(
-            uri, title, author, lastSectionIndex = 1, lastChunkIndex = 1, totalSections = 3,
-            bookmarks = bookmarks, savedProgress = document.progressAt(1, 1)
+            uri, title, author, lastSectionIndex = 1, lastChunkIndex = 2, totalSections = 3,
+            bookmarks = bookmarks, savedProgress = document.progressAt(1, 2)
         ),
         LibraryEntry("content://com.phonon.reader.fixture/lighthouse", secondBook, author, DocumentFormat.PDF, totalSections = 24),
         LibraryEntry("content://com.phonon.reader.fixture/coast", thirdBook, author, totalSections = 6)
     )
 
     private fun section(index: Int, title: String, vararg passages: String): DocumentSection {
+        val chunks = mutableListOf<SpeechChunk>()
         val paragraphs = passages.mapIndexed { passageIndex, text ->
-            ParagraphBlock(passageIndex + 1, text, chunkIndices = listOf(passageIndex))
+            val start = chunks.size
+            for (sentence in TextChunker.chunkTextForSpeech(text)) {
+                chunks.add(SpeechChunk(chunks.size, sentence, passageIndex + 1))
+            }
+            ParagraphBlock(passageIndex + 1, text, chunkIndices = (start until chunks.size).toList())
         }
         return DocumentSection(
             index = index,
             title = title,
             paragraphs = listOf(ParagraphBlock(0, title, BlockKind.HEADING, headingLevel = 1)) + paragraphs,
-            chunks = paragraphs.mapIndexed { chunkIndex, paragraph ->
-                SpeechChunk(chunkIndex, paragraph.text, paragraph.index)
-            }
+            chunks = chunks
         )
     }
 }

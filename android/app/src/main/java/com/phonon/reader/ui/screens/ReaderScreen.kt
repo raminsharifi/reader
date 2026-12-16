@@ -78,6 +78,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -216,7 +217,8 @@ fun ReaderScreen(
     prosodyEnvelope: SpeechProsodyEnvelope? = null,
     onSelectSection: (Int) -> Unit = {},
     onSelectBookmark: (BookmarkEntry) -> Unit = {},
-    onRemoveBookmark: (BookmarkEntry) -> Unit = {}
+    onRemoveBookmark: (BookmarkEntry) -> Unit = {},
+    onPanelMinimizedChange: (Boolean) -> Unit = {}
 ) {
     val palette = LocalReaderPalette.current
     val motionScale = LocalSystemMotionScale.current
@@ -263,9 +265,10 @@ fun ReaderScreen(
     val fontScale = LocalDensity.current.fontScale
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     // Reserve enough reading space when the labels would otherwise need several rows.
-    val compactDock = compactHeight || (windowHeight > 0.dp && windowHeight < 680.dp) ||
+    val requiresCompactDock = compactHeight || (windowHeight > 0.dp && windowHeight < 680.dp) ||
         windowSize.width == ReaderWindowWidth.CompactSmall || fontScale >= 1.5f ||
         (windowSize.width < ReaderWindowWidth.Medium && fontScale >= 1.3f)
+    val compactDock = requiresCompactDock || preferences.playbackPanelMinimized
     val expanded = windowSize.width == ReaderWindowWidth.Expanded
     var navigationTab by rememberSaveable(document.metadata.uriString) {
         mutableStateOf<ReaderNavigationTab?>(ReaderNavigationTab.Contents)
@@ -358,8 +361,10 @@ fun ReaderScreen(
         }
     }
 
+    val sentenceBounds = remember(section, playbackState.chunkIndex) { mutableStateOf<SentenceBounds?>(null) }
     val listState = key(document.metadata.uriString) {
         rememberReaderTextListState(
+            sentenceBounds = sentenceBounds,
             section = section,
             activeChunkIndex = playbackState.chunkIndex,
             isPdf = isPdf,
@@ -462,7 +467,7 @@ fun ReaderScreen(
                         tiltYDeg = 6f,
                         onClick = openContents
                     )
-                    if (!compactDock) {
+                    if (!requiresCompactDock) {
                         IridescentPaletteGemButton(
                             modifier = Modifier.size(48.dp),
                             palette = palette,
@@ -516,7 +521,7 @@ fun ReaderScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (section.title != document.metadata.title &&
-                                    (windowSize.width >= ReaderWindowWidth.CompactLarge || compactDock && fontScale < 1.5f)
+                                    (windowSize.width >= ReaderWindowWidth.CompactLarge || requiresCompactDock && fontScale < 1.5f)
                                 ) {
                                     Text(
                                         text = section.title,
@@ -695,6 +700,7 @@ fun ReaderScreen(
         ) {
             if (compactDock) {
                 CompactTransportDock(
+                    onExpand = if (requiresCompactDock) null else ({ onPanelMinimizedChange(false) }),
                     section = section,
                     preferences = preferences,
                     playbackState = playbackState,
@@ -720,6 +726,10 @@ fun ReaderScreen(
                 )
             } else {
                 SpatialGlassTransportDock(
+                    onMinimize = {
+                        showInlineRotaryDial = false
+                        onPanelMinimizedChange(true)
+                    },
                     section = section,
                     preferences = preferences,
                     playbackState = playbackState,
@@ -926,6 +936,7 @@ fun ReaderScreen(
                     PdfViewMode.TEXT -> {
                         LaunchedEffect(Unit) { isPdfZoomed = false }
                         ReaderTextContent(
+                            sentenceBounds = sentenceBounds,
                             section = section,
                             listState = listState,
                             totalSections = document.totalSections,
@@ -978,6 +989,7 @@ fun ReaderScreen(
                         }
                         val textPane: @Composable (Modifier) -> Unit = { modifier ->
                             ReaderTextContent(
+                                sentenceBounds = sentenceBounds,
                                 section = section,
                                 listState = listState,
                                 totalSections = document.totalSections,
@@ -1541,6 +1553,7 @@ private fun findVisibleParagraphByKey(items: List<LazyListItemInfo>, targetKey: 
 
 @Composable
 private fun ReaderTextContent(
+    sentenceBounds: MutableState<SentenceBounds?>,
     section: DocumentSection,
     listState: LazyListState,
     totalSections: Int = 1,
@@ -1567,9 +1580,6 @@ private fun ReaderTextContent(
     }
     val activeParagraphKey = "${section.index}_$activeParagraphIndex"
 
-    // Exact active sentence vertical center & span within the active paragraph (zero recompositions!)
-    val activeSentenceLocalY = remember { mutableFloatStateOf(-1f) }
-    val activeSentenceLocalSpan = remember { mutableFloatStateOf(36f) }
     val railState = remember { MarginAcousticRailState() }
     val railGlidePulse = remember { Animatable(0f) }
 
@@ -1653,14 +1663,10 @@ private fun ReaderTextContent(
                     val targetY: Float
                     val targetSpan: Float
                     if (activeItem != null) {
-                        val localSentY = activeSentenceLocalY.floatValue
-                        val rawY = if (localSentY >= 0f) {
-                            activeItem.offset + localSentY
-                        } else {
-                            activeItem.offset + activeItem.size * 0.45f
-                        }
+                        val bounds = sentenceBounds.value
+                        val rawY = activeItem.offset + (bounds?.center ?: activeItem.size * 0.45f)
                         targetY = (rawY + topOverlayPadding.toPx() + layoutInfo.beforeContentPadding).coerceIn(topGuard, botGuard)
-                        targetSpan = activeSentenceLocalSpan.floatValue.coerceIn(22.dp.toPx(), 78.dp.toPx())
+                        targetSpan = (bounds?.height ?: 36f).coerceIn(22.dp.toPx(), 78.dp.toPx())
                     } else {
                         val firstVis = listState.firstVisibleItemIndex
                         targetY = if (activeParagraphIndex < firstVis) topGuard else botGuard
@@ -1789,12 +1795,7 @@ private fun ReaderTextContent(
                         shaderClock = shaderClock,
                         prosodyEnvelope = prosodyEnvelope,
                         reducedMotion = reducedMotion,
-                        onActiveSentenceBounds = { localCenterY, spanH ->
-                            if (isParagraphActive) {
-                                activeSentenceLocalY.floatValue = localCenterY
-                                activeSentenceLocalSpan.floatValue = spanH
-                            }
-                        },
+                        onActiveSentenceBounds = { sentenceBounds.value = it },
                         onSentenceClick = onSentenceClick
                     )
                     if (paragraph.kind == BlockKind.HEADING && paragraph.headingLevel in 1..2) {
@@ -2423,7 +2424,7 @@ private fun ParagraphSpotlightItem(
     shaderClock: ShaderTimeSource,
     prosodyEnvelope: SpeechProsodyEnvelope,
     reducedMotion: Boolean,
-    onActiveSentenceBounds: (centerYInParagraphPx: Float, spanHeightPx: Float) -> Unit,
+    onActiveSentenceBounds: (SentenceBounds) -> Unit,
     onSentenceClick: (Int) -> Unit
 ) {
     val palette = LocalReaderPalette.current
@@ -2545,35 +2546,39 @@ private fun ParagraphSpotlightItem(
     var currentLensBoxes by remember { mutableStateOf<List<SentenceLineBox>>(emptyList()) }
     val lensGlideProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(isParagraphActive, activeChunkIndex, textLayoutResult, chunkCharRanges, reducedMotion) {
-        val layout = textLayoutResult
-        val range = if (isParagraphActive && activeChunkIndex >= 0) chunkCharRanges[activeChunkIndex] else null
-        if (!isParagraphActive || layout == null || range == null) {
+    val range = chunkCharRanges[activeChunkIndex]
+    val targetBoxes by remember(range) {
+        derivedStateOf {
+            val layout = textLayoutResult
+            if (layout == null || range == null) emptyList() else extractSentenceLineBoxes(layout, range)
+        }
+    }
+    LaunchedEffect(activeChunkIndex, topPadPx, targetBoxes) {
+        if (targetBoxes.isNotEmpty()) {
+            latestReportBounds(SentenceBounds(topPadPx + targetBoxes.first().top, topPadPx + targetBoxes.last().bottom))
+        }
+    }
+
+    // Styling the new link causes another text layout. Restarting the glide on that
+    // callback can cancel it at frame zero even though the destination hasn't changed.
+    LaunchedEffect(targetBoxes, reducedMotion) {
+        if (targetBoxes.isEmpty()) {
             previousLensBoxes = emptyList()
             currentLensBoxes = emptyList()
+            return@LaunchedEffect
+        }
+        if (reducedMotion || currentLensBoxes.isEmpty()) {
+            previousLensBoxes = targetBoxes
+            currentLensBoxes = targetBoxes
+            lensGlideProgress.snapTo(1f)
         } else {
-            val extracted = extractSentenceLineBoxes(layout, range)
-            if (extracted.isNotEmpty()) {
-                val minTop = extracted.first().top
-                val maxBot = extracted.last().bottom
-                latestReportBounds(
-                    topPadPx + (minTop + maxBot) * 0.5f,
-                    (maxBot - minTop).coerceAtLeast(20f)
-                )
-            }
-            if (reducedMotion || currentLensBoxes.isEmpty()) {
-                previousLensBoxes = extracted
-                currentLensBoxes = extracted
-                lensGlideProgress.snapTo(1f)
-            } else if (extracted != currentLensBoxes) {
-                previousLensBoxes = currentLensBoxes
-                currentLensBoxes = extracted
-                lensGlideProgress.snapTo(0f)
-                lensGlideProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
-                )
-            }
+            previousLensBoxes = currentLensBoxes
+            currentLensBoxes = targetBoxes
+            lensGlideProgress.snapTo(0f)
+            lensGlideProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
+            )
         }
     }
 
@@ -2714,11 +2719,13 @@ private fun ParagraphSpotlightItem(
                     }
 
                     onDrawBehind {
-                        val targetList = currentLensBoxes
+                        // First layout and reduced motion can paint immediately, before effects run.
+                        val direct = reducedMotion || currentLensBoxes.isEmpty()
+                        val targetList = if (direct) targetBoxes else currentLensBoxes
                         if (!isParagraphActive || targetList.isEmpty()) return@onDrawBehind
 
-                        val prevList = previousLensBoxes.ifEmpty { targetList }
-                        val g = lensGlideProgress.value.coerceIn(0f, 1f)
+                        val prevList = if (direct) targetList else previousLensBoxes.ifEmpty { targetList }
+                        val g = if (direct) 1f else lensGlideProgress.value.coerceIn(0f, 1f)
                         val t = shaderClock.timeSeconds()
                         val energy = prosodyEnvelope.sampleEnergy(t)
                         val native = drawContext.canvas.nativeCanvas
@@ -3154,6 +3161,7 @@ private fun PdfZoomPercentReadout(
  */
 @Composable
 private fun SpatialGlassTransportDock(
+    onMinimize: () -> Unit,
     section: DocumentSection,
     preferences: ReaderPreferences,
     playbackState: PlaybackState,
@@ -3240,8 +3248,8 @@ private fun SpatialGlassTransportDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
         // 3D Hinged Spring Unfold for Inline Machined Flywheel Speed Rotor (layout & layer phase ONLY!)
         if (shouldComposeDial) {
@@ -3278,16 +3286,24 @@ private fun SpatialGlassTransportDock(
             }
         }
 
-        // Wide-Band Live Dual-Ribbon Cubic-Bezier Harmonic Oscilloscope embedded across the dock
-        WideBandHarmonicOscilloscope(
-            palette = palette,
-            speed = preferences.speed,
-            isPlaying = playbackState.isPlaying,
-            isBuffering = playbackState.isBuffering,
-            shaderClock = shaderClock,
-            prosodyEnvelope = prosodyEnvelope,
-            reducedMotion = reducedMotion
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f)) {
+                WideBandHarmonicOscilloscope(
+                    palette = palette,
+                    speed = preferences.speed,
+                    isPlaying = playbackState.isPlaying,
+                    isBuffering = playbackState.isBuffering,
+                    shaderClock = shaderClock,
+                    prosodyEnvelope = prosodyEnvelope,
+                    reducedMotion = reducedMotion
+                )
+            }
+            PlaybackPanelToggle(minimized = false, onClick = onMinimize)
+        }
 
         // Refractive Glass Lens Chapter Scrubber with Sentence Micro-Markers & Floating 3D Callout Badge
         SpatialChapterScrubber(

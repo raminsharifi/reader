@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.window.core.layout.WindowSizeClass
 import com.android.tools.screenshot.PreviewTest
 import com.phonon.reader.ui.adaptive.LocalReaderWindowSize
@@ -43,12 +44,20 @@ fun LibraryPreview() = VisualFixture {
 @PreviewTest
 @PhononAdaptivePreviews
 @Composable
-fun ReaderPreview() = VisualFixture {
+fun ReaderPreview() = ReaderFixture(minimized = false)
+
+@PreviewTest
+@Preview(name = "412dp playing", widthDp = 412, heightDp = 800)
+@Composable
+fun MinimizedReaderPreview() = ReaderFixture(minimized = true)
+
+@Composable
+private fun ReaderFixture(minimized: Boolean) = VisualFixture {
     val edition = PhononVisualFixtures.edition()
     ReaderScreen(
         document = edition.document,
-        preferences = PhononVisualFixtures.preferences,
-        playbackState = PhononVisualFixtures.playback,
+        preferences = PhononVisualFixtures.preferences.copy(playbackPanelMinimized = minimized),
+        playbackState = PhononVisualFixtures.playback.copy(isPlaying = minimized),
         bookmarks = edition.bookmarks,
         pdfBitmap = null,
         pdfRenderFailed = false,
