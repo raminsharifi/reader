@@ -1,0 +1,7 @@
+.build/
+Core/.build/
+DerivedData/
+Native/Artifacts/
+*.xcresult
+xcuserdata/
+.DS_Store

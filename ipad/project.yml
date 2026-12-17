@@ -1,0 +1,101 @@
+name: Phonon
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.0"
+packages:
+  PhononCore:
+    path: Core
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "2"
+    ARCHS: arm64
+    SUPPORTS_MACCATALYST: NO
+targets:
+  Phonon:
+    type: application
+    platform: iOS
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.iOS:
+          enabled: 1
+    sources:
+      - path: App
+        excludes: ["Info.plist"]
+      - path: Native/Bridge
+      - path: ../android/app/src/main/assets/audio_cpp_catalog.json
+        buildPhase: resources
+      - path: ../android/app/src/main/assets/third_party/audiocpp
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: PhononShare
+        embed: true
+      - package: PhononCore
+        product: ReaderCore
+      - sdk: Accelerate.framework
+    postBuildScripts:
+      - name: Embed device Metal kernels and notices
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          if [ "$PLATFORM_NAME" = iphoneos ]; then
+            from="$SRCROOT/Native/Artifacts/iphoneos"
+            to="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+            ditto "$from/mlx.metallib" "$to/mlx.metallib"
+            ditto "$from/CaramelNotices" "$to/CaramelNotices"
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.phonon.reader.ipad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Phonon.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Native/Bridge/PhononAudio.h
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lPhononAudio -lc++"
+        "OTHER_LDFLAGS[sdk=iphoneos*]": "$(inherited) -lPhononAudio -lc++ -lCaramel -framework Metal -framework QuartzCore"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  PhononShare:
+    type: app-extension
+    platform: iOS
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.iOS:
+          enabled: 1
+    sources:
+      - path: Share
+        excludes: ["Info.plist"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.phonon.reader.ipad.share
+        INFOPLIST_FILE: Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Phonon.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  PhononUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Phonon
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.phonon.reader.ipad.uitests
+schemes:
+  Phonon:
+    build:
+      targets:
+        Phonon: all
+        PhononUITests: [test]
+    test:
+      targets: [PhononUITests]

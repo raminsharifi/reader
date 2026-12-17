@@ -1,0 +1,712 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0E0F679EFAA7D09613F86E3B /* ReaderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1CD67E6603FC2E50EB2E5FE /* ReaderModel.swift */; };
+		1311E14471A9D880C388152C /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B835E97E035B7716B5E47BA /* PageViews.swift */; };
+		1C7CD2583C18E3A14618B5C0 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BF4ABFB186FB0E4EC8B24EB8 /* Accelerate.framework */; };
+		2014E05027F9F59FA88099B2 /* PhononAudio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E75B754FD1D503CFBF46736F /* PhononAudio.cpp */; };
+		3558B44C04E9FA0AFD632618 /* PhononShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 142E94AE089123DAFAE68E6B /* PhononShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3CA90FAEEEED2B804CC386B7 /* ReaderCore in Frameworks */ = {isa = PBXBuildFile; productRef = 81EBE5503D596D4B7A4B7978 /* ReaderCore */; };
+		3D7F911EE4378A9731C69758 /* IntelligenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CF7CE2345D85A48750B3D9 /* IntelligenceView.swift */; };
+		47891D7620B7DD7EB67BCD38 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F75147E2A4B58A17DA0517 /* Theme.swift */; };
+		47AD9704DCC32488972C084E /* Narration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BA7B6AF1E4EF8756C23485 /* Narration.swift */; };
+		5709E49632D44D6F44F41252 /* PhononApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F2EB8028CB1186604F9B0F6 /* PhononApp.swift */; };
+		7CA4A46EED03C39EFBEF94C5 /* Documents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0742F3571A53CF32422BE6AA /* Documents.swift */; };
+		8310E24C50A14CEDDDB96C6F /* AudioExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B0AC2AF8651EFF336C73174 /* AudioExport.swift */; };
+		9066704C48A9B91F8DFA246D /* audiocpp in Resources */ = {isa = PBXBuildFile; fileRef = D897013E6A621695122029D0 /* audiocpp */; };
+		B0A1496B89BC0B5AF9839400 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C71F1FA6583F25E6110F4FDB /* Assets.xcassets */; };
+		BBC9FAC23B3E4D3FC74BEDC3 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189BC0C0840FF2B0DE6E2E11 /* ShareViewController.swift */; };
+		DEE3DA76210B9E2DA91643E3 /* ReaderUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D189E620783B5BC512CABDE2 /* ReaderUITests.swift */; };
+		E1A31387B79AA15929181F08 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95053DCC724B08EB7DEF6B6 /* SettingsView.swift */; };
+		F6E0C284F2133938153FDC9D /* audio_cpp_catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 461B4FEBA9C21A5F71F5C72E /* audio_cpp_catalog.json */; };
+		F70E7B5A7CD2643763EA6C5D /* DebugSmoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = 793C88B6C5AB209E62D6A357 /* DebugSmoke.swift */; };
+		F770B72F994C684099D2F684 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A21A34C30CC2624FA6C835 /* LibraryView.swift */; };
+		F92ED8EB8198328FC1BA30D8 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66AC5C4C18CF94F9F8A6D43A /* ReaderView.swift */; };
+		FEBCB4B8CFCE958ADF5F992D /* VoiceAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A9F63D6D16D8C561CBD351 /* VoiceAssets.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0B76DA1D7B4C8FBF83F7317B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A190C9086171311555BC3DAB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 84D7B24AC0242515302304F7;
+			remoteInfo = Phonon;
+		};
+		FFC3C50B36A0A7072E03E32A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A190C9086171311555BC3DAB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6EB3078D2A7EEC6D46E220F3;
+			remoteInfo = PhononShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8C5340E621E6492A73F8839F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				3558B44C04E9FA0AFD632618 /* PhononShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		04F75147E2A4B58A17DA0517 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		0742F3571A53CF32422BE6AA /* Documents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Documents.swift; sourceTree = "<group>"; };
+		10A9F63D6D16D8C561CBD351 /* VoiceAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAssets.swift; sourceTree = "<group>"; };
+		142E94AE089123DAFAE68E6B /* PhononShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PhononShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		189BC0C0840FF2B0DE6E2E11 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		23CF7CE2345D85A48750B3D9 /* IntelligenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceView.swift; sourceTree = "<group>"; };
+		28BA7B6AF1E4EF8756C23485 /* Narration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Narration.swift; sourceTree = "<group>"; };
+		2F2EB8028CB1186604F9B0F6 /* PhononApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhononApp.swift; sourceTree = "<group>"; };
+		461B4FEBA9C21A5F71F5C72E /* audio_cpp_catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = audio_cpp_catalog.json; sourceTree = "<group>"; };
+		66AC5C4C18CF94F9F8A6D43A /* ReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
+		6B835E97E035B7716B5E47BA /* PageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViews.swift; sourceTree = "<group>"; };
+		73EF022FBDAE5CEFB2551129 /* Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Core; path = Core; sourceTree = SOURCE_ROOT; };
+		793C88B6C5AB209E62D6A357 /* DebugSmoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSmoke.swift; sourceTree = "<group>"; };
+		82A21A34C30CC2624FA6C835 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		9B0AC2AF8651EFF336C73174 /* AudioExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioExport.swift; sourceTree = "<group>"; };
+		A7842450BDBBE9DD3A4429F3 /* PhononUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PhononUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF4ABFB186FB0E4EC8B24EB8 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
+		C1CD67E6603FC2E50EB2E5FE /* ReaderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderModel.swift; sourceTree = "<group>"; };
+		C71F1FA6583F25E6110F4FDB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C95053DCC724B08EB7DEF6B6 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		CFDF1278D296E750C7F76422 /* PhononAudio.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PhononAudio.h; sourceTree = "<group>"; };
+		D189E620783B5BC512CABDE2 /* ReaderUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderUITests.swift; sourceTree = "<group>"; };
+		D897013E6A621695122029D0 /* audiocpp */ = {isa = PBXFileReference; lastKnownFileType = folder; name = audiocpp; path = ../android/app/src/main/assets/third_party/audiocpp; sourceTree = SOURCE_ROOT; };
+		E75B754FD1D503CFBF46736F /* PhononAudio.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = PhononAudio.cpp; sourceTree = "<group>"; };
+		F79468377016A00AC46D6E9E /* Phonon.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Phonon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C60CE88F02D495A39F796CAF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3CA90FAEEEED2B804CC386B7 /* ReaderCore in Frameworks */,
+				1C7CD2583C18E3A14618B5C0 /* Accelerate.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		5EE109E996EA2E98693BBF81 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F79468377016A00AC46D6E9E /* Phonon.app */,
+				142E94AE089123DAFAE68E6B /* PhononShare.appex */,
+				A7842450BDBBE9DD3A4429F3 /* PhononUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		65EAB4E7B4C38D82070C5917 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				73EF022FBDAE5CEFB2551129 /* Core */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		74F9C3C8A9ACC64A4B66A90B /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				E75B754FD1D503CFBF46736F /* PhononAudio.cpp */,
+				CFDF1278D296E750C7F76422 /* PhononAudio.h */,
+			);
+			name = Bridge;
+			path = Native/Bridge;
+			sourceTree = "<group>";
+		};
+		96BCDE1644EE9A86F0197DDB /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				D189E620783B5BC512CABDE2 /* ReaderUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		9E15112449D82891AACC21C5 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				C71F1FA6583F25E6110F4FDB /* Assets.xcassets */,
+				9B0AC2AF8651EFF336C73174 /* AudioExport.swift */,
+				793C88B6C5AB209E62D6A357 /* DebugSmoke.swift */,
+				0742F3571A53CF32422BE6AA /* Documents.swift */,
+				23CF7CE2345D85A48750B3D9 /* IntelligenceView.swift */,
+				82A21A34C30CC2624FA6C835 /* LibraryView.swift */,
+				28BA7B6AF1E4EF8756C23485 /* Narration.swift */,
+				6B835E97E035B7716B5E47BA /* PageViews.swift */,
+				2F2EB8028CB1186604F9B0F6 /* PhononApp.swift */,
+				C1CD67E6603FC2E50EB2E5FE /* ReaderModel.swift */,
+				66AC5C4C18CF94F9F8A6D43A /* ReaderView.swift */,
+				C95053DCC724B08EB7DEF6B6 /* SettingsView.swift */,
+				04F75147E2A4B58A17DA0517 /* Theme.swift */,
+				10A9F63D6D16D8C561CBD351 /* VoiceAssets.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B712264563C175485DE6A6A4 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				BF4ABFB186FB0E4EC8B24EB8 /* Accelerate.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		C31FFE73FFEE4506741F61B0 /* Share */ = {
+			isa = PBXGroup;
+			children = (
+				189BC0C0840FF2B0DE6E2E11 /* ShareViewController.swift */,
+			);
+			path = Share;
+			sourceTree = "<group>";
+		};
+		C5308249430A7B205E95AA5D = {
+			isa = PBXGroup;
+			children = (
+				D897013E6A621695122029D0 /* audiocpp */,
+				9E15112449D82891AACC21C5 /* App */,
+				CD3E91FFE6ADD60525774FE0 /* assets */,
+				74F9C3C8A9ACC64A4B66A90B /* Bridge */,
+				65EAB4E7B4C38D82070C5917 /* Packages */,
+				C31FFE73FFEE4506741F61B0 /* Share */,
+				96BCDE1644EE9A86F0197DDB /* UITests */,
+				B712264563C175485DE6A6A4 /* Frameworks */,
+				5EE109E996EA2E98693BBF81 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		CD3E91FFE6ADD60525774FE0 /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				461B4FEBA9C21A5F71F5C72E /* audio_cpp_catalog.json */,
+			);
+			name = assets;
+			path = ../android/app/src/main/assets;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6EB3078D2A7EEC6D46E220F3 /* PhononShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8ED95C227B01DBBD7D4D7868 /* Build configuration list for PBXNativeTarget "PhononShare" */;
+			buildPhases = (
+				FC53558673765011F2E9F7AB /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PhononShare;
+			packageProductDependencies = (
+			);
+			productName = PhononShare;
+			productReference = 142E94AE089123DAFAE68E6B /* PhononShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		84D7B24AC0242515302304F7 /* Phonon */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 584E09A43F71C5C75BEF64E7 /* Build configuration list for PBXNativeTarget "Phonon" */;
+			buildPhases = (
+				6AC3493E14DC5EF1FCF15ADE /* Sources */,
+				6FF38840037015D09B761D8E /* Resources */,
+				C60CE88F02D495A39F796CAF /* Frameworks */,
+				8C5340E621E6492A73F8839F /* Embed Foundation Extensions */,
+				400A721B51A4BC21F75A1A8F /* Embed device Metal kernels and notices */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				07F74E9B6B3629772FDF95F2 /* PBXTargetDependency */,
+			);
+			name = Phonon;
+			packageProductDependencies = (
+				81EBE5503D596D4B7A4B7978 /* ReaderCore */,
+			);
+			productName = Phonon;
+			productReference = F79468377016A00AC46D6E9E /* Phonon.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F005F3EBAD61DB2912110221 /* PhononUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1DBA8E5F55C0631EA5FB29C /* Build configuration list for PBXNativeTarget "PhononUITests" */;
+			buildPhases = (
+				56BD81714BD5DA61D0AD3824 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				083A86F432A4888A4EC8EBC7 /* PBXTargetDependency */,
+			);
+			name = PhononUITests;
+			packageProductDependencies = (
+			);
+			productName = PhononUITests;
+			productReference = A7842450BDBBE9DD3A4429F3 /* PhononUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A190C9086171311555BC3DAB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					6EB3078D2A7EEC6D46E220F3 = {
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
+					};
+					84D7B24AC0242515302304F7 = {
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
+					};
+					F005F3EBAD61DB2912110221 = {
+						TestTargetID = 84D7B24AC0242515302304F7;
+					};
+				};
+			};
+			buildConfigurationList = 29A224228044986691AEF26A /* Build configuration list for PBXProject "Phonon" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = C5308249430A7B205E95AA5D;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				1B53B07786B7C7C2C18FCBEE /* XCLocalSwiftPackageReference "Core" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 5EE109E996EA2E98693BBF81 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				84D7B24AC0242515302304F7 /* Phonon */,
+				6EB3078D2A7EEC6D46E220F3 /* PhononShare */,
+				F005F3EBAD61DB2912110221 /* PhononUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6FF38840037015D09B761D8E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0A1496B89BC0B5AF9839400 /* Assets.xcassets in Resources */,
+				F6E0C284F2133938153FDC9D /* audio_cpp_catalog.json in Resources */,
+				9066704C48A9B91F8DFA246D /* audiocpp in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		400A721B51A4BC21F75A1A8F /* Embed device Metal kernels and notices */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed device Metal kernels and notices";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif [ \"$PLATFORM_NAME\" = iphoneos ]; then\n  from=\"$SRCROOT/Native/Artifacts/iphoneos\"\n  to=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n  ditto \"$from/mlx.metallib\" \"$to/mlx.metallib\"\n  ditto \"$from/CaramelNotices\" \"$to/CaramelNotices\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		56BD81714BD5DA61D0AD3824 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DEE3DA76210B9E2DA91643E3 /* ReaderUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6AC3493E14DC5EF1FCF15ADE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8310E24C50A14CEDDDB96C6F /* AudioExport.swift in Sources */,
+				F70E7B5A7CD2643763EA6C5D /* DebugSmoke.swift in Sources */,
+				7CA4A46EED03C39EFBEF94C5 /* Documents.swift in Sources */,
+				3D7F911EE4378A9731C69758 /* IntelligenceView.swift in Sources */,
+				F770B72F994C684099D2F684 /* LibraryView.swift in Sources */,
+				47AD9704DCC32488972C084E /* Narration.swift in Sources */,
+				1311E14471A9D880C388152C /* PageViews.swift in Sources */,
+				5709E49632D44D6F44F41252 /* PhononApp.swift in Sources */,
+				2014E05027F9F59FA88099B2 /* PhononAudio.cpp in Sources */,
+				0E0F679EFAA7D09613F86E3B /* ReaderModel.swift in Sources */,
+				F92ED8EB8198328FC1BA30D8 /* ReaderView.swift in Sources */,
+				E1A31387B79AA15929181F08 /* SettingsView.swift in Sources */,
+				47891D7620B7DD7EB67BCD38 /* Theme.swift in Sources */,
+				FEBCB4B8CFCE958ADF5F992D /* VoiceAssets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FC53558673765011F2E9F7AB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BBC9FAC23B3E4D3FC74BEDC3 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		07F74E9B6B3629772FDF95F2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6EB3078D2A7EEC6D46E220F3 /* PhononShare */;
+			targetProxy = FFC3C50B36A0A7072E03E32A /* PBXContainerItemProxy */;
+		};
+		083A86F432A4888A4EC8EBC7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 84D7B24AC0242515302304F7 /* Phonon */;
+			targetProxy = 0B76DA1D7B4C8FBF83F7317B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		100689B8817110FD4BD90FEA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Phonon.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Share/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		103F70D2F14DEDA662899DD9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = Phonon.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)";
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = "$(inherited) -lPhononAudio -lc++";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(inherited) -lPhononAudio -lc++ -lCaramel -framework Metal -framework QuartzCore";
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Native/Bridge/PhononAudio.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		898127DDEC021C3039B0205F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = Phonon.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Native/Artifacts/$(PLATFORM_NAME)";
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = "$(inherited) -lPhononAudio -lc++";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(inherited) -lPhononAudio -lc++ -lCaramel -framework Metal -framework QuartzCore";
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Native/Bridge/PhononAudio.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		972C8515E9EDE7D95ABD4F72 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Phonon;
+			};
+			name = Debug;
+		};
+		9EF8D019CC8435244ED73646 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Phonon.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Share/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A6F5CE14BE98E1E67CC461F8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		E42DBDA440B313886C36A00F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		F0FFC16D1985939742B6021D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.phonon.reader.ipad.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Phonon;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		29A224228044986691AEF26A /* Build configuration list for PBXProject "Phonon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E42DBDA440B313886C36A00F /* Debug */,
+				A6F5CE14BE98E1E67CC461F8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		584E09A43F71C5C75BEF64E7 /* Build configuration list for PBXNativeTarget "Phonon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				898127DDEC021C3039B0205F /* Debug */,
+				103F70D2F14DEDA662899DD9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8ED95C227B01DBBD7D4D7868 /* Build configuration list for PBXNativeTarget "PhononShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9EF8D019CC8435244ED73646 /* Debug */,
+				100689B8817110FD4BD90FEA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A1DBA8E5F55C0631EA5FB29C /* Build configuration list for PBXNativeTarget "PhononUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				972C8515E9EDE7D95ABD4F72 /* Debug */,
+				F0FFC16D1985939742B6021D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		1B53B07786B7C7C2C18FCBEE /* XCLocalSwiftPackageReference "Core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Core;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		81EBE5503D596D4B7A4B7978 /* ReaderCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ReaderCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A190C9086171311555BC3DAB /* Project object */;
+}

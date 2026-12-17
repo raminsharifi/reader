@@ -1,0 +1,11 @@
+diff --git a/src/models/pocket_tts/session.cpp b/src/models/pocket_tts/session.cpp
+--- a/src/models/pocket_tts/session.cpp
++++ b/src/models/pocket_tts/session.cpp
+@@ -852,7 +852,6 @@ std::optional<runtime::StreamEvent> PocketTTSSession::next_stream_event() {
+             1,
+             std::move(audio),
+         };
+-        runtime::append_audio_buffer(stream_merged_audio_, chunk);
+
+         runtime::StreamEvent event;
+         event.named_audio_outputs.push_back({
