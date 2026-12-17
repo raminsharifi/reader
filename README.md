@@ -2,9 +2,9 @@
 
 Read EPUBs and PDFs with sentence highlighting, bookmarks, OCR and offline narration. Phonon runs on [Android](android/), [macOS](macos/) and [Linux](gpui/). The [native iPadOS app](ipad/) is available as a source build.
 
-**[Download the Android APK](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.2/Phonon-Reader-1.0.0-debug-arm64-v8a.apk)** · [Release notes and checksum](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) · [Android setup](#android-app)
+**[Download Phonon Reader for macOS, Android, or Linux](https://github.com/raminsharifi/reader/releases/tag/v1.0.0-preview.3)** · [Android setup](#android-app) · [Linux setup](#linux-app)
 
-Version 1.0.0 Debug 2 is a debug-signed prerelease for ARM64 devices running Android 10 or later. Download a voice once before using offline narration.
+The Android APK in Preview 3 is debug-signed for ARM64 devices running Android 10 or later. Download a voice once before using offline narration.
 
 ## Features
 
@@ -165,13 +165,36 @@ open Phonon.xcodeproj
 
 For a physical iPad use `./Native/build.sh iphoneos`. See [build and signing instructions](ipad/README.md), [inference measurements](ipad/PERFORMANCE.md) and the [device profiling runbook](docs/ipad-pro-profiling.md).
 
+## Linux app
+
+Download the **Linux x86-64** archive from [Preview 3](https://github.com/raminsharifi/reader/releases/tag/v1.0.0-preview.3). The archive targets Ubuntu 24.04 or newer and current Arch Linux, including Omarchy. Install the runtime libraries for your system and keep a working Vulkan driver for your GPU.
+
+```sh
+# Ubuntu 24.04+
+sudo apt install libasound2t64 libfontconfig1 libwayland-client0 libxkbcommon0 \
+  libxkbcommon-x11-0 libxcb1 libxcb-render0 libxcb-shape0 libxcb-xfixes0 \
+  libvulkan1 libx11-xcb1 libssl3t64 poppler-utils tesseract-ocr
+
+# Omarchy / Arch Linux
+sudo pacman -S --needed alsa-lib fontconfig wayland libxkbcommon libxkbcommon-x11 \
+  libxcb vulkan-icd-loader libx11 openssl poppler tesseract tesseract-data-eng
+```
+
+Extract the archive and start the app from its extracted folder.
+
+```sh
+./PhononReader.AppDir/AppRun
+```
+
+Poppler improves PDF page previews, and Tesseract provides OCR. Model weights and the optional audio.cpp server are separate downloads. The archive includes the native reader and document engine.
+
 ## Android app
 
 The [Kotlin and Jetpack Compose app](android/) targets Android 16 (API 36) and requires Android 10 (API 29) or later. The APK includes only `arm64-v8a` libraries. Local speech also requires FP16, dot product and i8mm CPU instructions. The [device tests](android/VERIFICATION.md) ran on a Galaxy S26 Ultra with Android 17. EPUB/PDF parsing, rendering, OCR, bookmarks and the library stay on the phone.
 
 ### Install the prerelease
 
-1. Open [Android 1.0.0 Debug 2](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) and download the APK under **Assets**. The release also includes a [SHA-256 checksum](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.2/Phonon-Reader-1.0.0-debug-arm64-v8a.apk.sha256).
+1. Open [Phonon Reader Preview 3](https://github.com/raminsharifi/reader/releases/tag/v1.0.0-preview.3) and download the ARM64 APK under **Assets**. The release includes `SHA256SUMS.txt` for checking downloads.
 2. Open the APK on your phone to install it. Android can update an existing installation in place only if the signing keys match. Uninstalling the app deletes its local library, positions and downloaded voices.
 3. Open **Voice settings**, choose a local profile and tap **Download & use** while connected. You can then read and narrate offline.
 

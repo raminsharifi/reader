@@ -1,0 +1,54 @@
+name: Build Linux release archive
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86-64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/gpui/target
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake clang libclang-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libx11-xcb-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev \
+            libssl-dev libfontconfig1-dev poppler-utils tesseract-ocr xvfb xdotool
+      - name: Build the portable archive and test the reader engine
+        run: |
+          rustup update stable
+          rustup default stable
+          ./build-linux.sh --package
+          cargo test --locked --release --manifest-path gpui/Cargo.toml \
+            -p phonon-gpui --test phonon_gpui_tests
+      - name: Verify Ubuntu and current Arch can open the reader window
+        run: |
+          test_dir="$(mktemp -d)"
+          tar -xzf gpui/dist/phonon-reader-linux-x86_64.tar.gz -C "$test_dir"
+          gpui/packaging/smoke-linux.sh "$test_dir/PhononReader.AppDir"
+          docker run --rm \
+            -v "$test_dir/PhononReader.AppDir:/app:ro" \
+            -v "$PWD/gpui/packaging/smoke-linux.sh:/smoke-linux.sh:ro" \
+            archlinux:base bash -ec '
+              pacman -Syu --noconfirm --needed alsa-lib fontconfig wayland \
+                libxkbcommon libxkbcommon-x11 libxcb libx11 openssl vulkan-icd-loader \
+                vulkan-swrast xorg-server-xvfb xdotool ttf-dejavu
+              bash /smoke-linux.sh /app
+            '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phonon-reader-linux-x86_64
+          path: gpui/dist/phonon-reader-linux-x86_64.tar.gz
+          if-no-files-found: error
