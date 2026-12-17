@@ -1,0 +1,62 @@
+{
+  "fixtureVersion": 1,
+  "contract": "phonon.reader.motion.v1",
+  "timestampUnit": "us",
+  "releases": [
+    {"id":"distance equality","dx":-187.2,"j":0.24,"p":0.24,"v":0,"g":1,"durationMs":269.6,"half":0.62},
+    {"id":"below distance","dx":-187.122,"j":0.2399,"p":0.2399,"v":0,"g":0},
+    {"id":"RTL flick","binding":-1,"dx":62.4,"j":0.08,"p":0.08,"v":2,"velocityTrace":"RTL flick sampled","g":1,"durationMs":204.865,"half":0.59122},
+    {"id":"short max-speed flick","p":0.049,"v":4,"g":0},
+    {"id":"opposing velocity","p":0.42,"v":-1,"g":0,"durationMs":115.323,"half":0.19558},
+    {"id":"projected distance","p":0.30,"v":-0.70,"g":0},
+    {"id":"catch crosses zero then hold","j0":0.60,"dx":624,"j":-0.20,"p":0.20,"v":0,"velocityTrace":"hold after catch","g":0},
+    {"id":"catch commits previous","j0":0.60,"dx":702,"j":-0.30,"p":0.30,"v":0,"g":1},
+    {"id":"opposing velocity equality","p":0.96,"v":-0.85,"g":0},
+    {"id":"flick equality","p":0.05,"v":1.2,"g":1},
+    {"id":"missing neighbor","p":0.80,"v":2,"available":false,"g":0},
+    {"id":"canceled after 90 percent","p":0.95,"v":4,"canceled":true,"g":0}
+  ],
+  "velocities": [
+    {"id":"RTL flick sampled","samples":[[100000,0],[120000,31.2],[140000,62.4]],"releaseUs":140000,"vx":1560},
+    {"id":"hold after catch","samples":[[10000,0],[30000,624],[110000,624]],"releaseUs":110000,"vx":0},
+    {"id":"duplicate timestamp latest wins","samples":[[0,0],[12000,80],[12000,12],[24000,24]],"releaseUs":24000,"vx":1000},
+    {"id":"minimum span excludes 11ms","samples":[[0,0],[11000,99]],"releaseUs":11000,"vx":0},
+    {"id":"stationary equality","samples":[[0,0],[16000,20],[80000,20]],"releaseUs":80000,"vx":0}
+  ],
+  "at100Ms":0.4761177154,
+  "curveTimes":[0,0.25,0.5,0.75,1],
+  "curves":{
+    "linear":[0,0.25,0.5,0.75,1],
+    "out":[0,0.6072203621,0.8778336048,0.9754800679,1],
+    "in":[0,0.0986265614,0.3248146106,0.6300853172,1],
+    "travel":[0,0.356662974,0.8116269503,0.9641299934,1],
+    "blend":[0,0.135307165,0.5,0.864692835,1]
+  },
+  "springs":[
+    {"name":"board","x":0,"g":1,"v":0,"timeMs":100,"value":[0.8153475083,5.9969704998]},
+    {"name":"aim","x":0,"g":1,"v":0,"timeMs":25,"value":[0.2642411177,14.7151776469]},
+    {"name":"contact","x":1,"g":0,"v":0,"timeMs":25,"value":[0.5578254004,-20.0817144134]},
+    {"name":"edge","x":0.5,"g":0,"v":-2,"timeMs":80,"value":[0.1397056481,-3.0118360492]}
+  ],
+  "geometry":{
+    "stage":[1000,800],
+    "halfLeaf":[500,41,4000,656.059,-336.717],
+    "points":[
+      {"q":0.5,"binding":1,"source":[500,400],"projected":[44.268,400]},
+      {"q":0.5,"binding":-1,"source":[500,0],"projected":[955.731854,-35.733350]},
+      {"q":0.25,"binding":-1,"source":[0,400],"projected":[250,400]}
+    ]
+  },
+  "inverse":[
+    {"direction":"next","p":0.25,"source":"A","neighbor":"B"},
+    {"direction":"previous","p":0.75,"source":"B","neighbor":"A"}
+  ],
+  "gradients":[{"paper":"FAF6F0","ink":"282321","b":1,"fraction":0.91,"expected":[0.2307067454,0.2221880881,0.2100406195,0.30]}],
+  "scrub":{"start":900,"end":100,"x":600,"count":5,"r":0.375,"i":2},
+  "hostScenarios":[
+    {"id":"scan and stale OCR","sequence":["fit visible text page A","commit adjacent step to scan B with no sentence","acknowledge B","commit adjacent step to text C","acknowledge C","deliver B OCR result"],"expect":{"navigationCount":2,"finalUnit":"C","forbidden":["preview OCR","fabricated scan highlight","late result replacing C"]}},
+    {"id":"rotate held EPUB preview","sequence":["pause on fragment f in A","track next to 0.5","rotate before release","deliver stale up"],"expect":{"navigationCount":0,"finalUnit":"A","fragment":"f","playback":"paused","overlayCount":0}},
+    {"id":"reduce motion after release","sequence":["pause on fragment f in A","release with decision next B","enable reduced motion mid-settle","acknowledge B","deliver old frame callback"],"expect":{"navigationCount":1,"finalUnit":"B","overlayCount":0}},
+    {"id":"external seek wins pending acknowledgment","sequence":["dispatch step A to B","external jump to C","deliver late result B"],"expect":{"finalUnit":"C","forbidden":["restore A","announce B","repeat B dispatch"]}}
+  ]
+}

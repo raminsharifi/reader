@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "contract": "phonon.reader.motion.v1",
+  "units": {"geometry": "logical", "duration": "ms", "angles": "deg", "velocity": "progress/s", "color": "premultiplied-linear-srgb"},
+  "curves": {
+    "linear": [0, 0, 1, 1], "out": [0.20, 0, 0, 1], "in": [0.40, 0, 1, 1],
+    "travel": [0.32, 0, 0.16, 1], "blend": [0.40, 0, 0.60, 1]
+  },
+  "springs": {
+    "board": {"mass": 1, "stiffness": 576, "damping": 36, "endMs": 400},
+    "aim": {"mass": 1, "stiffness": 1600, "damping": 80, "endMs": 240},
+    "contact": {"mass": 1, "stiffness": 3600, "damping": 120, "endMs": 160},
+    "edge": {"mass": 1, "stiffness": 900, "damping": 60, "endMs": 320}
+  },
+  "springSnap": {"position": 0.001, "velocityPerSecond": 0.01},
+  "input": {
+    "gutterWidthRatio": 0.08, "gutterMinU": 20, "gutterMaxU": 48,
+    "mouseSlopU": 4, "trackpadSlopU": 6, "touchSlopU": 8, "stylusSlopU": 4,
+    "horizontalBias": 1.5, "trackpadSilenceMs": 80, "velocityWindowMs": 80,
+    "velocityMinSpanMs": 12, "stationaryMs": 64, "travelWidthRatio": 0.78,
+    "progressVelocityCap": 4, "thresholdEpsilon": 0.0000001,
+    "reverseVelocity": -0.85, "flickMinProgress": 0.05, "flickVelocity": 1.2,
+    "distanceProgress": 0.24, "lookaheadSeconds": 0.10
+  },
+  "settle": {
+    "complete3d": {"baseMs": 110, "distanceMs": 210, "minMs": 90, "maxMs": 320},
+    "complete2d": {"baseMs": 90, "distanceMs": 160, "minMs": 80, "maxMs": 250},
+    "cancel": {"baseMs": 80, "distanceMs": 150, "minMs": 70, "maxMs": 230},
+    "speedSeconds": 0.24, "tangentCap": 3, "discrete3dMs": 320, "discrete2dMs": 250,
+    "firstRepeatMs": 360, "repeatCadenceMs": 150, "repeatTurnMs": 120
+  },
+  "leaf": {
+    "capDeg": 82, "cameraWidths": 4, "edgeBandU": 12, "edgePeak": 0.16, "edgeDecayProgress": 0.06,
+    "flatShadowMaxU": 18, "flatShadowRatio": 0.035, "flatShadowPeak": 0.14,
+    "flatEdgeU": 1, "flatEdgePeak": 0.36, "castShadowMaxU": 48, "castShadowRatio": 0.09,
+    "castShadowPeak": 0.24, "castShadowPower": 2, "washPeak": 0.06,
+    "creaseRatio": 0.025, "creasePeak": 0.12,
+    "rollMaxU": 32, "rollRatio": 0.055,
+    "rollStops": [
+      {"at": 0, "role": "paper", "alpha": 0},
+      {"at": 0.55, "role": "paper", "alpha": 0.24},
+      {"at": 0.82, "role": "paper", "alpha": 0.48},
+      {"at": 1, "role": "ink", "alpha": 0.12}
+    ]
+  },
+  "library": {
+    "widthBreaksU": [40, 80], "liftU": [1.5, 2.5, 4], "yawDeg": [3, 5, 7],
+    "pitchDeg": [2, 3, 4], "artTravelU": [0.5, 1, 2], "hoverScale": [1.012, 1.018, 1.025],
+    "hoverDelayMs": 40, "scrollQuietMs": 80, "contactLiftLoss": 0.70, "contactScaleLoss": 0.028,
+    "foilOffset": [0.28, 0.24], "foilRadiusWidths": 0.35, "foilPeak": 0.14, "cameraSides": 5,
+    "shadowOffsetBaseU": 1, "shadowSigmaBaseU": 1, "shadowSigmaLift": 0.75,
+    "shadowAlphaBase": 0.12, "shadowAlphaGain": 0.08, "outlineU": 2, "selectMs": 100, "deselectMs": 80
+  },
+  "flight": {
+    "openMs": 440, "returnMs": 340, "statusMs": 120, "exchangeMs": 140, "minVisibleRatio": 0.75,
+    "poseWindow": [0, 0.22], "frameWindow": [0.04, 0.90], "swingWindow": [0.16, 0.76],
+    "coverFadeWindow": [0.52, 0.76], "chromeWindow": [0.56, 0.90], "previewWindow": [0.68, 1],
+    "arcMaxU": 24, "arcHeightRatio": 0.04, "cameraSides": 4, "capDeg": 82,
+    "bindingShadowPeak": 0.22, "bindingShadowRatio": 0.06, "scrimPeak": 0.28
+  },
+  "reading": {
+    "inPlaceMs": 120, "replacementMs": 100, "jumpFollowMs": 180, "nearDistanceHeights": 0.8,
+    "markInitialAlpha": 0.35, "markInMs": 90, "markOutMs": 70,
+    "markExtendXU": 2, "markExtendYU": 1, "markRadiusU": 3, "ruleWidthU": 2, "pdfMarkAlpha": 0.42,
+    "followBand": [0.20, 0.80], "tallBlockHeights": 0.60, "followTargetHeight": 0.32, "followQuietMs": 2000,
+    "headerRuleMs": 240, "bookmarkDownScale": 0.94, "bookmarkSeatStartU": -3, "bookmarkAddMs": 120, "bookmarkRemoveMs": 100,
+    "scrubThumbU": [12, 16], "scrubTargetMinU": 44, "scrubLabelOffsetU": 8, "scrubLabelMs": 80,
+    "scrubThumbnailQuietMs": 100, "scrubSnapMs": 100, "themeMs": 180, "themeAtomicMs": 90
+  },
+  "performance": {"slowIntervals": 2, "slowRatio": 1.5, "recoveryMs": 2000},
+  "tolerances": {"curveX": 0.00001, "progress": 0.001, "geometryU": 0.5, "angleDeg": 0.1, "opacity": 0.01}
+}

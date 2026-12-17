@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:phonon:reader:motion:tokens:1",
+  "title": "Phonon Reader motion tokens v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "contract", "units", "curves", "springs", "springSnap", "input", "settle", "leaf", "library", "flight", "reading", "performance", "tolerances"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "contract": {"const": "phonon.reader.motion.v1"},
+    "units": {"const": {"geometry": "logical", "duration": "ms", "angles": "deg", "velocity": "progress/s", "color": "premultiplied-linear-srgb"}},
+    "curves": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["linear", "out", "in", "travel", "blend"],
+      "properties": {
+        "linear": {"type": "array", "minItems": 4, "maxItems": 4, "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}, {"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}]},
+        "out": {"type": "array", "minItems": 4, "maxItems": 4, "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}, {"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}]},
+        "in": {"type": "array", "minItems": 4, "maxItems": 4, "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}, {"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}]},
+        "travel": {"type": "array", "minItems": 4, "maxItems": 4, "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}, {"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}]},
+        "blend": {"type": "array", "minItems": 4, "maxItems": 4, "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}, {"type": "number", "minimum": 0, "maximum": 1}, {"type": "number"}]}
+      }
+    },
+    "springs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["board", "aim", "contact", "edge"],
+      "properties": {
+        "board": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mass", "stiffness", "damping", "endMs"],
+          "properties": {
+            "mass": {"type": "number", "exclusiveMinimum": 0},
+            "stiffness": {"type": "number", "exclusiveMinimum": 0},
+            "damping": {"type": "number", "minimum": 0},
+            "endMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "aim": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mass", "stiffness", "damping", "endMs"],
+          "properties": {
+            "mass": {"type": "number", "exclusiveMinimum": 0},
+            "stiffness": {"type": "number", "exclusiveMinimum": 0},
+            "damping": {"type": "number", "minimum": 0},
+            "endMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "contact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mass", "stiffness", "damping", "endMs"],
+          "properties": {
+            "mass": {"type": "number", "exclusiveMinimum": 0},
+            "stiffness": {"type": "number", "exclusiveMinimum": 0},
+            "damping": {"type": "number", "minimum": 0},
+            "endMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "edge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mass", "stiffness", "damping", "endMs"],
+          "properties": {
+            "mass": {"type": "number", "exclusiveMinimum": 0},
+            "stiffness": {"type": "number", "exclusiveMinimum": 0},
+            "damping": {"type": "number", "minimum": 0},
+            "endMs": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    "springSnap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position", "velocityPerSecond"],
+      "properties": {
+        "position": {"type": "number", "minimum": 0},
+        "velocityPerSecond": {"type": "number", "minimum": 0}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gutterWidthRatio", "gutterMinU", "gutterMaxU", "mouseSlopU", "trackpadSlopU", "touchSlopU", "stylusSlopU", "horizontalBias", "trackpadSilenceMs", "velocityWindowMs", "velocityMinSpanMs", "stationaryMs", "travelWidthRatio", "progressVelocityCap", "thresholdEpsilon", "reverseVelocity", "flickMinProgress", "flickVelocity", "distanceProgress", "lookaheadSeconds"],
+      "properties": {
+        "gutterWidthRatio": {"type": "number", "minimum": 0},
+        "gutterMinU": {"type": "number", "minimum": 0},
+        "gutterMaxU": {"type": "number", "minimum": 0},
+        "mouseSlopU": {"type": "number", "minimum": 0},
+        "trackpadSlopU": {"type": "number", "minimum": 0},
+        "touchSlopU": {"type": "number", "minimum": 0},
+        "stylusSlopU": {"type": "number", "minimum": 0},
+        "horizontalBias": {"type": "number", "minimum": 0},
+        "trackpadSilenceMs": {"type": "number", "minimum": 0},
+        "velocityWindowMs": {"type": "number", "minimum": 0},
+        "velocityMinSpanMs": {"type": "number", "minimum": 0},
+        "stationaryMs": {"type": "number", "minimum": 0},
+        "travelWidthRatio": {"type": "number", "exclusiveMinimum": 0},
+        "progressVelocityCap": {"type": "number", "minimum": 0},
+        "thresholdEpsilon": {"type": "number", "minimum": 0},
+        "reverseVelocity": {"type": "number"},
+        "flickMinProgress": {"type": "number", "minimum": 0},
+        "flickVelocity": {"type": "number", "minimum": 0},
+        "distanceProgress": {"type": "number", "minimum": 0},
+        "lookaheadSeconds": {"type": "number", "minimum": 0}
+      }
+    },
+    "settle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete3d", "complete2d", "cancel", "speedSeconds", "tangentCap", "discrete3dMs", "discrete2dMs", "firstRepeatMs", "repeatCadenceMs", "repeatTurnMs"],
+      "properties": {
+        "complete3d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baseMs", "distanceMs", "minMs", "maxMs"],
+          "properties": {
+            "baseMs": {"type": "number", "minimum": 0},
+            "distanceMs": {"type": "number", "minimum": 0},
+            "minMs": {"type": "number", "minimum": 0},
+            "maxMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "complete2d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baseMs", "distanceMs", "minMs", "maxMs"],
+          "properties": {
+            "baseMs": {"type": "number", "minimum": 0},
+            "distanceMs": {"type": "number", "minimum": 0},
+            "minMs": {"type": "number", "minimum": 0},
+            "maxMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "cancel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baseMs", "distanceMs", "minMs", "maxMs"],
+          "properties": {
+            "baseMs": {"type": "number", "minimum": 0},
+            "distanceMs": {"type": "number", "minimum": 0},
+            "minMs": {"type": "number", "minimum": 0},
+            "maxMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "speedSeconds": {"type": "number", "minimum": 0},
+        "tangentCap": {"type": "number", "minimum": 0},
+        "discrete3dMs": {"type": "number", "minimum": 0},
+        "discrete2dMs": {"type": "number", "minimum": 0},
+        "firstRepeatMs": {"type": "number", "minimum": 0},
+        "repeatCadenceMs": {"type": "number", "minimum": 0},
+        "repeatTurnMs": {"type": "number", "minimum": 0}
+      }
+    },
+    "leaf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capDeg", "cameraWidths", "edgeBandU", "edgePeak", "edgeDecayProgress", "flatShadowMaxU", "flatShadowRatio", "flatShadowPeak", "flatEdgeU", "flatEdgePeak", "castShadowMaxU", "castShadowRatio", "castShadowPeak", "castShadowPower", "washPeak", "creaseRatio", "creasePeak", "rollMaxU", "rollRatio", "rollStops"],
+      "properties": {
+        "capDeg": {"type": "number", "minimum": 0},
+        "cameraWidths": {"type": "number", "exclusiveMinimum": 0},
+        "edgeBandU": {"type": "number", "minimum": 0},
+        "edgePeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "edgeDecayProgress": {"type": "number", "exclusiveMinimum": 0},
+        "flatShadowMaxU": {"type": "number", "minimum": 0},
+        "flatShadowRatio": {"type": "number", "minimum": 0},
+        "flatShadowPeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "flatEdgeU": {"type": "number", "minimum": 0},
+        "flatEdgePeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "castShadowMaxU": {"type": "number", "minimum": 0},
+        "castShadowRatio": {"type": "number", "minimum": 0},
+        "castShadowPeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "castShadowPower": {"type": "number", "minimum": 0},
+        "washPeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "creaseRatio": {"type": "number", "minimum": 0},
+        "creasePeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "rollMaxU": {"type": "number", "minimum": 0},
+        "rollRatio": {"type": "number", "minimum": 0},
+        "rollStops": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "object", "additionalProperties": false, "required": ["at", "role", "alpha"], "properties": {"at": {"type": "number", "minimum": 0, "maximum": 1}, "role": {"enum": ["paper", "ink"]}, "alpha": {"type": "number", "minimum": 0, "maximum": 1}}}}
+      }
+    },
+    "library": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widthBreaksU", "liftU", "yawDeg", "pitchDeg", "artTravelU", "hoverScale", "hoverDelayMs", "scrollQuietMs", "contactLiftLoss", "contactScaleLoss", "foilOffset", "foilRadiusWidths", "foilPeak", "cameraSides", "shadowOffsetBaseU", "shadowSigmaBaseU", "shadowSigmaLift", "shadowAlphaBase", "shadowAlphaGain", "outlineU", "selectMs", "deselectMs"],
+      "properties": {
+        "widthBreaksU": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}},
+        "liftU": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "yawDeg": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "pitchDeg": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "artTravelU": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "hoverScale": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "hoverDelayMs": {"type": "number", "minimum": 0},
+        "scrollQuietMs": {"type": "number", "minimum": 0},
+        "contactLiftLoss": {"type": "number", "minimum": 0},
+        "contactScaleLoss": {"type": "number", "minimum": 0},
+        "foilOffset": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "foilRadiusWidths": {"type": "number", "minimum": 0},
+        "foilPeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "cameraSides": {"type": "number", "exclusiveMinimum": 0},
+        "shadowOffsetBaseU": {"type": "number", "minimum": 0},
+        "shadowSigmaBaseU": {"type": "number", "minimum": 0},
+        "shadowSigmaLift": {"type": "number", "minimum": 0},
+        "shadowAlphaBase": {"type": "number", "minimum": 0},
+        "shadowAlphaGain": {"type": "number", "minimum": 0},
+        "outlineU": {"type": "number", "minimum": 0},
+        "selectMs": {"type": "number", "minimum": 0},
+        "deselectMs": {"type": "number", "minimum": 0}
+      }
+    },
+    "flight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["openMs", "returnMs", "statusMs", "exchangeMs", "minVisibleRatio", "poseWindow", "frameWindow", "swingWindow", "coverFadeWindow", "chromeWindow", "previewWindow", "arcMaxU", "arcHeightRatio", "cameraSides", "capDeg", "bindingShadowPeak", "bindingShadowRatio", "scrimPeak"],
+      "properties": {
+        "openMs": {"type": "number", "minimum": 0},
+        "returnMs": {"type": "number", "minimum": 0},
+        "statusMs": {"type": "number", "minimum": 0},
+        "exchangeMs": {"type": "number", "minimum": 0},
+        "minVisibleRatio": {"type": "number", "minimum": 0, "maximum": 1},
+        "poseWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "frameWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "swingWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "coverFadeWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "chromeWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "previewWindow": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "arcMaxU": {"type": "number", "minimum": 0},
+        "arcHeightRatio": {"type": "number", "minimum": 0},
+        "cameraSides": {"type": "number", "exclusiveMinimum": 0},
+        "capDeg": {"type": "number", "minimum": 0},
+        "bindingShadowPeak": {"type": "number", "minimum": 0, "maximum": 1},
+        "bindingShadowRatio": {"type": "number", "minimum": 0},
+        "scrimPeak": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inPlaceMs", "replacementMs", "jumpFollowMs", "nearDistanceHeights", "markInitialAlpha", "markInMs", "markOutMs", "markExtendXU", "markExtendYU", "markRadiusU", "ruleWidthU", "pdfMarkAlpha", "followBand", "tallBlockHeights", "followTargetHeight", "followQuietMs", "headerRuleMs", "bookmarkDownScale", "bookmarkSeatStartU", "bookmarkAddMs", "bookmarkRemoveMs", "scrubThumbU", "scrubTargetMinU", "scrubLabelOffsetU", "scrubLabelMs", "scrubThumbnailQuietMs", "scrubSnapMs", "themeMs", "themeAtomicMs"],
+      "properties": {
+        "inPlaceMs": {"type": "number", "minimum": 0},
+        "replacementMs": {"type": "number", "minimum": 0},
+        "jumpFollowMs": {"type": "number", "minimum": 0},
+        "nearDistanceHeights": {"type": "number", "minimum": 0},
+        "markInitialAlpha": {"type": "number", "minimum": 0, "maximum": 1},
+        "markInMs": {"type": "number", "minimum": 0},
+        "markOutMs": {"type": "number", "minimum": 0},
+        "markExtendXU": {"type": "number", "minimum": 0},
+        "markExtendYU": {"type": "number", "minimum": 0},
+        "markRadiusU": {"type": "number", "minimum": 0},
+        "ruleWidthU": {"type": "number", "minimum": 0},
+        "pdfMarkAlpha": {"type": "number", "minimum": 0, "maximum": 1},
+        "followBand": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "tallBlockHeights": {"type": "number", "minimum": 0},
+        "followTargetHeight": {"type": "number", "minimum": 0},
+        "followQuietMs": {"type": "number", "minimum": 0},
+        "headerRuleMs": {"type": "number", "minimum": 0},
+        "bookmarkDownScale": {"type": "number", "minimum": 0},
+        "bookmarkSeatStartU": {"type": "number"},
+        "bookmarkAddMs": {"type": "number", "minimum": 0},
+        "bookmarkRemoveMs": {"type": "number", "minimum": 0},
+        "scrubThumbU": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}},
+        "scrubTargetMinU": {"type": "number", "minimum": 0},
+        "scrubLabelOffsetU": {"type": "number", "minimum": 0},
+        "scrubLabelMs": {"type": "number", "minimum": 0},
+        "scrubThumbnailQuietMs": {"type": "number", "minimum": 0},
+        "scrubSnapMs": {"type": "number", "minimum": 0},
+        "themeMs": {"type": "number", "minimum": 0},
+        "themeAtomicMs": {"type": "number", "minimum": 0}
+      }
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slowIntervals", "slowRatio", "recoveryMs"],
+      "properties": {
+        "slowIntervals": {"type": "number", "minimum": 0},
+        "slowRatio": {"type": "number", "minimum": 0},
+        "recoveryMs": {"type": "number", "minimum": 0}
+      }
+    },
+    "tolerances": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["curveX", "progress", "geometryU", "angleDeg", "opacity"],
+      "properties": {
+        "curveX": {"type": "number", "minimum": 0},
+        "progress": {"type": "number", "minimum": 0},
+        "geometryU": {"type": "number", "minimum": 0},
+        "angleDeg": {"type": "number", "minimum": 0},
+        "opacity": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}
