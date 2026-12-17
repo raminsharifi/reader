@@ -51,7 +51,9 @@ public struct PlaybackProgressIndicator: View {
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: isSelectionProgress
+                            colors: style.palette.theme == .light
+                                ? [style.palette.progressAccent.color, style.palette.primary.color]
+                                : isSelectionProgress
                                 ? [style.palette.playbackAccent.color, style.palette.foilAccent.color]
                                 : [style.palette.accent.color, style.palette.auroraSecondary.color, style.palette.foilAccent.color],
                             startPoint: .leading,

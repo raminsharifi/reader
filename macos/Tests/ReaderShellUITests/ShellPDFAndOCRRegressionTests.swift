@@ -15,13 +15,13 @@ import SwiftUI
 import Testing
 
 extension ReaderShellUITestSuites {
-@Suite("Shell Real PDF Rendering, Resume, Obsidian Dark Highlight & Offline Vision OCR", .serialized)
+@Suite("Shell Real PDF Rendering, Resume, Warm Editorial Highlight & Offline Vision OCR", .serialized)
 @MainActor
 struct ShellPDFAndOCRRegressionTests {
-    // MARK: - Scenario 3: Real PDF Rendering, Position Resume & Obsidian Dark Theme Highlight
+    // MARK: - Scenario 3: Real PDF Rendering, Position Resume & Warm Editorial Theme Highlight
 
-    @Test("Scenario 3: Real multi-sentence PDF restores second sentence across ReaderAppSession relaunch, renders page preview, and preserves Obsidian Dark (#0E1617) background and mint (#85E5CA) narration highlight")
-    func realPDFRenderingResumeAndObsidianDarkHighlight() async throws {
+    @Test("Scenario 3: Real multi-sentence PDF restores second sentence across ReaderAppSession relaunch, renders page preview, and preserves Warm Editorial background and narration highlight")
+    func realPDFRenderingResumeAndWarmEditorialHighlight() async throws {
         let temp = try ShellTemporaryWorkspace(prefix: "ShellScenario3")
         defer { temp.cleanup() }
 
@@ -46,7 +46,7 @@ struct ShellPDFAndOCRRegressionTests {
 
         await shell1.startSessionIfNeeded()
         #expect(shell1.appModel.isWorkerReady)
-        #expect(shell1.appModel.preferences.theme == .dark)
+        #expect(shell1.appModel.preferences.theme == .light)
 
         let open1 = await shell1.handleFileImporterResult(.success(pdfURL))
         #expect(open1.isAccepted)
@@ -83,7 +83,7 @@ struct ShellPDFAndOCRRegressionTests {
 
         await shell2.startSessionIfNeeded()
         #expect(shell2.appModel.isWorkerReady)
-        #expect(shell2.appModel.preferences.theme == .dark)
+        #expect(shell2.appModel.preferences.theme == .light)
         hosted.layoutAndSettle(passes: 4)
 
         // Resume the second session via the featured Resume button on the hosted ReaderWelcomeView
@@ -123,15 +123,15 @@ struct ShellPDFAndOCRRegressionTests {
         #expect(renderedBothPanes)
         #expect(hosted.accessibilityElement(identifier: WorkspaceAccessibilityID.pdfPane) != nil)
 
-        // Verify Obsidian Emerald (#0B1214) background and mint-jade (#6EE7B7) narration highlight on hosted ReaderPlatformTextView
+        // Verify the default Warm Editorial background and narration highlight on hosted ReaderPlatformTextView
         let textView = try #require(hosted.findSubviews(ofType: ReaderPlatformTextView.self).first)
-        let obsidian = ReaderColorPalette.obsidianDark
-        #expect(obsidian.background == ThemeColor(hex: "#0B1214"))
-        #expect(obsidian.playbackAccent == ThemeColor(hex: "#6EE7B7"))
-        #expect(textView.themeStyle.theme == .dark)
-        #expect(textView.themeStyle.palette.readerBackground == ThemeColor(hex: "#0B1214"))
-        #expect(textView.themeStyle.palette.playbackAccent == ThemeColor(hex: "#6EE7B7"))
-        #expect(Self.colorsMatch(textView.backgroundColor, obsidian.readerBackground.nsColor))
+        let editorial = ReaderColorPalette.light
+        #expect(editorial.background == ThemeColor(hex: "#FAF6F0"))
+        #expect(editorial.playbackAccent == ThemeColor(hex: "#70402E"))
+        #expect(textView.themeStyle.theme == .light)
+        #expect(textView.themeStyle.palette.readerBackground == ThemeColor(hex: "#FAF6F0"))
+        #expect(textView.themeStyle.palette.playbackAccent == ThemeColor(hex: "#70402E"))
+        #expect(Self.colorsMatch(textView.backgroundColor, editorial.readerBackground.nsColor))
 
         let chunk1Range = try #require(textView.preparedLayout.range(forChunkIndex: 1))
         let attrs = textView.layoutManager?.temporaryAttributes(
@@ -140,8 +140,8 @@ struct ShellPDFAndOCRRegressionTests {
         )
         let highlightBg = attrs?[.backgroundColor] as? NSColor
         let highlightAccent = attrs?[.underlineColor] as? NSColor
-        #expect(highlightBg != nil && Self.colorsMatch(highlightBg!, obsidian.highlightBackground.nsColor))
-        #expect(highlightAccent != nil && Self.colorsMatch(highlightAccent!, obsidian.playbackAccent.nsColor))
+        #expect(highlightBg != nil && Self.colorsMatch(highlightBg!, editorial.highlightBackground.nsColor))
+        #expect(highlightAccent != nil && Self.colorsMatch(highlightAccent!, editorial.playbackAccent.nsColor))
 
         _ = await session2.shutdown()
     }

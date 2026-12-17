@@ -388,7 +388,17 @@ public enum ReaderLaunchResolver: Sendable {
             resolvedLibraryPath: resolvedLibraryPath
         )
 
-        if let embedded = resolveEmbeddedWorker(
+        let resolvedBackendDir = resolveBackendDirectory(options: options)
+        let resolvedPython = resolvePythonExecutable(
+            options: options,
+            backendDirectory: resolvedBackendDir,
+            fileManager: fileManager
+        )
+
+        // Caramel-2 uses MLX in the local Python runtime on Apple Silicon.
+        let useCaramelRuntime = mergedAdditionalEnvironment["PHONON_DEFAULT_SPEECH_MODEL"] == "naklecha/caramel-2"
+            && resolvedPython.map { fileManager.isExecutableFile(atPath: $0.path) } == true
+        if !useCaramelRuntime, let embedded = resolveEmbeddedWorker(
             options: options,
             resolvedLibraryPath: resolvedLibraryPath,
             mergedAdditionalEnvironment: mergedAdditionalEnvironment,
@@ -396,13 +406,6 @@ public enum ReaderLaunchResolver: Sendable {
         ) {
             return embedded
         }
-
-        let resolvedBackendDir = resolveBackendDirectory(options: options)
-        let resolvedPython = resolvePythonExecutable(
-            options: options,
-            backendDirectory: resolvedBackendDir,
-            fileManager: fileManager
-        )
 
         let config = WorkerConfiguration(
             backendDirectory: resolvedBackendDir,

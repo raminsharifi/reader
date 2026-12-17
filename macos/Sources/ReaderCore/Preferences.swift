@@ -21,7 +21,7 @@ public enum ReaderTheme: String, Hashable, Codable, Sendable, CaseIterable {
         case .matcha: "Kyoto Moss & Gold"
         case .nordic: "Nordic Glacier"
         case .sepia: "Illuminated Vellum"
-        case .light: "Atelier Porcelain"
+        case .light: "Warm Editorial"
         }
     }
 
@@ -35,7 +35,7 @@ public enum ReaderTheme: String, Hashable, Codable, Sendable, CaseIterable {
         case .matcha: "Matcha"
         case .nordic: "Nordic"
         case .sepia: "Vellum"
-        case .light: "Porcelain"
+        case .light: "Editorial"
         }
     }
 
@@ -49,7 +49,7 @@ public enum ReaderTheme: String, Hashable, Codable, Sendable, CaseIterable {
         case .matcha: "Cedar-moss night & kintsugi gold"
         case .nordic: "Frosted arctic mist & borealis emerald"
         case .sepia: "Gilded parchment & antique gold-leaf"
-        case .light: "Alabaster paper & studio ultramarine"
+        case .light: "Ivory paper, terracotta & mocha"
         }
     }
 
@@ -192,7 +192,7 @@ public struct ReaderPreferences: Hashable, Codable, Sendable {
     public let speechModelVoice: String
 
     public init(
-        theme: ReaderTheme = .dark,
+        theme: ReaderTheme = .light,
         fontSize: Int = ReaderPreferences.defaultFontSize,
         voice: String = ReaderPreferences.defaultVoice,
         speed: Double = ReaderPreferences.defaultSpeed,
@@ -307,7 +307,7 @@ public struct ReaderPreferences: Hashable, Codable, Sendable {
 
     init(from decoder: any Decoder, recoverNonPositiveSpeed: Bool) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.theme = try container.decodeIfPresent(ReaderTheme.self, forKey: .theme) ?? .dark
+        self.theme = try container.decodeIfPresent(ReaderTheme.self, forKey: .theme) ?? .light
 
         let decodedFontSize = try container.decodeIfPresent(Int.self, forKey: .fontSize) ?? Self.defaultFontSize
         guard Self.isValidFontSize(decodedFontSize) else {

@@ -696,7 +696,7 @@ impl PhononReaderApp {
                                             .text_xs()
                                             .cursor_pointer()
                                             .when(selected, |s| {
-                                                s.bg(tokens.accent())
+                                                s.bg(tokens.primary())
                                                     .text_color(tokens.accent_fg())
                                             })
                                             .when(!selected, |s| s.text_color(tokens.text_muted()))
@@ -1222,7 +1222,7 @@ impl PhononReaderApp {
                                                     .px_4()
                                                     .py_2()
                                                     .rounded_lg()
-                                                    .bg(tokens.accent())
+                                                    .bg(tokens.primary())
                                                     .text_color(tokens.accent_fg())
                                                     .text_sm()
                                                     .cursor_pointer()
@@ -1471,7 +1471,7 @@ impl PhononReaderApp {
                                                                 .h_full()
                                                                 .w(relative(progress.max(0.03)))
                                                                 .rounded_full()
-                                                                .bg(tokens.accent()),
+                                                                .bg(tokens.progress_accent()),
                                                         ),
                                                 )
                                                 .child(
@@ -1489,7 +1489,7 @@ impl PhononReaderApp {
                                                                 .px_4()
                                                                 .py_1p5()
                                                                 .rounded_md()
-                                                                .bg(tokens.accent())
+                                                                .bg(tokens.primary())
                                                                 .text_color(tokens.accent_fg())
                                                                 .text_sm()
                                                                 .cursor_pointer()
@@ -2040,7 +2040,7 @@ impl PhononReaderApp {
                             .px_3()
                             .py_1p5()
                             .rounded_md()
-                            .bg(tokens.accent())
+                            .bg(tokens.primary())
                             .text_color(tokens.accent_fg())
                             .text_xs()
                             .cursor_pointer()
@@ -2293,7 +2293,7 @@ impl PhononReaderApp {
                                             .px_3()
                                             .py_1p5()
                                             .rounded_md()
-                                            .bg(tokens.accent())
+                                            .bg(tokens.primary())
                                             .text_color(tokens.accent_fg())
                                             .text_xs()
                                             .cursor_pointer()
@@ -2746,7 +2746,7 @@ impl PhononReaderApp {
                             .px_4()
                             .py_1p5()
                             .rounded_md()
-                            .bg(tokens.accent())
+                            .bg(tokens.primary())
                             .text_color(tokens.accent_fg())
                             .text_xs()
                             .cursor_pointer()
@@ -3004,7 +3004,7 @@ impl PhononReaderApp {
                                             .h_full()
                                             .w(relative(if muted { 0.0 } else { volume }))
                                             .rounded_full()
-                                            .bg(tokens.accent()),
+                                            .bg(tokens.progress_accent()),
                                     ),
                             )
                             .child(
@@ -3404,7 +3404,7 @@ impl PhononReaderApp {
                                             .px_3p5()
                                             .py_1p5()
                                             .rounded_md()
-                                            .bg(tokens.accent())
+                                            .bg(tokens.primary())
                                             .text_color(tokens.accent_fg())
                                             .text_xs()
                                             .cursor_pointer()
@@ -3725,7 +3725,7 @@ impl PhononReaderApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(tokens.accent())
+                                    .bg(tokens.primary())
                                     .text_color(tokens.accent_fg())
                                     .text_xs()
                                     .cursor_pointer()
@@ -3934,7 +3934,7 @@ impl PhononReaderApp {
                                                         .h_full()
                                                         .w(relative(prog.clamp(0.0, 1.0)))
                                                         .rounded_full()
-                                                        .bg(tokens.accent()),
+                                                        .bg(tokens.progress_accent()),
                                                 ),
                                         )
                                     })
@@ -4061,7 +4061,7 @@ impl PhononReaderApp {
                                                 .h_full()
                                                 .w(relative(frac))
                                                 .rounded_full()
-                                                .bg(tokens.accent()),
+                                                .bg(tokens.progress_accent()),
                                         ),
                                 )
                                 .child(
@@ -4109,7 +4109,7 @@ impl PhononReaderApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(tokens.accent())
+                                    .bg(tokens.primary())
                                     .text_color(tokens.accent_fg())
                                     .text_xs()
                                     .cursor_pointer()

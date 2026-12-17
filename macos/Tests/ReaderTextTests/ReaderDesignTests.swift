@@ -69,12 +69,18 @@ struct ReaderDesignTests {
         #expect(sepia.auroraPrimary.hexString == "#D97706")
 
         let light = ReaderTheme.light.palette()
-        #expect(light.displayName == "Atelier Porcelain")
+        #expect(light.displayName == "Warm Editorial")
         #expect(light.colorScheme == .light)
-        #expect(light.readerBackground.hexString == "#F7F8FC")
-        #expect(light.readerForeground.hexString == "#141724")
-        #expect(light.accent.hexString == "#2563EB")
-        #expect(light.accentSecondary.hexString == "#7C3AED")
+        #expect(light.background.hexString == "#FAF6F0")
+        #expect(light.surface.hexString == "#E8D8C8")
+        #expect(light.primary.hexString == "#805747")
+        #expect(light.progressAccent.hexString == "#C17C60")
+        #expect(light.text.hexString == "#282321")
+        #expect(light.readerBackground == light.background)
+        #expect(light.readerForeground == light.text)
+        #expect(light.accent.hexString == "#785040")
+        #expect(light.accentSecondary.hexString == "#694234")
+        #expect(light.accentForeground.contrastRatio(against: light.primary) >= 4.5)
     }
 
     @Test("All 8 themes satisfy strict WCAG AA/AAA contrast targets across standard and increased contrast modes")

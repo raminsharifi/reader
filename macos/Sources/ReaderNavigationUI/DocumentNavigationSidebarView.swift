@@ -126,7 +126,7 @@ public struct DocumentNavigationSidebarView: View {
                                     .padding(.vertical, 1)
                                     .background(
                                         Capsule(style: .continuous)
-                                            .fill(isSelected ? palette.accent.color : palette.surface.color)
+                                            .fill(isSelected ? palette.primary.color : palette.surface.color)
                                     )
                             }
                         }
@@ -167,7 +167,7 @@ public struct DocumentNavigationSidebarView: View {
                 if let anchor = anchors[selectedTab] {
                     let bounds = geometry[anchor]
                     Capsule()
-                        .fill(palette.accent.color)
+                        .fill(palette.progressAccent.color)
                         .frame(width: bounds.width, height: bounds.height)
                         .position(x: bounds.midX, y: bounds.midY)
                         .animation($style.glide, value: selectedTab)

@@ -33,7 +33,7 @@ _SQLITE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
 _SQLITE_HEADER_MAGIC = b"SQLite format 3\x00"
 
 DEFAULT_PREFERENCES: dict[str, Any] = {
-    "theme": "dark",
+    "theme": "light",
     "font_size": 16,
     "voice": "Easton",
     "speed": 1.0,

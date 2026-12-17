@@ -141,7 +141,7 @@ MainWindow::MainWindow(const QString &initialPath, QWidget *parent)
     resize(1300, 820);
     setMinimumSize(980, 600);
     prefs_ = {
-        {"theme", "dark"}, {"font_size", 16}, {"voice", "Easton"},
+        {"theme", "light"}, {"font_size", 16}, {"voice", "Easton"},
         {"speed", 1.0}, {"volume", 1.0}, {"pdf_view_mode", "split"},
         {"auto_advance_sections", true}, {"auto_ocr_scanned_pdf", false},
     };
@@ -245,6 +245,7 @@ QWidget *MainWindow::buildHeader()
     themes_->setObjectName("ThemeSelector");
     for (const auto &id : themeIds)
         themes_->addItem(Theme::get(id).label, id);
+    themes_->setCurrentIndex(themes_->findData(prefs_.value("theme").toString()));
     row->addWidget(themes_);
     connect(themes_, &QComboBox::currentIndexChanged, this, [this] {
         setPreference("theme", themes_->currentData().toString());

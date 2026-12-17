@@ -838,7 +838,7 @@ private fun Studio3DPillButton(
                 onClick = onClick
             )
             .clip(pillShape)
-            .background(if (primary) palette.accent else palette.surfaceAlt.copy(alpha = 0.9f))
+            .background(if (primary) palette.primary else palette.surfaceAlt.copy(alpha = 0.9f))
             .border(
                 width = 1.dp,
                 color = if (primary) Color.White.copy(alpha = 0.25f) else palette.glassBorder,
@@ -1086,13 +1086,13 @@ private fun HeroLevitatingResumeStage(
                                             style = android.graphics.Paint.Style.STROKE
                                             strokeWidth = stroke
                                             strokeCap = android.graphics.Paint.Cap.ROUND
-                                            color = pedestalColor.toArgb()
+                                            color = palette.coverProgressColor(pedestalColor).toArgb()
                                         }
                                         val jewelHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                                             color = pedestalColor.copy(alpha = 0.38f).toArgb()
                                         }
                                         val jewelCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                                            color = pedestalColor.toArgb()
+                                            color = palette.coverProgressColor(pedestalColor).toArgb()
                                         }
                                         val jewelSpecPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                                             color = Color.White.toArgb()
@@ -1162,7 +1162,7 @@ private fun HeroLevitatingResumeStage(
                                 onClick = onResumeOrStart
                             )
                             .clip(CircleShape)
-                            .background(palette.playbackAccent)
+                            .background(palette.playbackFill)
                             .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
                             .padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1722,7 +1722,7 @@ private fun SpatialVaultBookCard(
 ) {
     val palette = LocalReaderPalette.current
     val coverAsset = rememberCoverVisualAsset(coverFile, palette.accent)
-    val accentGlow = coverAsset?.dominantColor ?: palette.playbackAccent
+    val accentGlow = palette.coverProgressColor(coverAsset?.dominantColor)
 
     val progress = entry.readingProgress.toFloat()
 

@@ -114,9 +114,9 @@ QPushButton:pressed {
 }
 
 QPushButton:checked {
-    background-color: @accent@;
+    background-color: @primary@;
     color: @accent_fg@;
-    border-color: @accent@;
+    border-color: @primary@;
     font-weight: 600;
 }
 
@@ -127,9 +127,9 @@ QPushButton:disabled {
 }
 
 QPushButton[variant="primary"] {
-    background-color: @accent@;
+    background-color: @primary@;
     color: @accent_fg@;
-    border: 1px solid @accent@;
+    border: 1px solid @primary@;
     font-weight: 600;
 }
 
@@ -430,7 +430,7 @@ QListWidget#RecentBooks { border-radius: 14px; padding: 6px; font-size: 15px; }
 QListWidget#RecentBooks::item { padding: 13px 16px; }
 QPushButton#PlayPause { border-radius: 16px; padding: 9px 14px; }
 QProgressBar#SectionProgress { border: none; background: @border@; border-radius: 2px; }
-QProgressBar#SectionProgress::chunk { background: @accent@; border-radius: 2px; }
+QProgressBar#SectionProgress::chunk { background: @progress@; border-radius: 2px; }
 QPushButton:focus, QComboBox:focus, QListWidget:focus, QTreeWidget:focus { border-color: @accent@; }
 
 QPushButton[transport="true"] { font-size: 20px; padding: 0; border-radius: 12px; }

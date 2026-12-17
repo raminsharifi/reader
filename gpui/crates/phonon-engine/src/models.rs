@@ -493,7 +493,7 @@ fn default_volume() -> f64 {
 }
 
 fn default_theme() -> String {
-    "dark".to_string()
+    "light".to_string()
 }
 
 fn default_font_size() -> u32 {

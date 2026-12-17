@@ -70,8 +70,7 @@ final class ReaderModel {
         }
         do {
             index = try disk.load()
-            if !disk.hasSavedIndex, VoiceAssets.supportsCaramel,
-               voices.installed(.caramel, voice: "caramel-2-female") {
+            if !disk.hasSavedIndex, VoiceAssets.supportsCaramel {
                 index.preferences.profile = .caramel
             }
         } catch {

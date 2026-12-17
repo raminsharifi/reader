@@ -33,7 +33,7 @@ struct ReadingAppearanceHostedTests {
 
         #expect(HostedControlsFixture.accessibilityLabel(of: darkButton) == "Obsidian Emerald")
         #expect(HostedControlsFixture.accessibilityValueString(of: darkButton) == "Selected")
-        #expect(HostedControlsFixture.accessibilityLabel(of: lightButton) == "Atelier Porcelain")
+        #expect(HostedControlsFixture.accessibilityLabel(of: lightButton) == "Warm Editorial")
         #expect(HostedControlsFixture.accessibilityValueString(of: lightButton) == "Not selected")
         #expect(HostedControlsFixture.accessibilityLabel(of: sepiaButton) == "Illuminated Vellum")
         #expect(HostedControlsFixture.accessibilityValueString(of: sepiaButton) == "Not selected")

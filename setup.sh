@@ -37,6 +37,11 @@ echo "==> Installing the headless document and speech backend..."
 echo "==> Pre-downloading gradium/phonon-31m-en (q8, ~64.5 MB) and Easton voice for offline Mac use..."
 (cd "$BACKEND_DIR" && uv run python scripts/prefetch_model.py "$@")
 
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+  echo "==> Installing the default Caramel-2 voice model for offline Mac use..."
+  (cd "$BACKEND_DIR" && uv run --locked --inexact python -m app.speech_models naklecha/caramel-2)
+fi
+
 echo ""
 echo "==> Setup complete!"
 echo "    1. Run ./run_gui.sh [optional_book.epub|doc.pdf] to launch the standalone Desktop EPUB & PDF Reader GUI."

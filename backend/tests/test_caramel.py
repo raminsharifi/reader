@@ -17,7 +17,7 @@ def snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(speech_models.get_settings(), "reader_tts_device", "auto")
     monkeypatch.setattr(caramel2, "supported", lambda: True)
     monkeypatch.setattr(caramel2, "ASSETS", dict.fromkeys(caramel2.ASSETS, 1))
-    path = Path(speech_models._caramel_model().path)
+    path = Path(speech_models.caramel_model().path)
     path.mkdir(parents=True)
     for name in caramel2.ASSETS:
         (path / name).write_bytes(b"x")
@@ -85,3 +85,27 @@ def test_caramel_extension_and_private_server(snapshot, monkeypatch):
         assert rendered[-1] == caramel2.VOICES[1]
         with wave.open(io.BytesIO(response.content)) as wav:
             assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 1, 2)
+
+
+def test_mac_desktop_initializes_caramel_and_retains_voice_and_explicit_reset(snapshot, tmp_path, monkeypatch):
+    from desktop_reader import worker
+    from desktop_reader.library_store import LibraryStore
+
+    library = LibraryStore(tmp_path / "desktop.json")
+    monkeypatch.setenv("PHONON_DEFAULT_SPEECH_MODEL", caramel2.REPO)
+    monkeypatch.setattr(worker, "detect_ocr_engines", lambda: [])
+    monkeypatch.setattr(worker, "has_local_weights", lambda: False)
+    reader = worker.DocumentService(library)
+
+    initial = reader.execute("init", {})
+    assert initial["preferences"]["theme"] == "light"
+    assert initial["preferences"]["speech_model"]["repo"] == caramel2.REPO
+    assert initial["preferences"]["speech_model_voice"] == "default"
+    assert initial["selected_model_cached"]
+    reader.execute("preferences", {"speech_model_voice": caramel2.VOICES[1]})
+    persisted = worker.DocumentService(LibraryStore(library.storage_path)).execute("init", {})["preferences"]
+    assert persisted["speech_model_voice"] == caramel2.VOICES[1]
+    assert persisted["speech_model"]["repo"] == caramel2.REPO
+
+    reader.execute("configure_speech", {"backend": "", "repo": ""})
+    assert reader.execute("init", {})["preferences"]["speech_model"] == {}

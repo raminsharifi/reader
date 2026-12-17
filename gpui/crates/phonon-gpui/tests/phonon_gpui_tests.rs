@@ -102,13 +102,16 @@ fn eight_art_directed_theme_palettes_serde_fallback_and_wcag_contrast() {
 
     let light = ReaderTheme::Light.palette();
     assert_eq!(ReaderTheme::Light.as_id(), "light");
-    assert_eq!(ReaderTheme::Light.full_name(), "Atelier Porcelain");
-    assert_eq!(light.canvas_hex, 0xF7F8FC);
-    assert_eq!(light.accent_hex, 0x1D56D8);
-    assert_eq!(light.accent_hover_hex, 0x1844B0);
-    assert_eq!(light.accent_fg_hex, 0xFFFFFF);
-    assert_eq!(light.accent_secondary_hex, 0x7C3AED);
-    assert_eq!(light.text_primary_hex, 0x141724);
+    assert_eq!(ReaderTheme::Light.full_name(), "Warm Editorial");
+    assert_eq!(light.canvas_hex, 0xFAF6F0);
+    assert_eq!(light.card_hex, 0xE8D8C8);
+    assert_eq!(light.primary(), gpui::rgb(0x805747));
+    assert_eq!(light.progress_accent(), gpui::rgb(0xC17C60));
+    assert_eq!(light.accent_hex, 0x785040);
+    assert_eq!(light.accent_hover_hex, 0x694234);
+    assert_eq!(light.accent_fg_hex, 0xFAF6F0);
+    assert_eq!(light.accent_secondary_hex, 0x694234);
+    assert_eq!(light.text_primary_hex, 0x282321);
 
     // WCAG contrast & rich graphic token verification across all 8 palettes
     for theme in ReaderTheme::ALL {
@@ -202,8 +205,12 @@ fn eight_art_directed_theme_palettes_serde_fallback_and_wcag_contrast() {
         assert_eq!(decoded, theme);
     }
 
-    // Graceful serde fallback to Dark for unknown legacy strings & null
-    for legacy in ["\"legacy-midnight\"", "\"unknown_v0\"", "\"\"", "null"] {
+    assert_eq!(ReaderTheme::default(), ReaderTheme::Light);
+    let unset: ReaderTheme = serde_json::from_str("null").expect("load unset theme");
+    assert_eq!(unset, ReaderTheme::Light);
+
+    // Preserve the fallback for unknown legacy strings.
+    for legacy in ["\"legacy-midnight\"", "\"unknown_v0\"", "\"\""] {
         let fallback: ReaderTheme =
             serde_json::from_str(legacy).expect("graceful fallback deserialize");
         assert_eq!(fallback, ReaderTheme::Dark, "legacy input {legacy}");

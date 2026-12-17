@@ -16,6 +16,14 @@ public enum ReaderContrastMode: String, Hashable, Sendable, CaseIterable {
     }
 }
 
+private enum WarmEditorial {
+    static let background = ThemeColor(hex: "#FAF6F0")
+    static let surface = ThemeColor(hex: "#E8D8C8")
+    static let accent = ThemeColor(hex: "#C17C60")
+    static let primary = ThemeColor(hex: "#805747")
+    static let textPrimary = ThemeColor(hex: "#282321")
+}
+
 /// Complete art-directed semantic color palette with multi-tone creative graphic tokens
 /// and WCAG AA/AAA-validated standard and increased-contrast adaptations across all 8 themes.
 public struct ReaderColorPalette: Hashable, Sendable {
@@ -125,7 +133,15 @@ public struct ReaderColorPalette: Hashable, Sendable {
     }
 
     // Derived reading-surface semantic roles matching `reader_view.cpp` and `reader.qss`
-    public var selectionBackground: ThemeColor { accent }
+    /// Filled actions and non-text indicators can use lighter colors than small labels on sand.
+    public var primary: ThemeColor {
+        theme == .light && contrast == .standard ? WarmEditorial.primary : accent
+    }
+    public var progressAccent: ThemeColor {
+        theme == .light && contrast == .standard ? WarmEditorial.accent : accent
+    }
+
+    public var selectionBackground: ThemeColor { primary }
     public var selectionForeground: ThemeColor { accentForeground }
     public var quoteBackground: ThemeColor { surfaceAlt }
     public var quoteMarker: ThemeColor { accent }
@@ -583,37 +599,37 @@ public struct ReaderColorPalette: Hashable, Sendable {
         glassHighlight: ThemeColor(hex: "#FFFFFF")
     )
 
-    // MARK: - 8. Atelier Porcelain (.light)
+    // MARK: - 8. Warm Editorial (.light)
 
     public static let light = ReaderColorPalette(
         theme: .light,
         contrast: .standard,
         displayName: ReaderTheme.light.displayName,
         colorScheme: .light,
-        background: ThemeColor(hex: "#EEF1F8"),
-        surface: ThemeColor(hex: "#FFFFFF"),
-        surfaceAlt: ThemeColor(hex: "#E2E7F4"),
-        border: ThemeColor(hex: "#C5CEE2"),
-        text: ThemeColor(hex: "#141724"),
-        textMuted: ThemeColor(hex: "#4B556E"),
-        accent: ThemeColor(hex: "#2563EB"),
-        accentHover: ThemeColor(hex: "#1D4ED8"),
-        accentForeground: ThemeColor(hex: "#FFFFFF"),
-        playbackAccent: ThemeColor(hex: "#1D4ED8"),
-        highlightBackground: ThemeColor(hex: "#D6E4FF"),
-        highlightForeground: ThemeColor(hex: "#101E42"),
-        readerBackground: ThemeColor(hex: "#F7F8FC"),
-        readerForeground: ThemeColor(hex: "#141724"),
+        background: WarmEditorial.background,
+        surface: WarmEditorial.surface,
+        surfaceAlt: ThemeColor(hex: "#F3E9DE"),
+        border: ThemeColor(hex: "#C4AC9C"),
+        text: WarmEditorial.textPrimary,
+        textMuted: ThemeColor(hex: "#58453D"),
+        accent: ThemeColor(hex: "#785040"),
+        accentHover: ThemeColor(hex: "#694234"),
+        accentForeground: WarmEditorial.background,
+        playbackAccent: ThemeColor(hex: "#70402E"),
+        highlightBackground: ThemeColor(hex: "#F2DFD4"),
+        highlightForeground: WarmEditorial.textPrimary,
+        readerBackground: WarmEditorial.background,
+        readerForeground: WarmEditorial.textPrimary,
         badgeOKBackground: ThemeColor(hex: "#DCFCE7"),
         badgeOKForeground: ThemeColor(hex: "#166534"),
         badgeWarningBackground: ThemeColor(hex: "#FEF3C7"),
         badgeWarningForeground: ThemeColor(hex: "#92400E"),
-        accentSecondary: ThemeColor(hex: "#7C3AED"),
-        auroraPrimary: ThemeColor(hex: "#2563EB"),
-        auroraSecondary: ThemeColor(hex: "#7C3AED"),
-        auroraTertiary: ThemeColor(hex: "#06B6D4"),
-        foilAccent: ThemeColor(hex: "#4338CA"),
-        glassHighlight: ThemeColor(hex: "#FFFFFF")
+        accentSecondary: ThemeColor(hex: "#694234"),
+        auroraPrimary: WarmEditorial.accent,
+        auroraSecondary: ThemeColor(hex: "#D9AA85"),
+        auroraTertiary: WarmEditorial.primary,
+        foilAccent: ThemeColor(hex: "#734029"),
+        glassHighlight: ThemeColor(hex: "#FFFCF7")
     )
 
     public static let lightHighContrast = ReaderColorPalette(
@@ -621,30 +637,30 @@ public struct ReaderColorPalette: Hashable, Sendable {
         contrast: .increased,
         displayName: ReaderTheme.light.displayName,
         colorScheme: .light,
-        background: ThemeColor(hex: "#FFFFFF"),
-        surface: ThemeColor(hex: "#FFFFFF"),
-        surfaceAlt: ThemeColor(hex: "#D8E0F2"),
-        border: ThemeColor(hex: "#525E7A"),
-        text: ThemeColor(hex: "#070912"),
-        textMuted: ThemeColor(hex: "#272F42"),
-        accent: ThemeColor(hex: "#1E40AF"),
-        accentHover: ThemeColor(hex: "#172E85"),
-        accentForeground: ThemeColor(hex: "#FFFFFF"),
-        playbackAccent: ThemeColor(hex: "#1E3A8A"),
-        highlightBackground: ThemeColor(hex: "#C2D6FF"),
-        highlightForeground: ThemeColor(hex: "#08112B"),
-        readerBackground: ThemeColor(hex: "#FFFFFF"),
-        readerForeground: ThemeColor(hex: "#070912"),
+        background: ThemeColor(hex: "#FFFCF7"),
+        surface: ThemeColor(hex: "#F1E4D7"),
+        surfaceAlt: ThemeColor(hex: "#F9F0E6"),
+        border: ThemeColor(hex: "#694234"),
+        text: ThemeColor(hex: "#150F0C"),
+        textMuted: ThemeColor(hex: "#39241F"),
+        accent: ThemeColor(hex: "#5C3021"),
+        accentHover: ThemeColor(hex: "#482113"),
+        accentForeground: ThemeColor(hex: "#FFFCF7"),
+        playbackAccent: ThemeColor(hex: "#4A2418"),
+        highlightBackground: ThemeColor(hex: "#E8C0A7"),
+        highlightForeground: ThemeColor(hex: "#150F0C"),
+        readerBackground: ThemeColor(hex: "#FFFCF7"),
+        readerForeground: ThemeColor(hex: "#150F0C"),
         badgeOKBackground: ThemeColor(hex: "#BBF7D0"),
         badgeOKForeground: ThemeColor(hex: "#0D4B24"),
         badgeWarningBackground: ThemeColor(hex: "#FDE68A"),
         badgeWarningForeground: ThemeColor(hex: "#6B2E06"),
-        accentSecondary: ThemeColor(hex: "#6D28D9"),
-        auroraPrimary: ThemeColor(hex: "#1E40AF"),
-        auroraSecondary: ThemeColor(hex: "#6D28D9"),
-        auroraTertiary: ThemeColor(hex: "#0891B2"),
-        foilAccent: ThemeColor(hex: "#312E81"),
-        glassHighlight: ThemeColor(hex: "#FFFFFF")
+        accentSecondary: ThemeColor(hex: "#613425"),
+        auroraPrimary: ThemeColor(hex: "#A45436"),
+        auroraSecondary: ThemeColor(hex: "#8A503B"),
+        auroraTertiary: ThemeColor(hex: "#6D3D2A"),
+        foilAccent: ThemeColor(hex: "#592D19"),
+        glassHighlight: ThemeColor(hex: "#FFFCF7")
     )
 
     public static func palette(

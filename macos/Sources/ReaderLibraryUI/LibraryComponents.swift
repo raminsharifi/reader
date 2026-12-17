@@ -25,7 +25,7 @@ struct LibraryProgressTrackView: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                style.palette.accent.color,
+                                style.palette.progressAccent.color,
                                 style.palette.auroraSecondary.color,
                             ],
                             startPoint: .leading,

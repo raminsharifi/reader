@@ -41,7 +41,7 @@ enum class ReaderThemeId {
 
     companion object {
         fun fromWireName(raw: String?): ReaderThemeId {
-            if (raw.isNullOrBlank()) return DARK
+            if (raw.isNullOrBlank()) return LIGHT
             val normalized = raw.trim().uppercase()
             return runCatching { valueOf(normalized) }.getOrDefault(DARK)
         }
@@ -111,7 +111,7 @@ data class ReaderPreferences(
     val speechModel: SpeechModelConfig = SpeechModelConfig(),
     val voice: String = "default",
     val speed: Float = 1.0f,
-    val theme: ReaderThemeId = ReaderThemeId.DARK,
+    val theme: ReaderThemeId = ReaderThemeId.LIGHT,
     val fontSizeSp: Float = 19f,
     val lineHeightMultiplier: Float = 1.55f,
     val useSerifFont: Boolean = false,

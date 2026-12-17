@@ -1,6 +1,6 @@
 # Phonon Reader
 
-Read EPUBs and PDFs with sentence highlighting, bookmarks, OCR and offline narration. Phonon runs on [Android](android/), [macOS](macos/) and [Linux](gpui/).
+Read EPUBs and PDFs with sentence highlighting, bookmarks, OCR and offline narration. Phonon runs on [Android](android/), [macOS](macos/) and [Linux](gpui/). The [native iPadOS app](ipad/) is available as a source build.
 
 **[Download the Android APK](https://github.com/raminsharifi/reader/releases/download/android-v1.0.0-debug.2/Phonon-Reader-1.0.0-debug-arm64-v8a.apk)** · [Release notes and checksum](https://github.com/raminsharifi/reader/releases/tag/android-v1.0.0-debug.2) · [Android setup](#android-app)
 
@@ -8,12 +8,13 @@ Version 1.0.0 Debug 2 is a debug-signed prerelease for ARM64 devices running And
 
 ## Features
 
-- **All-in-One Merged Rust Backend (Linux & macOS — Zero Python Runtime Needed)**:
+- **All-in-One Rust Backend for Linux and macOS**:
   - Compiles EPUB 2/3 & PDF parsing, speech text cleaning & sentence chunking, CoreGraphics/Poppler visual PDF rendering, offline macOS Vision / Linux Tesseract OCR, Hann-windowed WSOLA pitch-preserving time-stretching, atomic chapter WAV export, `rodio` native audio playback, and dual JSON + bundled SQLite WAL library persistence directly into the app itself.
   - **Linux All-in-One GPUI App ([gpui/](gpui/), [build-linux.sh](build-linux.sh))**: Single self-contained Rust + **GPUI v0.3.0** Wayland/X11 binary (`phonon-reader`) and portable AppDir / `.tar.gz` / `.AppImage` bundle.
   - **macOS Merged Backend & VS Code Server-Style Remote CUDA SSH Offload**: Both [macos/build/phonon-reader.app](macos/) (bundling `Contents/MacOS/phonon-engine-worker`) and the macOS GPUI binary ask on first launch whether you have access to a **CUDA** machine. Give **either** an SSH host (`user@gpu-box`, `ssh://user@host:2222`, `~/.ssh/config` alias) **or** a direct HTTP/HTTPS URL: Phonon automatically SSHes into the CUDA machine, bootstraps an ephemeral loopback CUDA speech server, tunnels it securely over SSH, and **automatically cleans up all remote processes and temporary directories on disconnect or app quit**. If you have no CUDA machine, select **Use Mac Hardware** to run 100% locally on your Mac's own hardware.
 - **Art-Directed Creative Color Palettes, Palette Studio & Living Graphics Across All Platforms**:
-  - **8 Signature Desktop Palettes** (*Obsidian Emerald*, *Bioluminescent Abyss*, *Solaris Sunset*, *Cyber-Sakura Dusk*, *Kyoto Moss & Gold*, *Nordic Glacier*, *Illuminated Vellum*, and *Atelier Porcelain*, plus *Abyssal OLED Neon* on Android — 9 mobile palettes total) with WCAG AA/AAA verified contrast, faceted gem swatches, and an interactive **Palette Studio Gallery**.
+  - **Warm Editorial** is the default theme on Android, macOS, Linux, iPadOS, and the browser extension. The reader apps retain saved theme selections.
+  - **8 Signature Desktop Palettes** (*Obsidian Emerald*, *Bioluminescent Abyss*, *Solaris Sunset*, *Cyber-Sakura Dusk*, *Kyoto Moss & Gold*, *Nordic Glacier*, *Illuminated Vellum*, and *Warm Editorial*, plus *Abyssal OLED Neon* on Android — 9 mobile palettes total) with WCAG AA/AAA verified contrast, faceted gem swatches, and an interactive **Palette Studio Gallery**.
   - **Procedural Hardcover Art & 60fps Live Vector Animations**: Deterministic **5-motif collector's generative hardcover jackets** (*Celestial Astrolabe*, *Bauhaus Chromatic Arches*, *Botanical Wave Contours*, *Prismatic Crystal Lattice*, *Horizon Soundscape*), drifting ambient aurora & constellation backdrops, animated Welcome Studio open-book acoustic sculptures, live **dual-ribbon Bezier harmonic oscilloscope** in the transport bar, illuminated chapter drop-caps & editorial crests, holographic OCR scan prisms, liquid-wave WAV export orbs, and animated Mac/Phone ⇄ CUDA GPU packet-pulse topology diagrams (with full **Reduce Motion** accessibility support).
 - **Native SwiftUI macOS 14+ desktop app** with a **10-second animated book-to-waveform startup intro**, adjustable typography, `AVAudioEngine` pitch-preserving playback, Finder / CLI / drag-and-drop file opening, and keyboard shortcuts.
 - **Click to read.** Click any sentence in the text view to start narration there, or right-click and choose **Read from Here**. To narrate a selection, drag over the text and choose **Read Selected Text**.
@@ -37,12 +38,13 @@ Version 1.0.0 Debug 2 is a debug-signed prerelease for ARM64 devices running And
 - [run_gui.sh](run_gui.sh) — Builds and launches the standalone native desktop reader (`macos/build/phonon-reader.app` with bundled `phonon-engine-worker` on macOS; all-in-one Rust + GPUI `phonon-reader` on Linux)
 - [build-linux.sh](build-linux.sh) — Builds the self-contained single-binary Linux GPUI app and portable AppDir / `.tar.gz` / `.AppImage` bundle
 - [setup.sh](setup.sh) — Builds the native macOS app, installs optional Python dev dependencies, and caches the Phonon model
+- [iPad Pro profiling](docs/ipad-pro-profiling.md) — Simulator smoke tests, physical-device Instruments captures and sustained offline narration checks
 - [build-android.sh](build-android.sh) — Builds, tests, and installs the 3D spatial Android app
 - [gpui/](gpui/) — Rust Cargo workspace (`phonon-engine`, `phonon-cuda-ssh`, `phonon-gpui`) powering the all-in-one Linux/macOS GPUI v0.3.0 app and embedded macOS worker
 - [macos/](macos/) — Native SwiftUI macOS 14+ reader app (`ReaderCore`, `ReaderWorker`, `ReaderAudio`, `ReaderState`, `ReaderText`, `ReaderShellUI`, and `PhononReader`), packaged into `macos/build/phonon-reader.app`
 - [desktop/](desktop/) — Legacy C++ / Qt 6 desktop reader sources retained alongside `gpui/` and `macos/` (`./run_gui.sh --legacy-qt`)
 - [android/](android/) — Native Kotlin and Jetpack Compose app for Android 10+ with adaptive layouts, offline audio.cpp voices and optional Tailscale homelab narration
-- [backend/desktop_reader/](backend/desktop_reader/) — Python worker for headless document parsing, OCR, speech synthesis, WAV export and library persistence. The packaged macOS app uses the bundled Rust worker by default.
+- [backend/desktop_reader/](backend/desktop_reader/) — Python worker for headless document parsing, OCR, speech synthesis, WAV export and library persistence. On Apple Silicon, the macOS app uses this worker for the default Caramel-2 model when the local Python environment is installed. Other installations can use the bundled Rust worker.
 - [backend/app/](backend/app/) — Shared Phonon TTS, sentence chunking, and local OCR
 
 ## Quickstart (macOS)
@@ -90,9 +92,11 @@ The picker supports Phonon checkpoints and standard Transformers text-to-speech 
 
 [Caramel 2](https://huggingface.co/naklecha/caramel-2) by [Cloudy](https://cloudy.so) runs locally on Apple Silicon using MLX and Metal. The first setup needs about 2.4 GB of model downloads. The reader uses a pinned snapshot and includes the [adapted inference code and license](backend/app/caramel2/). Subsequent narration works offline.
 
-1. Run `(cd backend && uv sync --locked --inexact)` and launch `./run_gui.sh`.
-2. Choose **Use Mac Hardware**, open speech settings and select **Caramel 2 · English (MLX)** under **Local Mac Models**. The reader verifies the installation by synthesizing a short sentence.
+1. Run `./setup.sh` to install the local MLX runtime and model, then launch `./run_gui.sh`.
+2. Choose **Use Mac Hardware**. On Apple Silicon with the local runtime installed, Caramel 2 is the default for readers without a saved speech configuration. If the model was skipped or removed, choose **Caramel 2 · English (MLX)** under **Local Mac Models** to install it.
 3. Choose `caramel-2-female` (the default) or `caramel-2-male`.
+
+Caramel-2 uses the local Python worker. To start the bundled Rust worker for native CUDA SSH, choose another voice model before relaunching with `PHONON_DEFAULT_SPEECH_MODEL= ./run_gui.sh`.
 
 For the browser extension, run `./start.sh` and refresh the local Phonon model list after installation. To install without opening the desktop app, run `(cd backend && uv run --locked --inexact python -m app.speech_models naklecha/caramel-2)`.
 
@@ -146,6 +150,20 @@ AUDIOCPP_CONFIG=/path/to/server.json ./start-speech-server.sh
 | `Cmd++` / `Cmd+-` | Increase / Decrease reader font size |
 
 <a id="android-app-galaxy-s26-ultra"></a>
+
+## iPad app
+
+The [native SwiftUI app](ipad/README.md) targets iPadOS 18 or later. It includes a split reader, PDFKit and EPUB page views, on-device OCR, Apple Pencil markup, keyboard shortcuts, offline neural speech including [Caramel-2 on Metal](ipad/README.md#choosing-a-voice) with Original, 8-bit and 4-bit options, and Homelab narration. Warm Editorial is the default. The app and its Share extension need the same App Group for physical-device builds.
+
+On an Apple Silicon Mac with Xcode 26 or later, CMake, Ninja and Python 3, run the following for the simulator.
+
+```sh
+cd ipad
+./Native/build.sh iphonesimulator
+open Phonon.xcodeproj
+```
+
+For a physical iPad use `./Native/build.sh iphoneos`. See [build and signing instructions](ipad/README.md), [inference measurements](ipad/PERFORMANCE.md) and the [device profiling runbook](docs/ipad-pro-profiling.md).
 
 ## Android app
 

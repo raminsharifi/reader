@@ -1,10 +1,13 @@
 package com.phonon.reader.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import com.phonon.reader.model.BlockKind
 import com.phonon.reader.model.DocumentSection
 import com.phonon.reader.model.LibraryStorePayload
 import com.phonon.reader.model.ParagraphBlock
+import com.phonon.reader.model.ReaderPreferences
 import com.phonon.reader.model.ReaderThemeId
 import com.phonon.reader.model.SpeechChunk
 import com.phonon.reader.ui.motion.GenerativeCoverMotif
@@ -32,6 +35,22 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 class Spatial3DMotionAndThemeTest {
+    @Test
+    fun warmEditorialUsesTheSameReadingAndChromeColors() {
+        assertEquals(ReaderThemeId.LIGHT, ReaderPreferences().theme)
+        assertEquals(ReaderThemeId.LIGHT, ReaderThemeId.fromWireName(null))
+        assertEquals(ReaderThemeId.DARK, ReaderThemeId.fromWireName("dark"))
+        val light = ReaderPalettes.forId(ReaderThemeId.LIGHT)
+        assertEquals(Color(0xFFFAF6F0), light.bg)
+        assertEquals(Color(0xFFE8D8C8), light.surface)
+        assertEquals(Color(0xFF805747), light.primary)
+        assertEquals(Color(0xFFC17C60), light.progressAccent)
+        assertEquals(Color(0xFF282321), light.text)
+        assertEquals(light.bg, light.readerBg)
+        assertEquals(light.text, light.readerFg)
+        assertTrue(ReaderPalettes.contrastRatio(light.primary, light.accentFg) >= 4.5f)
+    }
+
 
     @Test
     fun tiltVectorClampsMagnitudePreservesDirectionAndSanitizesNaN() {
@@ -375,8 +394,8 @@ class Spatial3DMotionAndThemeTest {
             val bodyContrast = ReaderPalettes.contrastRatio(p.readerFg, p.readerBg)
             val uiContrast = ReaderPalettes.contrastRatio(p.text, p.bg)
             val highlightContrast = ReaderPalettes.contrastRatio(p.highlightFg, p.highlightBg)
-            val accentButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.accent)
-            val playbackButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.playbackAccent)
+            val accentButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.primary)
+            val playbackButtonContrast = ReaderPalettes.contrastRatio(p.accentFg, p.playbackFill)
 
             assertTrue("${p.label} reader body contrast ($bodyContrast) < 7.0", bodyContrast >= 7.0f)
             assertTrue("${p.label} UI text contrast ($uiContrast) < 7.0", uiContrast >= 7.0f)
@@ -412,8 +431,8 @@ class Spatial3DMotionAndThemeTest {
             }
 
             // WAV export orb frosted glass pill readout (>= 10:1 AAA over both unfilled <50% and wave-filled >=50%)
-            val pillOverUnfilledOrb = lerp(p.surfaceAlt, p.surface, 0.86f)
-            val pillOverLiquidWave = lerp(p.playbackAccent, p.surface, 0.86f)
+            val pillOverUnfilledOrb = p.exportLabelBackground.compositeOver(p.surfaceAlt)
+            val pillOverLiquidWave = p.exportLabelBackground.compositeOver(p.progressAccent)
             val orbEmptyContrast = ReaderPalettes.contrastRatio(p.text, pillOverUnfilledOrb)
             val orbWaveContrast = ReaderPalettes.contrastRatio(p.text, pillOverLiquidWave)
             assertTrue("${p.label} WAV orb pill <50% contrast ($orbEmptyContrast) < 10.0", orbEmptyContrast >= 10.0f)

@@ -539,7 +539,7 @@ where
                                         .h_full()
                                         .w(relative(progress))
                                         .rounded_full()
-                                        .bg(palette.accent()),
+                                        .bg(palette.progress_accent()),
                                 ),
                         ),
                 ),

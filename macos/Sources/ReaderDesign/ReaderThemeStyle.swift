@@ -61,7 +61,7 @@ public struct ReaderThemeStyle: Hashable, Sendable {
     public let metrics: ReaderMetrics
 
     public static let `default` = ReaderThemeStyle(
-        theme: .dark,
+        theme: .light,
         fontSize: ReaderTypography.defaultFontSize,
         accessibility: .standard
     )

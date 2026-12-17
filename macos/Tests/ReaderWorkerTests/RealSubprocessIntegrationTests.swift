@@ -31,7 +31,7 @@ struct RealSubprocessIntegrationTests {
 
         let initial = try await worker.initialize()
         #expect(initial.recent.isEmpty)
-        #expect(initial.preferences.theme == .dark)
+        #expect(initial.preferences.theme == .light)
 
         // Open real EPUB document.
         let opened = try await worker.openDocument(

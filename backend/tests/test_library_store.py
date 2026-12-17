@@ -60,7 +60,7 @@ def test_library_store_default_path_and_preferences(tmp_path: Path) -> None:
     prefs = store.get_preferences()
     assert prefs == DEFAULT_PREFERENCES
     assert prefs == {
-        "theme": "dark",
+        "theme": "light",
         "font_size": 16,
         "voice": "Easton",
         "speed": 1.0,
@@ -234,7 +234,7 @@ def test_library_store_stat_cache_external_edit_reload_and_noop_skip_writes(
         return orig_read_text(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", counted_read_text)
-    assert store.get_preferences()["theme"] == "dark"
+    assert store.get_preferences()["theme"] == "light"
     assert store.get_entry(book_path) is not None
     assert len(store.list_recent()) == 1
     assert read_calls == 0
@@ -242,7 +242,7 @@ def test_library_store_stat_cache_external_edit_reload_and_noop_skip_writes(
     # 2. No-op `update_position` and `update_preferences` skip disk rewrites (`os.replace` / inode change).
     stat_before = store_file.stat()
     store.update_position(book_path, section_index=0, chunk_index=1)
-    store.update_preferences(theme="dark", font_size=16)
+    store.update_preferences(theme="light", font_size=16)
     stat_after = store_file.stat()
     assert (stat_after.st_ino, stat_after.st_mtime_ns) == (stat_before.st_ino, stat_before.st_mtime_ns)
 
@@ -274,9 +274,9 @@ def test_update_preferences_with_default_values_repairs_corrupt_and_non_dict_dis
         store = LibraryStore(store_file)
         assert store.get_preferences() == DEFAULT_PREFERENCES
 
-        # Even though `theme="dark"` and `voice="Easton"` match DEFAULT_PREFERENCES,
+        # Even though `theme="light"` and `voice="Easton"` match DEFAULT_PREFERENCES,
         # `update_preferences` must repair the invalid on-disk payload immediately.
-        prefs = store.update_preferences(theme="dark", voice="Easton")
+        prefs = store.update_preferences(theme="light", voice="Easton")
         assert prefs == DEFAULT_PREFERENCES
 
         repaired = json.loads(store_file.read_text(encoding="utf-8"))
@@ -289,12 +289,12 @@ def test_update_preferences_with_default_values_repairs_corrupt_and_non_dict_dis
 
         # Once repaired, a subsequent identical `update_preferences` is a true no-op on disk.
         repaired_stat = store_file.stat()
-        store.update_preferences(theme="dark", voice="Easton")
+        store.update_preferences(theme="light", voice="Easton")
         assert store_file.stat().st_ino == repaired_stat.st_ino
 
         # External corruption while `store` is already live is also repaired on default-matching update.
         store_file.write_text(broken_payload, encoding="utf-8")
-        store.update_preferences(theme="dark", voice="Easton")
+        store.update_preferences(theme="light", voice="Easton")
         repaired_again = json.loads(store_file.read_text(encoding="utf-8"))
         assert repaired_again["version"] == 1
         assert repaired_again["preferences"] == DEFAULT_PREFERENCES
@@ -467,7 +467,7 @@ def test_sqlite_multi_instance_data_version_coherence_and_concurrent_threads(
     try:
         book_a = tmp_path / "shared_a.epub"
         store1.upsert_document(_make_document(book_a, title="Shared A"), section_index=0, chunk_index=0)
-        assert store1.get_preferences()["theme"] == "dark"
+        assert store1.get_preferences()["theme"] == "light"
 
         # Mutate preferences and reading position via `store2` (separate SQLite connection).
         store2.update_preferences(theme="sepia", speed=1.5)
@@ -533,7 +533,7 @@ def test_sqlite_corrupt_db_self_healing_and_default_preferences_repair(tmp_path:
             assert store.get_entry(tmp_path / "missing.epub") is None
 
             # Default-matching `update_preferences` must self-heal and replace the corrupt `.db`!
-            repaired_prefs = store.update_preferences(theme="dark", voice="Easton")
+            repaired_prefs = store.update_preferences(theme="light", voice="Easton")
             assert repaired_prefs == DEFAULT_PREFERENCES
 
             with sqlite3.connect(str(db_path)) as check_conn:
@@ -550,7 +550,7 @@ def test_sqlite_corrupt_db_self_healing_and_default_preferences_repair(tmp_path:
             assert store.get_preferences() == DEFAULT_PREFERENCES
             assert store.list_recent() == []
 
-            store.update_preferences(theme="dark", voice="Easton")
+            store.update_preferences(theme="light", voice="Easton")
             with sqlite3.connect(str(db_path)) as check_conn2:
                 assert check_conn2.execute("PRAGMA quick_check").fetchone()[0] == "ok"
 

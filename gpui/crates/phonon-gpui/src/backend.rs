@@ -495,7 +495,7 @@ pub trait ReaderBackendHandle: Send + Sync + 'static {
     }
 
     fn preferred_theme(&self) -> ReaderTheme {
-        ReaderTheme::Dark
+        ReaderTheme::default()
     }
     fn set_preferred_theme(&self, _theme: ReaderTheme) -> Result<()> {
         Ok(())
@@ -656,7 +656,7 @@ impl StandaloneDemoBackend {
                 catalog,
                 compute_mode: ComputeMode::default_local(),
                 cuda_prompt_dismissed: false,
-                preferred_theme: ReaderTheme::Dark,
+                preferred_theme: ReaderTheme::default(),
                 preferred_font_size_pt: DEFAULT_FONT_SIZE_PT,
                 wav_export: None,
                 write_wav_to_disk: true,

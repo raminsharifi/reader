@@ -265,7 +265,7 @@ struct WorkspaceSectionHeaderBar: View {
                             cornerRadius: max(5, style.metrics.controlCornerRadius - 2),
                             style: .continuous
                         )
-                        .fill(isSelected ? palette.accent.color : Color.clear)
+                        .fill(isSelected ? palette.primary.color : Color.clear)
                     )
                 }
                 .buttonStyle(.plain)

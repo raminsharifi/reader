@@ -90,7 +90,7 @@ struct TransportPlayPauseButtonStyle: ButtonStyle {
             foreground = palette.accentForeground
             border = palette.accentHover
         } else {
-            background = palette.accent
+            background = palette.primary
             foreground = palette.accentForeground
             border = palette.accent
         }
@@ -197,7 +197,7 @@ struct CompactControlButtonStyle: ButtonStyle {
             return (palette.background, palette.textMuted, palette.border)
         }
         if isChecked {
-            let bg = isPressed ? palette.accentHover : palette.accent
+            let bg = isPressed ? palette.accentHover : palette.primary
             return (bg, palette.accentForeground, bg)
         }
         if isWarning {

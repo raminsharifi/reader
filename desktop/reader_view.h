@@ -33,5 +33,5 @@ private:
     struct Range { int start, end, chunk; };
     QList<Range> ranges_;
     std::optional<QPointF> clickOrigin_;
-    const Theme *theme_ = &Theme::get("dark");
+    const Theme *theme_ = &Theme::get("light");
 };

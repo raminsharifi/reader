@@ -670,9 +670,9 @@ public struct LibraryHeroPrimaryFocusStyle: Hashable, Sendable {
             foreground = palette.accentForeground
             restingBorder = palette.accentHover
         } else {
-            fill = palette.accent
+            fill = palette.primary
             foreground = palette.accentForeground
-            restingBorder = palette.accent
+            restingBorder = palette.primary
         }
 
         // Separated dual-ring focus halo so keyboard focus is unmistakably distinct from

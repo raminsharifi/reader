@@ -516,7 +516,7 @@ private fun Spatial3DSegmentedCapsule(
                     translationX = slotWPx * slidePos.value
                 }
                 .clip(pillShape)
-                .background(palette.accent)
+                .background(palette.primary)
                 .border(1.dp, Color.White.copy(alpha = 0.32f), pillShape)
                 .opticalGlassBevel(
                     palette = palette,
@@ -1111,7 +1111,7 @@ fun AppearanceAndExportSheet(
                         modifier = Modifier
                             .size(68.dp)
                             .harmonicAcousticOrb(
-                                primaryColor = palette.playbackAccent,
+                                primaryColor = palette.progressAccent,
                                 secondaryColor = palette.auroraSecondary,
                                 timeProvider = orbClock::timeSeconds,
                                 speakingEnergyProvider = { 0.85f },
@@ -1123,7 +1123,7 @@ fun AppearanceAndExportSheet(
                         Box(
                             modifier = Modifier
                                 .background(
-                                    color = palette.surface.copy(alpha = 0.86f),
+                                    color = palette.exportLabelBackground,
                                     shape = RoundedCornerShape(50)
                                 )
                                 .border(
@@ -1207,7 +1207,7 @@ fun AppearanceAndExportSheet(
                                 }
                             )
                             .clip(capsuleShape)
-                            .background(palette.accent)
+                            .background(palette.primary)
                             .border(1.dp, Color.White.copy(alpha = 0.28f), capsuleShape)
                             .opticalGlassBevel(palette = palette, cornerRadius = 16.dp)
                             .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -2003,7 +2003,7 @@ fun Spatial3DPaletteStudioModal(
                             onClick = { onSelectTheme(ReaderPalettes.nextPaletteId(selectedTheme)) }
                         )
                         .clip(CircleShape)
-                        .background(palette.accent)
+                        .background(palette.primary)
                         .border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2420,7 +2420,7 @@ fun QuickReadDialog(
                         onClick = { if (canLaunch) onConfirm(title, text) }
                     )
                     .clip(CircleShape)
-                    .background(if (canLaunch) palette.accent else palette.surfaceAlt.copy(alpha = 0.55f))
+                    .background(if (canLaunch) palette.primary else palette.surfaceAlt.copy(alpha = 0.55f))
                     .border(
                         width = 1.dp,
                         color = if (canLaunch) Color.White.copy(alpha = 0.30f) else palette.border,

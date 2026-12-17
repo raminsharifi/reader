@@ -18,15 +18,24 @@ import com.phonon.reader.ui.components.ServerSettingsSheet
 import com.phonon.reader.ui.screens.LibraryScreen
 import com.phonon.reader.ui.screens.ReaderScreen
 import com.phonon.reader.ui.shaders.LocalSystemMotionScale
+import com.phonon.reader.model.ReaderThemeId
 import com.phonon.reader.ui.theme.LocalReaderPalette
 import com.phonon.reader.ui.theme.PhononReaderTheme
 
 @PreviewTest
 @PhononAdaptivePreviews
 @Composable
-fun LibraryPreview() = VisualFixture {
+fun LibraryPreview() = LibraryFixture(PhononVisualFixtures.preferences.theme)
+
+@PreviewTest
+@Preview(name = "Warm Editorial", widthDp = 412, heightDp = 850)
+@Composable
+fun EditorialLibraryPreview() = LibraryFixture(ReaderThemeId.LIGHT)
+
+@Composable
+private fun LibraryFixture(theme: ReaderThemeId) = VisualFixture(theme) {
     LibraryScreen(
-        preferences = PhononVisualFixtures.preferences,
+        preferences = PhononVisualFixtures.preferences.copy(theme = theme),
         recentEntries = PhononVisualFixtures.edition().library,
         serverState = PhononVisualFixtures.server,
         isLoadingDocument = false,
@@ -51,12 +60,20 @@ fun ReaderPreview() = ReaderFixture(minimized = false)
 @Composable
 fun MinimizedReaderPreview() = ReaderFixture(minimized = true)
 
+@PreviewTest
+@Preview(name = "Warm Editorial", widthDp = 412, heightDp = 850)
 @Composable
-private fun ReaderFixture(minimized: Boolean) = VisualFixture {
+fun EditorialReaderPreview() = ReaderFixture(minimized = true, theme = ReaderThemeId.LIGHT)
+
+@Composable
+private fun ReaderFixture(
+    minimized: Boolean,
+    theme: ReaderThemeId = PhononVisualFixtures.preferences.theme
+) = VisualFixture(theme) {
     val edition = PhononVisualFixtures.edition()
     ReaderScreen(
         document = edition.document,
-        preferences = PhononVisualFixtures.preferences.copy(playbackPanelMinimized = minimized),
+        preferences = PhononVisualFixtures.preferences.copy(playbackPanelMinimized = minimized, theme = theme),
         playbackState = PhononVisualFixtures.playback.copy(isPlaying = minimized),
         bookmarks = edition.bookmarks,
         pdfBitmap = null,
@@ -85,9 +102,17 @@ private fun ReaderFixture(minimized: Boolean) = VisualFixture {
 @PreviewTest
 @PhononAdaptivePreviews
 @Composable
-fun SettingsPreview() = VisualFixture {
+fun SettingsPreview() = SettingsFixture(PhononVisualFixtures.preferences.theme)
+
+@PreviewTest
+@Preview(name = "Warm Editorial", widthDp = 412, heightDp = 850)
+@Composable
+fun EditorialSettingsPreview() = SettingsFixture(ReaderThemeId.LIGHT)
+
+@Composable
+private fun SettingsFixture(theme: ReaderThemeId) = VisualFixture(theme) {
     ServerSettingsSheet(
-        preferences = PhononVisualFixtures.preferences,
+        preferences = PhononVisualFixtures.preferences.copy(theme = theme),
         serverState = PhononVisualFixtures.server,
         onDismiss = {},
         onRefreshVpn = {},
@@ -100,8 +125,8 @@ fun SettingsPreview() = VisualFixture {
 }
 
 @Composable
-private fun VisualFixture(content: @Composable () -> Unit) {
-    PhononReaderTheme(PhononVisualFixtures.preferences.theme) {
+private fun VisualFixture(theme: ReaderThemeId = PhononVisualFixtures.preferences.theme, content: @Composable () -> Unit) {
+    PhononReaderTheme(theme) {
         BoxWithConstraints(Modifier.fillMaxSize().background(LocalReaderPalette.current.bg)) {
             val width = maxWidth.value
             val height = maxHeight.value

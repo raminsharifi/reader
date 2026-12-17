@@ -99,8 +99,8 @@ fn write_minimal_epub(path: &Path, title: &str, body_sentence: &str) {
 fn exercise_library_store_contract(store: &LibraryStore, work_dir: &Path) {
     // 1. Preferences round-trip (standard + speech + CUDA + extra fields)
     let mut prefs = store.get_preferences();
-    assert_eq!(prefs.theme, "dark");
-    prefs.theme = "light".into();
+    assert_eq!(prefs.theme, "light");
+    prefs.theme = "dark".into();
     prefs.font_size = 22;
     prefs.cuda_mode = Some("remote".into());
     prefs.cuda_address = Some("gpu.local:9000".into());

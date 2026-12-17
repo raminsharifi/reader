@@ -595,7 +595,7 @@ public struct ReadingAppearanceViewState: Hashable, Sendable {
     public static let `default` = ReadingAppearanceViewState()
 
     public init(
-        theme: ReaderTheme = .dark,
+        theme: ReaderTheme = .light,
         fontSize: Int = ReaderTypography.defaultFontSize,
         isThemeEnabled: Bool = true,
         isTypographyEnabled: Bool = true,

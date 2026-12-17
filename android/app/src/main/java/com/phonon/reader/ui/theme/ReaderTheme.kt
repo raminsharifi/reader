@@ -57,8 +57,29 @@ data class ReaderPalette(
     val auroraSecondary: Color,
     val auroraTertiary: Color,
     val foilAccent: Color,
+    // Separate filled actions and progress graphics from small accent text on sand.
+    val primary: Color = accent,
+    val progressAccent: Color = playbackAccent,
     val amoledFactor: Float = 0f
-)
+) {
+    val playbackFill: Color
+        get() = if (id == ReaderThemeId.LIGHT) primary else playbackAccent
+
+    // Keep small progress text legible against the animated dark fill.
+    val exportLabelBackground: Color
+        get() = if (id == ReaderThemeId.LIGHT) surface else surface.copy(alpha = 0.86f)
+
+    fun coverProgressColor(dominant: Color?): Color =
+        if (id == ReaderThemeId.LIGHT) progressAccent else dominant ?: playbackAccent
+}
+
+private object WarmEditorial {
+    val background = Color(0xFFFAF6F0)
+    val surface = Color(0xFFE8D8C8)
+    val accent = Color(0xFFC17C60)
+    val primary = Color(0xFF805747)
+    val textPrimary = Color(0xFF282321)
+}
 
 object ReaderPalettes {
     // 1. DARK ("Obsidian Emerald") — Volcanic slate-ink, mint-jade, electric teal & lagoon aurora
@@ -317,35 +338,37 @@ object ReaderPalettes {
         amoledFactor = 0f
     )
 
-    // 9. LIGHT ("Atelier Porcelain" — Crisp Daylight) — Alabaster gallery paper, ultramarine, royal violet & burnished amber
+    // 9. LIGHT ("Warm Editorial")
     val Light = ReaderPalette(
         id = ReaderThemeId.LIGHT,
         label = R.string.palette_light_name,
         tagline = R.string.palette_light_description,
         isDark = false,
-        bg = Color(0xFFF7F8FC),
-        surface = Color(0xFFFFFFFF),
-        surfaceAlt = Color(0xFFE8ECF7),
-        border = Color(0xFFCBD3E6),
-        text = Color(0xFF141724),
-        textMuted = Color(0xFF4E5670),
-        accent = Color(0xFF1E54D4),
-        accentFg = Color(0xFFFFFFFF),
-        accentSecondary = Color(0xFF6D28D9),
-        playbackAccent = Color(0xFF1D4ED8),
-        highlightBg = Color(0xFFDBEAFE),
-        highlightFg = Color(0xFF0F2147),
-        readerBg = Color(0xFFFFFFFF),
-        readerFg = Color(0xFF141724),
+        bg = WarmEditorial.background,
+        primary = WarmEditorial.primary,
+        progressAccent = WarmEditorial.accent,
+        surface = WarmEditorial.surface,
+        surfaceAlt = Color(0xFFF3E9DE),
+        border = Color(0xFFC4AC9C),
+        text = WarmEditorial.textPrimary,
+        textMuted = Color(0xFF58453D),
+        accent = Color(0xFF785040),
+        accentFg = WarmEditorial.background,
+        accentSecondary = Color(0xFF694234),
+        playbackAccent = Color(0xFF70402E),
+        highlightBg = Color(0xFFF2DFD4),
+        highlightFg = WarmEditorial.textPrimary,
+        readerBg = WarmEditorial.background,
+        readerFg = WarmEditorial.textPrimary,
         badgeOkBg = Color(0xFFDCFCE7),
         badgeOkFg = Color(0xFF166534),
         badgeWarnBg = Color(0xFFFEF3C7),
-        badgeWarnFg = Color(0xFF92400E),
-        glassSurface = Color(0xEBFFFFFF),
-        glassBorder = Color(0x3D2563EB),
-        auroraSecondary = Color(0xFF7C3AED),
-        auroraTertiary = Color(0xFF3B82F6),
-        foilAccent = Color(0xFF7C4D0B),
+        badgeWarnFg = Color(0xFF77370C),
+        glassSurface = Color(0xEBE8D8C8),
+        glassBorder = Color(0x52805747),
+        auroraSecondary = WarmEditorial.accent,
+        auroraTertiary = Color(0xFFD9AA85),
+        foilAccent = Color(0xFF734029),
         amoledFactor = 0f
     )
 
@@ -396,6 +419,8 @@ object ReaderPalettes {
             border = lerp(start.border, stop.border, t),
             text = lerp(start.text, stop.text, t),
             textMuted = lerp(start.textMuted, stop.textMuted, t),
+            primary = lerp(start.primary, stop.primary, t),
+            progressAccent = lerp(start.progressAccent, stop.progressAccent, t),
             accent = lerp(start.accent, stop.accent, t),
             accentFg = lerp(start.accentFg, stop.accentFg, t),
             accentSecondary = lerp(start.accentSecondary, stop.accentSecondary, t),
@@ -436,7 +461,7 @@ object ReaderPalettes {
     }
 }
 
-val LocalReaderPalette = staticCompositionLocalOf { ReaderPalettes.Dark }
+val LocalReaderPalette = staticCompositionLocalOf { ReaderPalettes.Light }
 
 /**
  * Spring-driven optical palette morphing across all 23 color slots + `amoledFactor`.
@@ -475,6 +500,8 @@ fun rememberAnimatedReaderPalette(
     val border by animateColorAsState(target.border, colorSpec, label = "palette_border")
     val text by animateColorAsState(target.text, colorSpec, label = "palette_text")
     val textMuted by animateColorAsState(target.textMuted, colorSpec, label = "palette_textMuted")
+    val primary by animateColorAsState(target.primary, colorSpec, label = "palette_primary")
+    val progressAccent by animateColorAsState(target.progressAccent, colorSpec, label = "palette_progress")
     val accent by animateColorAsState(target.accent, colorSpec, label = "palette_accent")
     val accentFg by animateColorAsState(target.accentFg, colorSpec, label = "palette_accentFg")
     val accentSecondary by animateColorAsState(target.accentSecondary, colorSpec, label = "palette_accentSecondary")
@@ -505,6 +532,8 @@ fun rememberAnimatedReaderPalette(
         border = border,
         text = text,
         textMuted = textMuted,
+        primary = primary,
+        progressAccent = progressAccent,
         accent = accent,
         accentFg = accentFg,
         accentSecondary = accentSecondary,
@@ -540,7 +569,7 @@ fun PhononReaderTheme(
     )
     val colorScheme = if (palette.isDark) {
         darkColorScheme(
-            primary = palette.accent,
+            primary = palette.primary,
             onPrimary = palette.accentFg,
             secondary = palette.playbackAccent,
             onSecondary = palette.accentFg,
@@ -556,7 +585,7 @@ fun PhononReaderTheme(
         )
     } else {
         lightColorScheme(
-            primary = palette.accent,
+            primary = palette.primary,
             onPrimary = palette.accentFg,
             secondary = palette.playbackAccent,
             onSecondary = palette.accentFg,

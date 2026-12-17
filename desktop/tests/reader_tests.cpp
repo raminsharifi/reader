@@ -75,6 +75,18 @@ class ReaderTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void warmEditorialStylesheet() {
+        const auto &theme = Theme::get("light");
+        QCOMPARE(theme.color("bg"), QColor("#FAF6F0"));
+        QCOMPARE(theme.color("surface"), QColor("#E8D8C8"));
+        QCOMPARE(theme.color("text"), QColor("#282321"));
+        QCOMPARE(theme.color("progress"), QColor("#C17C60"));
+        QCOMPARE(theme.color("primary"), QColor("#805747"));
+        QVERIFY(theme.stylesheet().contains("QProgressBar#SectionProgress::chunk { background: #C17C60"));
+        for (const auto &id : {"dark", "sepia", "light"})
+            QVERIFY(!Theme::get(id).stylesheet().contains('@'));
+    }
+
     void emptyLibraryShowsOpenAction() {
         QTemporaryDir dir;
         qputenv("PHONON_LIBRARY_PATH", dir.filePath("library.json").toUtf8());
@@ -159,8 +171,8 @@ void ReaderTests::opensPdfRendersAndPersistsPosition()
         QTRY_VERIFY_WITH_TIMEOUT(reader->toPlainText().contains("Second sentence."), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(!preview->pixmap().isNull(), 5000);
         QVERIFY(window.findChild<QPushButton *>("PlayPause")->isVisible());
-        QCOMPARE(theme->currentText(), QString("Obsidian Dark"));
-        QCOMPARE(reader->palette().color(QPalette::Base), QColor("#0E1617"));
+        QCOMPARE(theme->currentText(), QString("Warm Editorial"));
+        QCOMPARE(reader->palette().color(QPalette::Base), QColor("#FAF6F0"));
 
         QSignalSpy activation(reader, &ReaderView::readFrom);
         QTest::mouseClick(reader->viewport(), Qt::LeftButton, {}, textPoint(*reader, "Second"));
@@ -168,7 +180,7 @@ void ReaderTests::opensPdfRendersAndPersistsPosition()
         const auto selections = reader->extraSelections();
         QCOMPARE(selections.size(), 1);
         QCOMPARE(selections.at(0).cursor.selectedText(), QString("Second sentence."));
-        QCOMPARE(selections.at(0).format.underlineColor(), QColor("#85E5CA"));
+        QCOMPARE(selections.at(0).format.underlineColor(), QColor("#70402E"));
 
         auto *bookmark = window.findChild<QPushButton *>("BookmarkPassage");
         QVERIFY(bookmark);
@@ -356,12 +368,14 @@ void ReaderTests::speechSettingsRouteNarrationToServer()
                 dialog->reject();
                 QFAIL("Browsing the catalog started a download.");
             }
-            auto *item = models->item(0);
+            // Catalog ordering depends on installation status, fit and the display name.
+            const int row = models->item(0)->data(Qt::UserRole).toString() == modelId ? 0 : 1;
+            auto *item = models->item(row);
             if (item->data(Qt::UserRole).toString() != modelId) {
                 dialog->reject();
                 QFAIL("The requested model package was missing.");
             }
-            if (!managed && models->visualItemRect(models->item(1)).height() <= models->visualItemRect(item).height()) {
+            if (!managed && models->visualItemRect(models->item(1 - row)).height() <= models->visualItemRect(item).height()) {
                 dialog->reject();
                 QFAIL("The long model name did not wrap to another line.");
             }

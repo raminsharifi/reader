@@ -10,7 +10,7 @@ struct LibraryAndLegacyTests {
 
         #expect(snapshot.version == 1)
         // Partial preferences merged with defaults
-        #expect(snapshot.preferences.theme == .dark)
+        #expect(snapshot.preferences.theme == .light)
         #expect(snapshot.preferences.fontSize == 16)
         #expect(snapshot.preferences.volume == 0.0)
         #expect(!snapshot.preferences.autoAdvanceSections)

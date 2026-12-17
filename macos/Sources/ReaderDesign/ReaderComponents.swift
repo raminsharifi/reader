@@ -147,7 +147,7 @@ public struct ReaderButtonStyle: ButtonStyle {
         }
         switch variant {
         case .primary:
-            let bg = isPressed ? palette.accentHover : palette.accent
+            let bg = isPressed ? palette.accentHover : palette.primary
             return (bg, palette.accentForeground, bg)
         case .needsOCR:
             if isPressed {

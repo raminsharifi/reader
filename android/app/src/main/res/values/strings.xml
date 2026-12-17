@@ -273,6 +273,6 @@
     <string name="palette_nordic_description">Arctic mist · Cerulean &amp; emerald</string>
     <string name="palette_sepia_name">Illuminated Vellum</string>
     <string name="palette_sepia_description">Gilded parchment · Gold-leaf</string>
-    <string name="palette_light_name">Atelier Porcelain</string>
-    <string name="palette_light_description">Alabaster paper · Ultramarine</string>
+    <string name="palette_light_name">Warm Editorial</string>
+    <string name="palette_light_description">Ivory paper · Terracotta &amp; mocha</string>
 </resources>

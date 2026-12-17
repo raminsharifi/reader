@@ -566,7 +566,7 @@ struct WorkspaceHostedViewTests {
         #expect(textView.themeStyle.accessibility.scrollAnimationDuration == 0.0)
         #expect(textView.themeStyle.accessibility.contrast == .increased)
         #expect(textView.themeStyle.accessibility.dynamicTypeSize == .accessibility2)
-        #expect(textView.themeStyle.theme == .dark)
+        #expect(textView.themeStyle.theme == .light)
 
         // Switch theme to Sepia and increase font size -> live style updates while preserving accessibility prefs!
         await appModel.setTheme(.sepia)

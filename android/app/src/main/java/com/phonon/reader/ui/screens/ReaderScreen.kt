@@ -3766,7 +3766,7 @@ private fun AcousticPlayPauseCore(
                             for (i in 0..1) {
                                 val phase = ((t * 0.78f) + i * 0.5f) % 1f
                                 val r = maxR * (0.72f + 0.28f * phase)
-                                ringPaint.color = palette.playbackAccent.toArgb()
+                                ringPaint.color = palette.progressAccent.toArgb()
                                 ringPaint.alpha = (((1f - phase) * 0.72f * intensity) * 255f)
                                     .toInt()
                                     .coerceIn(0, 200)
@@ -3782,7 +3782,7 @@ private fun AcousticPlayPauseCore(
             modifier = Modifier
                 .size(diameter - 16.dp)
                 .harmonicAcousticOrb(
-                    primaryColor = palette.playbackAccent,
+                    primaryColor = palette.playbackFill,
                     secondaryColor = palette.auroraSecondary,
                     timeProvider = shaderClock::timeSeconds,
                     speakingEnergyProvider = prosodyEnvelope::energy,
@@ -4121,7 +4121,7 @@ private fun SpatialChapterScrubber(
                         strokeCap = android.graphics.Paint.Cap.ROUND
                     }
                     val activePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        color = palette.playbackAccent.toArgb()
+                        color = palette.progressAccent.toArgb()
                         strokeWidth = trackH
                         strokeCap = android.graphics.Paint.Cap.ROUND
                     }
@@ -4141,7 +4141,7 @@ private fun SpatialChapterScrubber(
                         baseThumbR * 2.2f,
                         intArrayOf(
                             Color.White.copy(alpha = 0.75f).toArgb(),
-                            palette.playbackAccent.copy(alpha = 0.35f).toArgb(),
+                            palette.progressAccent.copy(alpha = 0.35f).toArgb(),
                             palette.auroraSecondary.copy(alpha = 0.45f).toArgb()
                         ),
                         floatArrayOf(0f, 0.55f, 1f),
@@ -4156,7 +4156,7 @@ private fun SpatialChapterScrubber(
                         color = Color.White.copy(alpha = 0.80f).toArgb()
                     }
                     val thumbCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        color = palette.playbackAccent.toArgb()
+                        color = palette.progressAccent.toArgb()
                     }
 
                     onDrawBehind {

@@ -491,6 +491,18 @@ class DocumentService:
     ) -> dict:
         if op == "init":
             preferences = self.library.get_preferences()
+            # A saved backend, model (including an explicit reset), or voice takes precedence.
+            if (
+                os.environ.get("PHONON_DEFAULT_SPEECH_MODEL") == "naklecha/caramel-2"
+                and not {"speech_model", "speech_backend", "speech_model_voice"} & preferences.keys()
+                and preferences.get("voice") == "Easton"
+            ):
+                from app.caramel2 import supported
+                from app.speech_models import caramel_model
+                if supported():
+                    preferences = self.library.update_preferences(
+                        speech_backend="", speech_model=asdict(caramel_model()), speech_model_voice="default"
+                    )
             selection = SpeechTarget.from_request({"backend": preferences.get("speech_backend", ""),
                                                    "model": preferences.get("speech_model", {})})
             return {

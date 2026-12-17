@@ -12,7 +12,6 @@ pub const DEFAULT_FONT_SIZE_PT: u8 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ReaderTheme {
-    #[default]
     Dark,
     Abyss,
     Solaris,
@@ -20,6 +19,7 @@ pub enum ReaderTheme {
     Matcha,
     Nordic,
     Sepia,
+    #[default]
     Light,
 }
 
@@ -64,14 +64,14 @@ impl<'de> Deserialize<'de> for ReaderTheme {
             where
                 E: de::Error,
             {
-                Ok(ReaderTheme::Dark)
+                Ok(ReaderTheme::default())
             }
 
             fn visit_unit<E>(self) -> Result<Self::Value, E>
             where
                 E: de::Error,
             {
-                Ok(ReaderTheme::Dark)
+                Ok(ReaderTheme::default())
             }
         }
 
@@ -131,7 +131,7 @@ impl ReaderTheme {
             Self::Matcha => "Matcha",
             Self::Nordic => "Nordic",
             Self::Sepia => "Vellum",
-            Self::Light => "Porcelain",
+            Self::Light => "Editorial",
         }
     }
 
@@ -144,7 +144,7 @@ impl ReaderTheme {
             Self::Matcha => "Kyoto Moss & Gold",
             Self::Nordic => "Nordic Glacier",
             Self::Sepia => "Illuminated Vellum",
-            Self::Light => "Atelier Porcelain",
+            Self::Light => "Warm Editorial",
         }
     }
 
@@ -157,7 +157,7 @@ impl ReaderTheme {
             Self::Matcha => "Deep cedar-moss, ceremonial jade & kintsugi",
             Self::Nordic => "Arctic mist daylight, cerulean & borealis",
             Self::Sepia => "Gilded parchment, amber-sienna & gold-leaf",
-            Self::Light => "Alabaster gallery paper, ultramarine & iris",
+            Self::Light => "Ivory paper, terracotta & mocha",
         }
     }
 
@@ -392,36 +392,36 @@ impl ReaderTheme {
                 danger_badge_fg_hex: 0x881B14,
                 modal_backdrop_rgba: 0x1C140D8C,
             },
-            // 8. Atelier Porcelain ("light" — Crisp Daylight)
+            // 8. Warm Editorial ("light")
             Self::Light => ThemePalette {
                 theme: Self::Light,
-                canvas_hex: 0xF7F8FC,
-                sidebar_hex: 0xEEF1F8,
-                card_hex: 0xFFFFFF,
-                card_elevated_hex: 0xF1F4FB,
-                border_hex: 0xD8DFEE,
-                text_primary_hex: 0x141724,
-                text_muted_hex: 0x525B70,
-                accent_hex: 0x1D56D8,
-                accent_hover_hex: 0x1844B0,
-                accent_fg_hex: 0xFFFFFF,
-                accent_secondary_hex: 0x7C3AED,
-                aurora_a_hex: 0x1D56D8,
-                aurora_b_hex: 0x7C3AED,
-                aurora_c_hex: 0x06B6D4,
-                foil_gold_hex: 0x8F4707,
-                glass_highlight_rgba: 0xFFFFFFB0,
+                canvas_hex: 0xFAF6F0,
+                sidebar_hex: 0xE8D8C8,
+                card_hex: 0xE8D8C8,
+                card_elevated_hex: 0xF3E9DE,
+                border_hex: 0xC4AC9C,
+                text_primary_hex: 0x282321,
+                text_muted_hex: 0x58453D,
+                accent_hex: 0x785040,
+                accent_hover_hex: 0x694234,
+                accent_fg_hex: 0xFAF6F0,
+                accent_secondary_hex: 0x694234,
+                aurora_a_hex: 0xC17C60,
+                aurora_b_hex: 0xD9AA85,
+                aurora_c_hex: 0x805747,
+                foil_gold_hex: 0x734029,
+                glass_highlight_rgba: 0xFFFCF7B0,
                 gradient_angle: 136.0,
-                active_sentence_bg_hex: 0xE6F0FF,
-                active_sentence_bar_hex: 0x1D56D8,
-                quote_bg_hex: 0xEEF2FA,
+                active_sentence_bg_hex: 0xF2DFD4,
+                active_sentence_bar_hex: 0xC17C60,
+                quote_bg_hex: 0xF3E9DE,
                 ocr_badge_bg_hex: 0xDCFCE7,
                 ocr_badge_fg_hex: 0x166534,
                 warn_badge_bg_hex: 0xFEF3C7,
                 warn_badge_fg_hex: 0x92400E,
                 danger_badge_bg_hex: 0xFEE2E2,
                 danger_badge_fg_hex: 0x991B1B,
-                modal_backdrop_rgba: 0x0F172A88,
+                modal_backdrop_rgba: 0x28232188,
             },
         }
     }
@@ -492,6 +492,22 @@ impl ThemePalette {
 
     pub fn text_muted(&self) -> Rgba {
         rgb(self.text_muted_hex)
+    }
+
+    pub fn primary(&self) -> Rgba {
+        if self.theme == ReaderTheme::Light {
+            rgb(0x805747)
+        } else {
+            self.accent()
+        }
+    }
+
+    pub fn progress_accent(&self) -> Rgba {
+        if self.theme == ReaderTheme::Light {
+            rgb(0xC17C60)
+        } else {
+            self.accent()
+        }
     }
 
     pub fn accent(&self) -> Rgba {

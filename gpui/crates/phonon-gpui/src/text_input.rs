@@ -153,7 +153,7 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
-            theme: ReaderTheme::Dark,
+            theme: ReaderTheme::default(),
             on_change: None,
             on_submit: None,
             on_cancel: None,

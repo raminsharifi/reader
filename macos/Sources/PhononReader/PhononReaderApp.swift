@@ -15,7 +15,14 @@ struct PhononReaderApp: App {
     @State private var shellModel: ReaderShellModel
 
     init() {
+        var launchOptions = ReaderLaunchOptions.current()
+        #if arch(arm64)
+        if launchOptions.environment["PHONON_DEFAULT_SPEECH_MODEL"] == nil {
+            launchOptions.additionalEnvironment["PHONON_DEFAULT_SPEECH_MODEL"] = "naklecha/caramel-2"
+        }
+        #endif
         let session = ReaderAppSession(
+            launchOptions: launchOptions,
             activeExportTerminationHandler: ReaderActiveExportAlert.confirmTermination(for:)
         )
         let delegate = _appDelegate.wrappedValue

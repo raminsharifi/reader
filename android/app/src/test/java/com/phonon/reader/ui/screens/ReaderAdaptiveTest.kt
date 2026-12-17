@@ -238,7 +238,7 @@ class ReaderAdaptiveTest {
         fun highlightCenter(): Float {
             val bounds = compose.onNodeWithText(passage, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val pixels = compose.runOnIdle { view.drawToBitmap().asImageBitmap().toPixelMap() }
-            val fill = ReaderPalettes.Dark.highlightBg
+            val fill = ReaderPalettes.Light.highlightBg
             var sum = 0L
             var count = 0
             for (y in bounds.top.toInt() until bounds.bottom.toInt()) for (x in bounds.left.toInt() until bounds.right.toInt()) {

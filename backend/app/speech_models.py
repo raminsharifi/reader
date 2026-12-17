@@ -102,7 +102,7 @@ class SpeechModel:
         return any(path.is_file() for path in snapshot.glob("*.gguf")) or _has_safetensors(snapshot)
 
 
-def _caramel_model() -> SpeechModel:
+def caramel_model() -> SpeechModel:
     snapshot = _hf_hub_cache_dir() / "models--naklecha--caramel-2" / "snapshots" / caramel2.REVISION
     return SpeechModel(caramel2.REPO, "mlx", str(snapshot), "metal", caramel2.REVISION, ("en",), caramel2.VOICES)
 
@@ -118,7 +118,7 @@ def cached_reader_models(requested: str | None = None) -> dict[str, SpeechModel]
                 continue
             if repo == caramel2.REPO:
                 # Revision-pinned downloads do not create a refs/main file.
-                model = _caramel_model()
+                model = caramel_model()
                 if get_settings().reader_tts_device in ("auto", "metal", "mps") and model.available():
                     result[repo] = model
                 continue
@@ -386,7 +386,7 @@ def _prepare_transformers(repo: str, snapshot: Path) -> SpeechModel:
 def prepare_caramel() -> SpeechModel:
     if not caramel2.supported() or get_settings().reader_tts_device not in ("auto", "metal", "mps"):
         raise SpeechModelError("Caramel 2 requires Apple Silicon, MLX and the auto or Metal device setting.")
-    model = _caramel_model()
+    model = caramel_model()
     if not model.available():
         from huggingface_hub import snapshot_download
 
