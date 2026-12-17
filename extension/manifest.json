@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Phonon Reader",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Listen to the current tab or a selection with sentence highlighting and your choice of local or server narration.",
   "icons": {
     "16": "icons/icon16.png",

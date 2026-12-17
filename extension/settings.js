@@ -10,7 +10,7 @@ const customId = "__custom__";
 const defaultProfile = {
   provider:"phonon", endpoint:localURL, model:"gradium/phonon-31m-en", voice:"Easton", voiceName:"Easton"
 };
-export const settings = {profile:defaultProfile, speed:1, includeImages:false, follow:true, backendUrl:localURL};
+export const settings = {profile:defaultProfile, speed:1, includeImages:false, follow:true, compactPlayer:false, backendUrl:localURL};
 
 export async function save(patch) {
   Object.assign(settings, patch);
@@ -18,7 +18,10 @@ export async function save(patch) {
 }
 
 function modelLabel(id) {
-  return id === "system" ? "On-device voice" : id === "gradium/phonon-31m-en" ? "Phonon 31M" : id;
+  if (id === "system") return "On-device voice";
+  if (id === "gradium/phonon-31m-en") return "Phonon 31M";
+  if (id === "naklecha/caramel-2") return "Caramel-2";
+  return id;
 }
 
 function profileLabel() {
@@ -47,6 +50,7 @@ function resetCatalog() {
   discovery?.abort();
   voicesRequest?.abort();
   models = [];
+  $("model-details").hidden = true;
   model.replaceChildren();
   voice.replaceChildren();
   $("custom-row").hidden = true;
@@ -66,6 +70,10 @@ async function chooseModel() {
   const {signal} = voicesRequest;
   const entry = models.find(m => m.id === model.value);
   if (!entry) return;
+  const details = $("model-details");
+  const caramel = entry.id === "naklecha/caramel-2" && provider.value === "phonon";
+  details.hidden = !caramel;
+  details.textContent = caramel ? "English · 48 kHz · Female and male voices. Runs on the configured Phonon backend." : "";
   const profile = settings.profile;
   const same = entry.id === profile.model && provider.value === profile.provider &&
     (provider.value === "system" || serverURL(endpoint.value) === profile.endpoint);

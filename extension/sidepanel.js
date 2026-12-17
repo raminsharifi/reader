@@ -23,7 +23,6 @@ function drawWave() {
     }
     path.setAttribute("d", "M" + points.join(" L"));
     path.setAttribute("opacity", .34 + .48 * Math.cos(Math.PI * t) ** 2);
-    path.style.animationDelay = -t * 3 + "s";
     paths.push(path);
   }
   $("curves").replaceChildren(...paths);
@@ -92,6 +91,13 @@ function updatePlayer(phase, index) {
     loading:"Preparing…", playing:"Reading", paused:"Paused", stopped:"Paused", finished:"Finished", error:"Stopped"
   })[phase];
   $("position").textContent = (index + 1) + " / " + count;
+  // The current sentence counts as read when its audio finishes.
+  const read = done ? count : index;
+  const progress = $("progress");
+  progress.max = count;
+  progress.value = read;
+  const percent = Math.floor(100 * read / count);
+  $("percent").textContent = percent + "%";
   const action = running ? "Pause" : done ? "Replay" : phase === "error" ? "Retry" : "Play";
   $("toggle").title = action;
   $("toggle").setAttribute("aria-label", action);
@@ -248,6 +254,16 @@ function jump(index) {
   narrator.seek(index);
 }
 
+function setCompactPlayer(compact) {
+  const button = $("compact-player");
+  const label = compact ? "Expand player" : "Minimize player";
+  $("transport").classList.toggle("compact", compact);
+  button.setAttribute("aria-expanded", String(!compact));
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  seek.hidden = $("follow").hidden = compact;
+}
+
 function bind() {
   if ("mediaSession" in navigator) {
     const controls = {
@@ -282,6 +298,12 @@ function bind() {
     if (button) jump(Number(button.dataset.index));
   };
   seek.onchange = () => jump(Number(seek.value));
+  setCompactPlayer(settings.compactPlayer);
+  $("compact-player").onclick = () => {
+    const compact = !settings.compactPlayer;
+    save({compactPlayer:compact});
+    setCompactPlayer(compact);
+  };
   setFollow(settings.follow);
   $("scroll").onchange = $("follow").onclick = () => {
     save({follow:!settings.follow});

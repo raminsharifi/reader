@@ -139,6 +139,37 @@ test("tab follows exact ranges, skips noise and resumes after closing the queue"
   await panel.waitForSelector("#ready:visible");
 });
 
+test("compact player preserves controls and reaches 100% only when narration finishes", async t => {
+  const {panel, wait, highlight} = await fixture(t);
+  await panel.setViewportSize({width:260,height:500});
+  await panel.emulateMedia({reducedMotion:"reduce"});
+  await panel.click("#read");
+  await wait("#status","Reading");
+  await wait("#percent","0%");
+  await panel.click("#compact-player");
+  assert.equal(await panel.getAttribute("#compact-player","aria-expanded"),"false");
+  assert.equal(await panel.locator("#seek").isVisible(),false);
+  assert.equal(await panel.locator("#toggle").isVisible(),true);
+  assert.equal(await panel.locator("#stop").isVisible(),true);
+  await panel.click("#next-btn");
+  await wait("#position","2 / 5");
+  await wait("#status","Reading");
+  await wait("#percent","20%");
+  assert.equal((await highlight())[0],"The sound of rain.");
+
+  await panel.reload();
+  await panel.click("#read");
+  await wait("#status","Reading");
+  assert.equal(await panel.getAttribute("#compact-player","aria-expanded"),"false");
+  await panel.click("#compact-player");
+  assert.equal(await panel.getAttribute("#compact-player","aria-expanded"),"true");
+  assert.equal(await panel.locator("#seek").isVisible(),true);
+  await panel.click("#queue button[data-index='4']");
+  await wait("#percent","80%");
+  await wait("#status","Finished");
+  await wait("#percent","100%");
+});
+
 test("selection, pick, Firecrawl and a chosen audio.cpp model with persisted voice", async t => {
   const {panel,page,wait,calls} = await fixture(t);
   await panel.click("#profile");
@@ -240,11 +271,13 @@ test("cached Caramel 2 voices play the selection offline", {skip: !process.env.P
   const {panel,page,wait} = await fixture(t, true);
   await panel.click("#profile");
   await panel.selectOption("#model","naklecha/caramel-2");
+  assert.match(await panel.innerText("#model-details"), /48 kHz/);
   await panel.waitForSelector('#voice option[value="caramel-2-male"]', {state:"attached"});
   assert.deepEqual(await panel.locator("#voice option").allTextContents(), ["caramel-2-female","caramel-2-male"]);
   await panel.selectOption("#voice","caramel-2-male");
   await panel.click("#apply");
   await wait("#voice-name","caramel-2-male");
+  await wait("#model-name","Caramel-2");
   await page.evaluate(() => window.getSelection().selectAllChildren(document.querySelector("#again")));
   await panel.click("#selection");
   await wait("#status","Reading");

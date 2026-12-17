@@ -47,13 +47,21 @@
     <section id="reading" hidden>
       <ol id="queue" aria-label="Sentences"></ol>
       <div id="transport">
-        <div class="row"><span id="status" role="status"></span><span id="position"></span></div>
+        <div class="row">
+          <span id="status" role="status"></span>
+          <div class="progress-summary">
+            <span id="position"></span>
+            <span id="percent" aria-hidden="true"></span>
+          </div>
+        </div>
+        <progress id="progress" max="1" value="0" aria-label="Reading progress"></progress>
         <input type="range" id="seek" min="0" max="1" value="0" aria-label="Go to sentence">
         <div class="controls">
           <button id="stop" class="icon" title="Stop and return to tab" aria-label="Stop reading"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" stroke="none" fill="currentColor"/></svg></button>
           <button id="prev" class="icon" title="Previous sentence" aria-label="Previous sentence"><svg><use href="#next"/></svg></button>
           <button id="toggle" class="primary" aria-label="Pause"><svg><use href="#pause"/></svg></button>
           <button id="next-btn" class="icon" title="Next sentence" aria-label="Next sentence"><svg><use href="#next"/></svg></button>
+          <button id="compact-player" class="icon" aria-expanded="true" aria-controls="seek follow" title="Minimize player" aria-label="Minimize player"><svg aria-hidden="true"><use href="#chev"/></svg></button>
           <button id="follow" class="icon" aria-label="Follow on page" title="Follow on page" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4M5 12h14"/></svg></button>
         </div>
       </div>
@@ -80,7 +88,8 @@
       <label id="url-row">Server address<input id="endpoint" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8765"></label>
       <p id="privacy"></p>
       <div class="row"><span id="connection" role="status"></span><button type="button" id="connect">Refresh</button></div>
-      <label id="model-row">Model<select id="model"></select></label>
+      <label id="model-row">Model<select id="model" aria-describedby="model-details"></select></label>
+      <p id="model-details" hidden></p>
       <label>Voice<select id="voice"></select></label>
       <label id="custom-row" hidden>Custom voice<input id="custom" autocomplete="off" placeholder="Voice ID or name"></label>
       <button class="primary" id="apply">Use voice</button>

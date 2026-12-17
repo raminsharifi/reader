@@ -41,8 +41,8 @@ h2 { font: 500 clamp(24px,7.7vw,36px)/1.2 Georgia,serif; letter-spacing:-.025em;
 #ready { flex:1; display:flex; flex-direction:column; justify-content:center; padding:8px 0 clamp(10px,7vh,100px); }
 #art { display:grid; place-items:center; background: radial-gradient(ellipse closest-side, #c17c6032, transparent); margin:0 0 clamp(12px,4vh,40px); }
 #art svg { width:100%; height:clamp(90px,24vh,230px); stroke-width:1; }
-#art path { animation:breathe 6s ease-in-out infinite alternate; transform-origin:center; }
-@keyframes breathe { to { transform:scaleY(.74); } }
+#curves { animation:wave-enter 680ms cubic-bezier(.22, 1, .36, 1) both; transform-origin:center; }
+@keyframes wave-enter { from { opacity:0; transform:scaleY(.74); } }
 .primary { border-radius:99px; background:var(--accent); color:#FAF6F0; font-size:16px; font-weight:650; min-height:52px; gap:9px; }
 .primary:enabled:hover { color:#FAF6F0; background:#704b3c; }
 #read { width:100%; max-width:370px; align-self:center; }
@@ -65,6 +65,17 @@ body.loaded h2 { font-size:20px; -webkit-line-clamp:2; margin-top:6px; }
 .row { justify-content:space-between; gap:8px; }
 #transport .row { font-size:12px; color:var(--soft); font-variant-numeric:tabular-nums; }
 #status { color:var(--accent); }
+.progress-summary { display:flex; align-items:center; gap:9px; }
+#percent { font-weight:650; color:var(--ink); }
+#progress { display:block; appearance:none; width:100%; height:3px; margin:5px 0; border:0; }
+#progress::-webkit-progress-bar { background:var(--surface); border-radius:99px; }
+#progress::-webkit-progress-value { background:var(--accent); border-radius:99px; }
+#compact-player svg { width:16px; height:16px; }
+#transport.compact { padding:5px 0; }
+#transport.compact #toggle { width:42px; height:42px; min-height:42px; }
+#transport.compact #compact-player svg { transform:rotate(180deg); }
+#transport .controls { flex-wrap:wrap; row-gap:4px; }
+#transport .controls .icon { min-width:32px; }
 #seek { display:block; width:100%; height:22px; margin:1px 0 8px; accent-color:var(--highlight); }
 .controls { justify-content:space-between; max-width:380px; margin:auto; }
 .controls svg { width:22px; height:22px; }

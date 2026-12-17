@@ -297,6 +297,8 @@ uv run --directory backend --locked --extra dev pytest -v
 
 ## Chrome Extension
 
+[Download Phonon Reader for Chrome 1.2.0](https://github.com/raminsharifi/reader/releases/tag/chrome-v1.2.0). Unzip the download before loading it in Chrome.
+
 1. In Chrome 116 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [extension/](extension/). If you already loaded the folder, click **Reload** on Phonon Reader.
 2. Pin Phonon and open its side panel on a webpage. Click the voice at the bottom to choose a source, model and voice. Choose **Use voice** to save them.
 3. Click **Read tab** to narrate the main article. **Selection** reads highlighted text. **Start here** lets you click a paragraph to read from there. You can also right-click a page or selection and choose **Read with Phonon**.
@@ -306,6 +308,8 @@ uv run --directory backend --locked --extra dev pytest -v
 | Phonon backend | Run `./start.sh` from the repository root and keep it running. The default address is `http://127.0.0.1:8765`. For a first-time setup, run `uv sync --directory backend --locked` followed by `uv run --directory backend python scripts/prefetch_model.py` while online. The picker also discovers compatible cached Phonon and VITS models. VITS needs `uv sync --directory backend --locked --extra hf-tts`. |
 | audio.cpp server | Enter a reachable, trusted base URL and click **Refresh**. Choose a registered offline TTS model. The extension uses the server's `/v1/models`, `/v1/audio/voices` and `/v1/audio/speech` endpoints. It does not open the desktop app's SSH tunnel or install models. |
 | On-device voices | Choose a local system voice exposed by Chrome. No backend is required. |
+
+The progress bar tracks sentences reached and shows 100% after the last sentence finishes. Use the chevron to minimize the player while keeping the main playback controls available. Phonon remembers the setting.
 
 Click a sentence to jump, use the speed menu for 0.5×–2× playback, or use the left and right arrows in the panel to step between sentences. Escape stops reading. Closing the panel stops audio. **Read tab** resumes at the saved sentence in the same tab if the extracted text is unchanged. Use **More reading options** to start over, read a single block, include image descriptions or run OCR.
 
